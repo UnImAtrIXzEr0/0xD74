@@ -113,8 +113,8 @@ terminal mode and of the IDs are from earlier versions.
   </tr>
   <tr>
     <td align="center"><img src="docs/images/main_p25.png" width="240"><br><sub><b>P25</b> (<code>P2510</code>)</sub></td>
-    <td align="center"><img src="docs/images/menu_audio.png" width="240"><br><sub><b>Digital Modes</b>: voice AGC,<br>DMR RX and OVCM, menus 650–652<br>(older name in the picture)</sub></td>
-    <td align="center"><img src="docs/images/menu_ysf.png" width="240"><br><sub><b>YSF TX</b> DN or VW and<br><b>Position TX</b> (older name in the picture), menus 653–654</sub></td>
+    <td align="center"><img src="docs/images/menu_audio.png" width="240"><br><sub><b>Digital Modes</b>: voice AGC,<br>DMR RX and OVCM, menus 650–652</sub></td>
+    <td align="center"><img src="docs/images/menu_ysf.png" width="240"><br><sub><b>YSF TX</b> DN or VW and<br><b>Position TX</b>, menus 653–654</sub></td>
   </tr>
   <tr>
     <td align="center"><img src="docs/images/menu_pager.png" width="240"><br><sub><b>POCSAG pager</b>: menus 660–663</sub></td>
@@ -132,8 +132,12 @@ terminal mode and of the IDs are from earlier versions.
     <td align="center"><img src="docs/images/menu_digi_flood.png" width="240"><br><sub><b>UIflood</b> and <b>UItrace</b> settings<br>in the same group</sub></td>
   </tr>
   <tr>
+    <td align="center"><img src="docs/images/menu_position.png" width="240"><br><sub><b>Position TX</b>: with [BCN], with your calls<br>or at an interval, menu 654</sub></td>
+    <td align="center"><img src="docs/images/sms.png" width="240"><br><sub><b>Text message over DMR</b> to<br>BrandMeister (<code>DM262993</code>)</sub></td>
     <td align="center"><img src="docs/images/menu_ids.png" width="240"><br><sub><b>IDs</b>: DMR ID, NXDN ID and Pager RIC<br>(Configuration → System)</sub></td>
-    <td align="center" colspan="2"><img src="src/arm/boot_logo.png" width="240"><br><sub><b>Power-on logo</b>
+  </tr>
+  <tr>
+    <td align="center" colspan="3"><img src="src/arm/boot_logo.png" width="240"><br><sub><b>Power-on logo</b>
       (<code>make arm LOGO="--image your.png"</code>)</sub></td>
   </tr>
 </table>
