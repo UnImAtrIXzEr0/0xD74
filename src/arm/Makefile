@@ -5,7 +5,7 @@ STOCK_FW ?= ../../re/v111/00_FIRMWARE_00200000.bin
 BASE_FW ?= $(STOCK_FW)
 OUT ?= ../../build/fw_callerid.bin
 # firmware version (version.c and the header's version field, VER_PATCHES): up to 9 characters
-VERSION ?= V2.13
+VERSION ?= V2.14
 VERSION_HEX := $(shell printf '%-15.15s' '$(VERSION)' | od -An -tx1 | tr -d ' \n')
 
 # power-on logo: full screen 240x180 (logo.c + tools/boot_logo.py --full). LOGO is boot_logo.py's source
@@ -17,7 +17,7 @@ PYV  ?= ../../.venv/bin/python
 LOGO_OBJ   = $(if $(strip $(LOGO)),logo.o)
 LOGO_PATCH = $(if $(strip $(LOGO)),--bl c006270e=boot_logo:c00a8c14)
 
-callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c walk.c dualdv.c mmdvm.c digi.c modeicon.c pager_tx.c dapnet.c pgst.c pghot.c pos.c pos.h logo.c link.ld $(BASE_FW)
+callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c walk.c dualdv.c mmdvm.c digi.c modeicon.c pager_tx.c dapnet.c pgst.c pghot.c pos.c pos.h dmr_data.c dmr_sms.c dmr_sms.h logo.c link.ld $(BASE_FW)
 	$(if $(strip $(LOGO)),$(PYV) ../../tools/boot_logo.py --full $(LOGO_BIN) $(LOGO))
 	$(if $(strip $(LOGO)),$(CC) $(CFLAGS) '-DLOGO_BIN="$(LOGO_BIN)"' -c logo.c -o logo.o)
 	$(CC) $(CFLAGS) -c callerid.c -o callerid.o
@@ -36,7 +36,9 @@ callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c walk.c dualdv.c m
 	$(CC) $(CFLAGS) -c pgst.c -o pgst.o
 	$(CC) $(CFLAGS) -c pghot.c -o pghot.o
 	$(CC) $(CFLAGS) -c pos.c -o pos.o
-	$(CC) -mcpu=arm926ej-s -mthumb -nostdlib -T link.ld -Wl,--no-warn-rwx-segments -o $@ callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o dualdv.o mmdvm.o digi.o modeicon.o pager_tx.o dapnet.o pgst.o pghot.o pos.o $(LOGO_OBJ) -lgcc
+	$(CC) $(CFLAGS) -c dmr_data.c -o dmr_data.o
+	$(CC) $(CFLAGS) -c dmr_sms.c -o dmr_sms.o
+	$(CC) -mcpu=arm926ej-s -mthumb -nostdlib -T link.ld -Wl,--no-warn-rwx-segments -o $@ callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o dualdv.o mmdvm.o digi.o modeicon.o pager_tx.o dapnet.o pgst.o pghot.o pos.o dmr_data.o dmr_sms.o $(LOGO_OBJ) -lgcc
 
 # handler-table entry 92 (DSP-message handler) 0xc00c2cc9 -> dmr_dsp_handler
 # main-screen layout (ui.c):
@@ -44,6 +46,7 @@ callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c walk.c dualdv.c m
 #  0xC013D384 / 3AC / 564 / 58C: ACTIVE A L4, A L5, B L4, B L5 idx 4 (empty) -> dual-mode call line
 #  0xC002EDBC/C8/D4/E0: UI inactive-kind redraw entries 0xA..0xD (single-band panes) -> single_strip
 #  0xC002ED50 + 12*(k-1), k = 1..9: inactive-kind redraw entries (dual mode) -> dual_inactive
+#  0xC0141418: UI command 0x11 ([BCN] key), 5th check -> bcn_key (pager_tx.c): the position over DMR
 #  0xC0162F98: DV/DR module vtable +0x20, battery-saver band status -> dv_saver
 UI_PATCHES = --word c013db98=strip_a:00000000 --word c013dbb8=strip_b:00000000 \
 	--word c013d384=dv_call_a4:00000000 --word c013d3ac=dv_call_a5:00000000 \
@@ -51,7 +54,7 @@ UI_PATCHES = --word c013db98=strip_a:00000000 --word c013dbb8=strip_b:00000000 \
 	--ptr c002edbc=single_strip:c002ef3b --ptr c002edc8=single_strip:c002ef75 \
 	--ptr c002edd4=single_strip:c002ef97 --ptr c002ede0=single_strip:c002efb9 \
 	$(foreach a,c002ed50 c002ed5c c002ed68 c002ed74 c002ed80 c002ed8c c002ed98 c002eda4 c002edb0,--ptr $(a)=dual_inactive:c0053aa9) \
-	--ptr c0162f98=dv_saver:c00f23e9
+	--ptr c0162f98=dv_saver:c00f23e9 --ptr c0141418=bcn_key:c0033839
 # DMR ID / NXDN ID menu items (menu.c): Configuration > System > 993 / 994 / 995 (DMR ID, NXDN ID, Pager RIC), new items 201..203
 #  item table 0xC012F138 relocated: 6 literals + 2 adr->ldr (+ the old table's first word as their literal),
 #  count bounds 201->202 / wrap 200->201, System subgroup 3->4 items; text-editor map via a literal;
@@ -60,7 +63,7 @@ UI_PATCHES = --word c013db98=strip_a:00000000 --word c013dbb8=strip_b:00000000 \
 #  and the adr at 0xC0060208 becomes ldr from the old table's first word, which then holds ed_desc
 MENU_PATCHES = $(foreach a,c003ed58 c005f150 c0069a7c c0088034 c012ea2c c012ef2c,--word $(a)=menu_items:c012f138) \
 	--half c012f0f0=4911:a111 --half c012f118=4807:a007 --word c012f138=menu_items:00050036 \
-	--half c012f106=2dec:2dc9 --half c012ed3c=2dec:2dc9 --half c012ed42=22eb:22c8 --half c0150430=000a:0003 \
+	--half c012f106=2ded:2dc9 --half c012ed3c=2ded:2dc9 --half c012ed42=22ec:22c8 --half c0150430=000a:0003 \
 	--half c005e5f8=4b06:a306 --word c005e614=str_map:00010099 \
 	$(foreach a,c005e850 c005eb7c c005ee5c c005f144 c005f3b8 c005f5c4 c005f8fc c005fbc0 c005ff54,--word $(a)=ed_desc:c0060240) \
 	--half c0060208=480d:a00d --word c0060240=ed_desc:007f7f00 \
@@ -71,10 +74,10 @@ MENU_PATCHES = $(foreach a,c003ed58 c005f150 c0069a7c c0088034 c012ea2c c012ef2c
 	--half c012f0b0=000a:0009 --word c012f0b4=aprs_subs:c015033c \
 	--half c012f0bc=0008:0005 --word c012f0c0=dig_subs:c0150384 \
 	--half c01301fa=4b01:b538 --half c01301fc=4718:f6ec --half c01301fe=46c0:fd4e --ptr c0130200=menu_group:88032100
-#  Item 217 = 650 "Voice AGC" in a 6th Digital submenu "Digital Audio" (dig_subs; bounds 218 / wrap 217); item 218 =
+#  Item 217 = 650 "Voice AGC" in a 6th Digital submenu "Digital Modes" (dig_subs; bounds 218 / wrap 217); item 218 =
 #  651 "DMR RX" (TG Filter / Monitor), item 219 = 652 "DMR OVCM" (Off / On), item 220 = 653 "YSF TX" (DN / VW), item 221 = 654
-#  "YSF/M17 Position" (Off / On); a 7th submenu 66x "Pager": items 222..225 = 660 "Pager TX Rate", 661 "Pager TX Call", 662 "Pager RX", 663 "Pager Clock"; an 8th, 67x "Rubrics":
-#  items 226..235 = 670..679 "Rubric 1..10" (bounds 236 / wrap 235).
+#  "Position TX" (Off / Manual / On / 1 .. 60 min), item 222 = 655 "DMR APRS ID" (text editor 51); a 7th submenu 66x "Pager": items 223..226 = 660 "Pager TX Rate", 661 "Pager TX Call", 662 "Pager RX", 663 "Pager Clock"; an 8th, 67x "Rubrics":
+#  items 227..236 = 670..679 "Rubric 1..10" (bounds 237 / wrap 236).
 #  Item 207 = "DMR Color Code" (bounds 208 / wrap 207, System full at 10 items), numbered 992: number drawing, digit
 #  keys 2 / 9 and voice guide go through menu_num / menu_digit / menu_voice
 # SD DMR-ID lookup (sdlook.c): Fs task main loop's dispatcher call -> fs_hook (handles 0x01208001, else stock)
@@ -144,7 +147,7 @@ image: callerid.elf
 	python3 ../../tools/arm_patch.py $(BASE_FW) callerid.elf $(OUT) --ptr c011a058=dmr_dsp_handler:c00c2cc9 $(UI_PATCHES) $(MENU_PATCHES) $(SD_PATCHES) $(VER_PATCHES) $(TRIM_PATCHES) $(ICON_PATCHES) $(DUAL_PATCHES) $(QSO_PATCHES) $(MMDVM_PATCHES) $(STACK_PATCHES) $(DIGI_PATCHES) $(LOGO_PATCH)
 
 clean:
-	rm -f callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o dualdv.o mmdvm.o digi.o modeicon.o pager_tx.o dapnet.o pgst.o pghot.o pos.o logo.o callerid.elf \
+	rm -f callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o dualdv.o mmdvm.o digi.o modeicon.o pager_tx.o dapnet.o pgst.o pghot.o pos.o dmr_data.o dmr_sms.o logo.o callerid.elf \
 	    catext.o catext.elf
 .PHONY: image clean
 

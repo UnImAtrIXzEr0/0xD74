@@ -46,7 +46,8 @@ developed as a project of its own.
 | NXDN48 | yes | yes (talk group / unit call, RAN) | AMBE+2 |
 | M17 | yes | yes | Codec2 3200 |
 | P25 Phase 1 | yes, caller ID + talkgroup | yes (group / unit call) | IMBE |
-| POCSAG pager | yes, as APRS-style messages | yes, from the APRS message screen (alphanumeric) | – |
+| DMR text messages | yes, in the APRS message list | yes, from the APRS message screen (`DM<ID>`) | – |
+| POCSAG pager | yes, as APRS-style messages | yes, from the APRS message screen (text, numeric or tone) | – |
 | D-STAR | stock, **on both bands at once** | stock; **MMDVM terminal and hotspot modes** | stock |
 | FM, APRS | stock | stock; **standalone APRS digipeater** | stock |
 
@@ -78,8 +79,10 @@ Also included:
   selects the mode.
 - **UR-field transmit targets.** Type `TG91`, `YSF`, `NX10`, `M17ECHO` or `P2510` as the UR call in DV mode.
 - **Menu items** for DMR ID, DMR color code, NXDN ID, Pager RIC, Digital TX Trim, MMDVM and P25 NAC
-  (Configuration → System 992–998), and Voice AGC, DMR RX filter, DMR OVCM, YSF TX and YSF/M17 Position (Digital Audio 650–654), and Pager TX Rate, Pager TX Call, Pager RX and Pager Clock (Pager 660–663), Rubric 1–10 (Rubrics 670–679). Menu 991 shows the 0xD74 version (V2.13, also shown as "Current Version" in
+  (Configuration → System 992–998), and Voice AGC, DMR RX filter, DMR OVCM, YSF TX, Position TX and DMR APRS ID (Digital Modes 650–655), and Pager TX Rate, Pager TX Call, Pager RX and Pager Clock (Pager 660–663), Rubric 1–10 (Rubrics 670–679). Menu 991 shows the 0xD74 version (V2.14, also shown as "Current Version" in
   programming mode), while CAT `FV` still reports V1.11 so Kenwood's software keeps working.
+- **Text messages over DMR** (BrandMeister's SMS and other radios), written and read like APRS messages. See
+  [Text messages over DMR](#receive-each-channel-monitors-what-it-is-for).
 - **Pager messages** in the stock APRS message list, with pop-up and beep; **pages sent** from the same screen;
   DAPNET **Skyper rubrics** and the **DAPNET clock**.
 - **SD-card logs:** received calls (last heard) and pages, as CSV.
@@ -110,8 +113,8 @@ terminal mode and of the IDs are from earlier versions.
   </tr>
   <tr>
     <td align="center"><img src="docs/images/main_p25.png" width="240"><br><sub><b>P25</b> (<code>P2510</code>)</sub></td>
-    <td align="center"><img src="docs/images/menu_audio.png" width="240"><br><sub><b>Digital Audio</b>: voice AGC,<br>DMR RX and OVCM, menus 650–652</sub></td>
-    <td align="center"><img src="docs/images/menu_ysf.png" width="240"><br><sub><b>YSF TX</b> DN or VW and<br><b>position</b> in YSF/M17, menus 653–654</sub></td>
+    <td align="center"><img src="docs/images/menu_audio.png" width="240"><br><sub><b>Digital Modes</b>: voice AGC,<br>DMR RX and OVCM, menus 650–652<br>(older name in the picture)</sub></td>
+    <td align="center"><img src="docs/images/menu_ysf.png" width="240"><br><sub><b>YSF TX</b> DN or VW and<br><b>Position TX</b> (older name in the picture), menus 653–654</sub></td>
   </tr>
   <tr>
     <td align="center"><img src="docs/images/menu_pager.png" width="240"><br><sub><b>POCSAG pager</b>: menus 660–663</sub></td>
@@ -208,8 +211,8 @@ The codeplug editor, with made-up data:
   seconds before you pull the battery (a watchdog may restart it), and please report it.
 - **Set the mic to Medium** (menu 112 Mic Sensitivity) for DMR, YSF and NXDN. On High, a parrot that checks levels
   called the audio too loud. Versions before V0.06b sent these modes 6 dB too quiet.
-- **MMDVM hotspot mode is D-STAR only, and new.** So far it is tested only with `tools/mmdvm_test.py` as the host.
-  MMDVMHost / Pi-Star / WPSD with the D74 as their modem should work, but are untested. It needs band A in **DV**
+- **MMDVM hotspot mode does D-STAR and POCSAG pages only.** D-STAR is so far tested only with `tools/mmdvm_test.py` as the host.
+  D-STAR from MMDVMHost / Pi-Star / WPSD with the D74 as their modem should work, but is untested. It needs band A in **DV**
   (not DR). A call that starts within about 0.2 s of the hotspot's own transmission ending (for example a reflector
   echo) is caught by late entry, while the receiver is still turning around: the host gets its header only from the
   slow data. Later calls arrive with their header.
@@ -218,14 +221,14 @@ The codeplug editor, with made-up data:
 - **The receivers pause while we transmit** in DMR, YSF, NXDN, M17 or P25. During your own digital key-up our
   receivers decode nothing. This keeps the transmitter on time: the AMBE+2 encoder uses most of each 0.5 ms DSP
   block while it runs.
-- **DSP headroom** (V2.01 release build; memory from the linker map, cycles measured on the radio). The DSP has no
+- **DSP headroom** (memory: V2.14, from the linker map; cycles: measured on the radio with V2.01, decoding has become cheaper since). The DSP has no
   other memory the stock firmware leaves free: new features have to fit in what is left here.
 
   | Memory region | Size | Used | Free | Holds |
   |---|---:|---:|---:|---|
-  | L2 (fast internal RAM) | 48 KB | 35.6 KB | **12.4 KB** | hot code and data of the vocoders and receivers |
-  | DDR, image window | 488 KB | 395.7 KB | **92.3 KB** | the rest of our code and data |
-  | DDR, HIRX | 64 KB | 62.4 KB | 1.6 KB | receiver state |
+  | L2 (fast internal RAM) | 48 KB | 43.5 KB | **4.5 KB** | hot code and data of the vocoders and receivers |
+  | DDR, image window | 488 KB | 407.2 KB | **80.8 KB** | the rest of our code and data |
+  | DDR, HIRX | 64 KB | 63.2 KB | 0.8 KB | receiver state |
   | DDR, HIBSS | 32 KB | 31.7 KB | 0.3 KB | Codec2 work space, AGC |
   | DDR, HIFREE | 32 KB | 32 KB | 0 | the two stacks (receive and transmit, 16 KB each) |
   | DDR, HIENC | 32 KB | 26 KB | 6 KB | AMBE+2 encoder state |
@@ -263,7 +266,7 @@ The TH-D74 has an ARM9 application processor and a TI C674x DSP. The DSP demodul
 audio, and its firmware image (flash segment `DATA_00E0`) is loaded at boot without a signature check.
 
 **DSP patch (`src/dsp`).** It hooks the DSP's 0.5 ms audio loop. On receive, it runs a shared 4FSK front end on the
-FM discriminator of both bands: DMR, YSF, M17 and P25 at 4800 sym/s, NXDN at 2400 sym/s, POCSAG at 1200 bit/s. Decoded
+FM discriminator of both bands: DMR, YSF, M17 and P25 at 4800 sym/s, NXDN at 2400 sym/s, POCSAG at 512, 1200 and 2400 bit/s. Decoded
 voice (AMBE+2, IMBE or Codec2) is mixed into the speaker path. On transmit in DV mode, it replaces the GMSK modulator
 input with 4FSK baseband. The source is the microphone, encoded by xombe's AMBE+2 encoder for DMR/YSF/NXDN
 (for P25 its voice model is re-quantized as IMBE), or by Codec2 for M17. There is no D-STAR transcoding. The
@@ -280,7 +283,7 @@ entries and calls. It provides:
 - MMDVM terminal and hotspot modes;
 - the APRS digipeater;
 - SD-card lookups and logs;
-- pager messages in the stock APRS message list;
+- pager and DMR text messages in the stock APRS message list;
 - the power-on logo and the version.
 
 ## Using it
@@ -320,12 +323,57 @@ filter still applies. `Off` (default): such calls are filtered like any other.
 uses P25's voice codec with twice the voice bits, so it sounds a little better, but it breaks up earlier on a weak signal, and not every
 reflector or bridge passes it on. With VW the UR line reads `YSF VW`. Both modes are always received.
 
-**YSF/M17 Position (menu 654).** `On`: your YSF calls in DN and your M17 calls carry your position. `Off` (default): nothing
-is sent. **Everybody on the reflector can then see where you are, and gateways may pass the position on to APRS maps.** It is
+**Position TX (menu 654).** `On`: your YSF calls in DN and your M17 calls carry your position, and it follows your DMR calls (below). `Off`
+(default): nothing is sent. **Everybody on the reflector can then see where you are, and gateways may pass the position on to APRS maps.** It is
 the position you chose in 401 My Position: the GPS (needs 400 Built-in GPS on and a fix) or one of the five stored ones; 402
 Position Ambiguity hides its last digits here too. It is read when you press PTT and stays the same for that call. As in D-STAR, it is
 the radio's last GPS fix: while 404 Battery Saver has the GPS asleep, it can be a few minutes old. VW calls carry none. The M17 record is the one of the current M17 specification (2.0); a hotspot's M17Gateway that still reads the older
 layout would report a wrong place if its APRS option is on.
+
+In **DMR** the position goes out as a short data call (Motorola LRRP) right after you release PTT, on the same slot, at most every 5
+minutes. The radio stays on air about 1.4 s longer for it. The data call goes to BrandMeister's APRS gateway, the private ID `<country code>999` of your DMR ID
+(`262999` for a German one). BrandMeister puts it on APRS under your callsign, with the SSID, symbol and comment from your
+SelfCare profile. Other networks have no such service that we know of; there it stays without effect.
+**655 DMR APRS ID** sets another destination: `Auto` (default) is the ID above, or type the ID of the gateway to use. ENT on an
+empty field goes back to `Auto`. The format stays the same (LRRP).
+
+654 has these values:
+
+| 654 | Position over DMR | with YSF (DN) and M17 calls |
+|---|---|---|
+| `Off` (default) | never | no |
+| `Manual` | only when you press [BCN] | no |
+| `On` | behind your calls, and with [BCN] | yes |
+| `1 min` … `60 min` | as `On`, and by itself every 1, 5, 10, 20, 30 or 60 minutes | yes |
+
+**[BCN] key:** with 654 not `Off` and the operating band on a DMR channel, [BCN] sends the position at once, without a call. A deny beep
+means that it did not go out: no position (no GPS fix), no free channel for 10 seconds, a change of channel meanwhile, or no answer from the repeater. If you talk at that moment, it
+goes out with or after your call. In
+all other cases [BCN] is the APRS beacon key as before; with APRS on the other band, press A/B first to get to it.
+
+**With an interval the radio transmits by itself**, about 2 s each time, while its operating band is on a DMR channel: the first
+time a minute after you go to the channel, not while somebody talks on your slot, and only once per interval even if nobody
+answers. A report sent behind a call or with [BCN] counts too. `1 min` is meant for being on the move with your own hotspot: it costs battery, and on a
+repeater it takes a slot every minute. With an open squelch (level 0) none is sent. Don't use it on a repeater whose
+operator does not want automatic transmissions. The intervals can only be set in the radio's menu; the codeplug editor shows
+them as `On`. Positions of others are not decoded.
+
+**Text messages over DMR.** On a DMR channel (DV or DR with a DMR target in UR), write an APRS message to `DM` and the DMR ID, for example
+`DM2631234`; Reply on a received text does the same. It goes to that radio as a private data call on the channel's slot, in the
+format BrandMeister's text service and MOTOTRBO radios use (Motorola TMS), with up to 67 characters. The other side confirms it; without an
+answer the radio sends it up to 4 times (2 if no repeater answers the wake-up), then gives the deny beep and a pop-up `Not delivered`. While a call is running it waits for a
+pause, up to 2 minutes; after a change of channel or mode it waits 2 seconds before it sends there. The list marks the message
+as sent (`*`) from the start.
+- **BrandMeister:** `DM262993` is its text service; it answers, for example, to the text `echo`. Set your SMS options in
+  SelfCare. Which services exist depends on the network.
+- **Receiving:** texts to your DMR ID (993) come into the message list, with pop-up and beep, sender `DM<ID>`. Texts longer than
+  a list entry come as several (`1/2 …`). Besides TMS the radio reads the ETSI formats (IP text on port 5016, short
+  data). Umlauts are written out (`ä` as `ae`), other special characters as `?`.
+- **The radio confirms every text to your ID by itself, so it transmits briefly without PTT**, on the operating band only. A
+  text heard on the other band is shown, but not confirmed. With the battery saver (menu 920) the radio can sleep through a text;
+  the network usually sends it again.
+- It does not answer requests for your position or any other remote request, and takes no texts to talk groups. Not
+  available in MMDVM terminal and hotspot mode.
 
 **Sending a page.** Write an APRS message to `PG` and the RIC (for example `PG208`), or press Reply on a received
 page. A letter behind the RIC selects the **sub-RIC** (`PG208B`; A to D, none = D). With a 7-digit RIC leave out the G
@@ -414,7 +462,7 @@ under **Menu → Configuration → System**:
 - **992 DMR Color Code**: 0 to 15, 1 by default; see [DMR color code](#dmr-color-code-and-the-codeplug);
 - **993 DMR ID**: your own ID from [RadioID.net](https://radioid.net). DMR and P25 need it: without one, PTT sends D-STAR;
 - **994 NXDN ID**;
-- **995 Pager RIC**: only pages to this RIC pop up; 0 shows all;
+- **995 Pager RIC**: pages to this RIC are yours; 0 takes every page as yours (see menu 662 Pager RX);
 - **996 Digital TX Trim**: see [Known issues](#known-issues);
 - **997 MMDVM**: **Off** (the default), **Terminal** (see
   [MMDVM terminal mode](#mmdvm-terminal-mode-bluedv-mmdvmhost)) or **Hotspot** (see
@@ -524,7 +572,8 @@ sends and passes on what it hears, all on band A's frequency.
    limit). **Turn off anything that transmits on its own:** DV auto reply, D-PRS / APRS beacons, VOX.
 4. Connect the host to the radio's USB port (or Bluetooth serial) as an **MMDVM modem**. In MMDVMHost (`MMDVM.ini`):
    - `[Modem]`: `Protocol=uart`, `UARTPort=` the radio's serial port (`/dev/ttyACM0` on a Raspberry Pi), speed 115200;
-   - enable **D-Star only** (`[D-Star] Enable=1`, every other mode `Enable=0`);
+   - enable **D-Star only** (`[D-Star] Enable=1`, every other mode `Enable=0`, except
+     POCSAG for the [pager hotspot](#receive-each-channel-monitors-what-it-is-for));
    - `[General] Duplex=0` for a simplex hotspot;
    - the frequencies are ignored: band A's frequency is used.
 5. Link the gateway to a reflector as usual.
@@ -672,6 +721,9 @@ Tested with a duplex and a simplex MMDVM hotspot.
   The hotspot's ID must be your DMR ID (Pi-Star's SelfOnly). The radio decodes any NAC. The gateway's parrot is
   talkgroup 10. Tested: BER 0.4% into an MMDVM duplex hotspot.
 - **POCSAG:** pages come from DAPNET through the hotspot, usually on 439.9875 MHz.
+- **Bit errors only while the charger is connected:** in a test on one radio, DMR calls sent with the charger connected had short blocks of bit errors, and
+  the display flickered at high power; on the battery alone both were gone. DMR switches the transmitter on and off about 17 times a second. If
+  a hotspot shows a high BER, try it without the charger first.
 
 ## Install
 
@@ -749,7 +801,8 @@ For `DSP_HOST`, copy the tools there once to `~/0xd74/ti` (the folder holding `b
 
 After each link `tools/l1p_check.py` (run by `make dsp`) lists every vocoder function that shares L1 program-cache lines with a function
 it calls. The C674x's L1P is direct-mapped: when such a call sits in a loop, every call misses, and the caller runs up
-to 3x slower. A list entry for a call made once per step is harmless; one inside a loop needs the callee inlined.
+to 3x slower. A list entry for a call made once per step is harmless; one inside a loop stops the build. Then put caller and callee
+side by side in `src/dsp/link.cmd` (as the ones there), or inline the callee.
 
 Then build both images:
 
@@ -820,7 +873,7 @@ programming mode, with a power-cycle in between. The order doesn't matter.
    make flash-arm PORT=/dev/cu.usbmodemXXXX
    ```
 4. Turn the radio off, then **on normally**. You should see the 0xD74 power-on logo, and
-   **Menu → Configuration → System → 991 Version** should show **V2.13**.
+   **Menu → Configuration → System → 991 Version** should show **V2.14**.
 
 Notes:
 - **The bootloader is never touched.** The flasher refuses to write below flash `0x00200000`. Whatever goes wrong
@@ -833,7 +886,7 @@ Notes:
   .venv/bin/python tools/thd74flash.py flashseg --port … --segment DATA_00E0 --image re/v111/02_DATA_00E0_00e00000.bin --execute
   .venv/bin/python tools/thd74flash.py flashstock --port … --firmware re/v111/00_FIRMWARE_00200000.bin --execute
   ```
-- **The version in programming mode** shows 0xD74's version (V2.13). CAT `FV` keeps answering V1.11, so
+- **The version in programming mode** shows 0xD74's version (V2.14). CAT `FV` keeps answering V1.11, so
   Kenwood's PC programming software still recognises the radio.
 
 ## Troubleshooting
@@ -850,7 +903,7 @@ Notes:
 | D-STAR: the hotspot ignores the call | The channel is direct (DV). Use DR mode, or set it in the [codeplug editor](#codeplug-editor) to go through a repeater or hotspot. |
 | Two memories suddenly hold the same channel | [F] then [MR] stores the current channel into another memory. Press [MR] alone to recall one. |
 | Hear noise on a digital channel | Another mode is on the frequency. Stock audio is muted only while a digital-only channel hears a signal we do not decode. |
-| Pager messages do not pop up | Menu 995 Pager RIC must match the page's RIC (0 = show every page). |
+| Pager messages do not pop up | Menu 995 Pager RIC must match the page's RIC (0 = every page), and 662 Pager RX must not be `Off` (with `Named` only on channels named `PG…` or `POCSAG…`). |
 | Talkgroup or caller names missing | `DMR.DB` / `NXDN.DB` / `TGS.DB` in `/KENWOOD/TH-D74/0XD74/` on the microSD (codeplug editor: **Names for the SD card**). |
 
 ## Repository layout

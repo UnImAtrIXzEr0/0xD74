@@ -18,6 +18,8 @@
 #define DMR_YAT(rx, tt) ((rx)->y[(uint32_t)(tt) & (DMR_RB - 1)])
 
 typedef void (*dmr_voice_cb)(void *ctx, char ambe_fr[4][24], int burst /*0=A..5=F*/, int frame /*0..2*/);
+/* a data header, rate 1/2 or rate 3/4 block (data type 6, 7, 8): the burst's bits, one per byte; payload 0..97 and 118..215 */
+typedef void (*dmr_data_cb)(void *ctx, int dt, const unsigned char *bits);
 typedef void (*dmr_event_cb)(void *ctx, int kind, uint32_t t, float corr, float gain, float rms_err);
 /* full Link Control from a Voice LC Header (dt 1) or Terminator with LC (dt 2), RS(12,9) verified */
 typedef void (*dmr_lc_cb)(void *ctx, int dt, int flco, int fid, uint32_t dst, uint32_t src);
@@ -66,6 +68,7 @@ typedef struct {
     uint32_t emb_t[2];               /* time of the slot's last fragment (its place on the 60 ms grid) */
     uint32_t n_elc_ok, n_elc_bad;
     dmr_lc_cb lc_cb;
+    dmr_data_cb data_cb;
     int      busy;               /* set when a burst decode ran in the last process() call */
     int      sync_only;          /* 1 = count syncs only, never schedule burst decodes (probe use) */
     int      allow_decode;       /* caller token: 0 = defer due burst decodes to a later call */
@@ -75,6 +78,7 @@ typedef struct {
     int      inv_score, inv_run;
     uint32_t pos_ts[2], neg_ts[2];   /* last two same-sign sync times (both slots) */
     int      pos_n, neg_n;
+    int      pol_ok;             /* the last syncs prove pol: data syncs closer than a superframe, or voice syncs a superframe apart */
     uint32_t n_pol_flips;
     /* multi-mode front end: extra sync patterns correlated on the same matched-filter
        output (right-aligned in 24 taps, zero-mean, zero padded) */
@@ -95,6 +99,7 @@ typedef struct {
     uint32_t cach_ts;            /* sample time of that burst's last sync symbol */
     int      cach_tc;
     int      cach_new;           /* set on every parity-checked TACT; the caller clears it */
+    int      cach_sure;          /* that TACT came with pol_ok. Inverted, all its bits flip, the parity still holds and TS1 and TS2 swap */
     uint32_t n_cach_ok, n_cach_bad;
     uint32_t lc_ts;              /* sample time (last sync symbol) of the data burst whose LC lc_cb reports */
     int      lc_so;              /* that LC's service options (bit 2, 0x04: OVCM, open voice channel mode) */

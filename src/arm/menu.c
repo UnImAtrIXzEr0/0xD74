@@ -129,115 +129,121 @@ __asm__(
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013016f\n"
-    /* item 217 (650): Digital > Digital Audio > "Voice AGC", list editor 139 (trim.c): Off / On */
+    /* item 217 (650): Digital > Digital Modes > "Voice AGC", list editor 139 (trim.c): Off / On */
     "    .hword 0x7F13\n"
     "    .byte 0, 0, 0, 0\n"
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013014f\n"
-    /* item 218 (651): Digital > Digital Audio > "DMR RX", list editor 140 (trim.c): TG Filter / Monitor */
+    /* item 218 (651): Digital > Digital Modes > "DMR RX", list editor 140 (trim.c): TG Filter / Monitor */
     "    .hword 0x7F14\n"
     "    .byte 0, 0, 0, 0\n"
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013014f\n"
-    /* item 219 (652): Digital > Digital Audio > "DMR OVCM", list editor 141 (trim.c): Off / On */
+    /* item 219 (652): Digital > Digital Modes > "DMR OVCM", list editor 141 (trim.c): Off / On */
     "    .hword 0x7F15\n"
     "    .byte 0, 0, 0, 0\n"
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013014f\n"
-    /* item 220 (653): Digital > Digital Audio > "YSF TX", list editor 146 (trim.c): DN / VW */
+    /* item 220 (653): Digital > Digital Modes > "YSF TX", list editor 146 (trim.c): DN / VW */
     "    .hword 0x7F1B\n"
     "    .byte 0, 0, 0, 0\n"
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013014f\n"
-    /* item 221 (654): Digital > Digital Audio > "YSF/M17 Position", list editor 157 (trim.c): Off / On */
+    /* item 221 (654): Digital > Digital Modes > "Position TX", list editor 157 (trim.c): Off / Manual / On / 1 .. 60 min */
     "    .hword 0x7F27\n"
     "    .byte 0, 0, 0, 0\n"
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013014f\n"
-    /* item 222 (660): "Pager TX Rate", list editor 142: 512 / 1200 / 2400 bit/s (66x "Pager" submenu) */
+    /* item 222 (655): Digital > Digital Modes > "DMR APRS ID", text editor 51 (digits) */
+    "    .hword 0x7F28\n"
+    "    .byte 3, 0, 0, 0\n"
+    "    .hword 0\n"
+    "    .word 0\n"
+    "    .word 0xc013016f\n"
+    /* item 223 (660): "Pager TX Rate", list editor 142: 512 / 1200 / 2400 bit/s (66x "Pager" submenu) */
     "    .hword 0x7F16\n"
     "    .byte 0, 0, 0, 0\n"
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013014f\n"
-    /* item 223 (661): "Pager TX Call", list editor 143: Off / On (the sender's callsign in front of the text) */
+    /* item 224 (661): "Pager TX Call", list editor 143: Off / On (the sender's callsign in front of the text) */
     "    .hword 0x7F17\n"
     "    .byte 0, 0, 0, 0\n"
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013014f\n"
-    /* item 224 (662): "Pager RX", list editor 144: Off / On / Named / Monitor */
+    /* item 225 (662): "Pager RX", list editor 144: Off / On / Named / Monitor */
     "    .hword 0x7F19\n"
     "    .byte 0, 0, 0, 0\n"
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013014f\n"
-    /* item 225 (663): "Pager Clock", list editor 145: Off / On (DAPNET time page sets the clock) */
+    /* item 226 (663): "Pager Clock", list editor 145: Off / On (DAPNET time page sets the clock) */
     "    .hword 0x7F1A\n"
     "    .byte 0, 0, 0, 0\n"
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013014f\n"
-    /* item 226 (670): "Rubric 1", list editor 147: Off / the learned rubrics */
+    /* item 227 (670): "Rubric 1", list editor 147: Off / the learned rubrics */
     "    .hword 0x7F1D\n"
     "    .byte 0, 0, 0, 0\n"
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013014f\n"
-    /* item 227 (671): "Rubric 2", list editor 148: Off / the learned rubrics */
+    /* item 228 (671): "Rubric 2", list editor 148: Off / the learned rubrics */
     "    .hword 0x7F1E\n"
     "    .byte 0, 0, 0, 0\n"
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013014f\n"
-    /* item 228 (672): "Rubric 3", list editor 149: Off / the learned rubrics */
+    /* item 229 (672): "Rubric 3", list editor 149: Off / the learned rubrics */
     "    .hword 0x7F1F\n"
     "    .byte 0, 0, 0, 0\n"
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013014f\n"
-    /* item 229 (673): "Rubric 4", list editor 150: Off / the learned rubrics */
+    /* item 230 (673): "Rubric 4", list editor 150: Off / the learned rubrics */
     "    .hword 0x7F20\n"
     "    .byte 0, 0, 0, 0\n"
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013014f\n"
-    /* item 230 (674): "Rubric 5", list editor 151: Off / the learned rubrics */
+    /* item 231 (674): "Rubric 5", list editor 151: Off / the learned rubrics */
     "    .hword 0x7F21\n"
     "    .byte 0, 0, 0, 0\n"
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013014f\n"
-    /* item 231 (675): "Rubric 6", list editor 152: Off / the learned rubrics */
+    /* item 232 (675): "Rubric 6", list editor 152: Off / the learned rubrics */
     "    .hword 0x7F22\n"
     "    .byte 0, 0, 0, 0\n"
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013014f\n"
-    /* item 232 (676): "Rubric 7", list editor 153: Off / the learned rubrics */
+    /* item 233 (676): "Rubric 7", list editor 153: Off / the learned rubrics */
     "    .hword 0x7F23\n"
     "    .byte 0, 0, 0, 0\n"
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013014f\n"
-    /* item 233 (677): "Rubric 8", list editor 154: Off / the learned rubrics */
+    /* item 234 (677): "Rubric 8", list editor 154: Off / the learned rubrics */
     "    .hword 0x7F24\n"
     "    .byte 0, 0, 0, 0\n"
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013014f\n"
-    /* item 234 (678): "Rubric 9", list editor 155: Off / the learned rubrics */
+    /* item 235 (678): "Rubric 9", list editor 155: Off / the learned rubrics */
     "    .hword 0x7F25\n"
     "    .byte 0, 0, 0, 0\n"
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013014f\n"
-    /* item 235 (679): "Rubric 10", list editor 156: Off / the learned rubrics */
+    /* item 236 (679): "Rubric 10", list editor 156: Off / the learned rubrics */
     "    .hword 0x7F26\n"
     "    .byte 0, 0, 0, 0\n"
     "    .hword 0\n"
@@ -247,7 +253,7 @@ __asm__(
 
 /* text-editor item -> descriptor id map (stock pairs at 0xc005e614 + ours), 0xFFFF terminated */
 __attribute__((aligned(4))) const uint16_t str_map[] = { 153, 1, 61, 8, 95, 15, 97, 16, 100, 11, 108, 17, 109, 18, 112, 19,
-                             201, 41, 202, 42, 203, 43, 206, 47, 211, 48, 213, 49, 216, 50, 0xFFFF, 0 };
+                             201, 41, 202, 42, 203, 43, 206, 47, 211, 48, 213, 49, 216, 50, 222, 51, 0xFFFF, 0 };
 
 /* digits-only key map (11 keys x 19 B multi-tap lists: keys 0..9, then the extra key) and
    character set (page 1 = the one stock uses for ASCII) */
@@ -401,10 +407,12 @@ void pgcall_set(uint32_t v) { uint32_t id, nw; nx_read(&id, &nw); nx_write(id, (
 
 /* Pager RX (662), Pager Clock (663), Pager Hotspot (664), Rubric 1..10 (670..679), in the free settings bytes
  * 0x1780..0x17FF; erased / foreign data reads RX On, clock Off, hotspot Off, rubrics Off.
- *  0x1780 {w, ~w}: bits 0-1 RX 0 On, 1 Off, 2 Named; bit 2 clock On; bit 3 unused; bit 5 YSF/M17 Position (654) On;
+ *  0x1780 {w, ~w}: bits 0-1 RX 0 On, 1 Off, 2 Named; bit 2 clock On; bit 3 unused; bit 5 Position TX (654) On;
+ *          bits 6-8 its interval / Manual;
  *          bit 4 RX Monitor (bits 0-1 then 0).
  *  0x1788: rubric numbers r[10] (0 Off, 1..95), 0xD7, check (XOR of r[] ^ 0x5A).
- *  0x1794: per rubric slot {u8 rubric, char name[9]}: the learned name, kept over power-off (100 B, to 0x17F7). */
+ *  0x1794: per rubric slot {u8 rubric, char name[9]}: the learned name, kept over power-off (100 B, to 0x17F7).
+ *  0x17F8 {id, ~id}: DMR APRS ID (655); erased / foreign data reads Auto. */
 #define PGRX_ADDR  0x1780u
 #define RBSEL_ADDR 0x1788u
 #define RBN_ADDR   0x1794u
@@ -433,8 +441,53 @@ uint32_t pgrx_get(void)                         /* menu order: 0 Off, 1 On, 2 Na
 void pgrx_set(uint32_t v) { uint32_t m = v == 0 ? 1u : v == 2 ? 2u : v == 3 ? 16u : 0; pgrx_write((pgrx_word() & ~19u) | m); }
 uint32_t pgclock_get(void) { return pgrx_word() >> 2 & 1u; }
 void pgclock_set(uint32_t v) { pgrx_write((pgrx_word() & ~4u) | (v ? 4u : 0)); }
-uint32_t pos_get(void) { return pgrx_word() >> 5 & 1u; }                         /* list editor 157: Off, On (pos.c) */
-void pos_set(uint32_t v) { pgrx_write((pgrx_word() & ~32u) | (v ? 32u : 0)); }
+/* Position TX (654), list editor 157: Off, Manual (only the [BCN] key sends it, over DMR), On (with the calls: pos.c), and On
+   with a report over DMR every 1, 5, 10, 20, 30, 60 min (pager_tx.c bcn_tick). Bit 5 = with the calls, bits 6-8 = 1..5 the
+   interval 5 .. 60 min, 6 = 1 min (only with bit 5); 6 without bit 5 = Manual. The web editor does not offer the intervals: only whoever holds the
+   radio switches them on */
+void posiv_changed(void);                       /* pager_tx.c */
+static uint32_t pos_iv(void) { return pgrx_word() >> 6 & 7u; }
+uint32_t pos_get(void) { return pgrx_word() >> 5 & 1u; }
+uint32_t pos_key(void) { return pos_get() || pos_iv() == 6u; }
+uint32_t posiv_min(void) { static const uint8_t m[8] = { 0, 5, 10, 20, 30, 60, 1, 0 }; return pos_get() ? m[pos_iv()] : 0; }
+uint32_t postx_get(void) { uint32_t v = pos_iv(); return !pos_get() ? v == 6u : v == 6u ? 3u : v && v < 6u ? 3u + v : 2u; }
+void postx_set(uint32_t v)
+{
+    pgrx_write((pgrx_word() & ~(15u << 5)) | (v == 1u ? 6u << 6 : v == 2u ? 1u << 5 : v == 3u ? 1u << 5 | 6u << 6 : v >= 4u && v <= 8u ? 1u << 5 | (v - 3u) << 6 : 0));
+    posiv_changed();
+}
+
+/* DMR APRS ID (655): where the position report of a DMR call goes (pos.c). 0 = Auto: from the own ID (dd_aprs_id) */
+#define APRSID_ADDR 0x17F8u
+uint32_t aprs_id(void)
+{
+    uint32_t v[2];
+    SET_RD(APRSID_ADDR, 8, v);
+    return v[1] == ~v[0] && v[0] - 1u < DMRID_MAX ? v[0] : 0;
+}
+void aprsid_get(char *buf)                      /* menu row: "Auto" or the ID; the editor opens empty for Auto */
+{
+    uint32_t id = aprs_id();
+    char d[10];
+    int n = 0;
+    if (!id) {
+        if (buf == ED_TEXT) { buf[0] = 0; return; }
+        buf[0] = 'A'; buf[1] = 'u'; buf[2] = 't'; buf[3] = 'o'; buf[4] = 0; return;
+    }
+    while (id && n < 10) { d[n++] = (char)('0' + id % 10u); id /= 10u; }
+    while (n) *buf++ = d[--n];
+    *buf = 0;
+}
+void aprsid_set(const char *buf)                /* empty / 0 / out of range: Auto */
+{
+    uint32_t v = 0, w[2];
+    int n = 0;
+    while (n < 8 && buf[n] >= '0' && buf[n] <= '9') v = v * 10u + (uint32_t)(buf[n++] - '0');
+    if (!n || v - 1u >= DMRID_MAX) v = 0;
+    if (v == aprs_id()) return;                 /* unchanged: no flash write */
+    w[0] = v; w[1] = ~v;
+    SET_WR(APRSID_ADDR, 8, w);
+}
 
 static void rbsel_read(uint8_t r[12])
 {
@@ -652,17 +705,17 @@ void menu_voice(uint32_t a, uint32_t group, uint32_t sub, uint32_t n)   /* repla
 }
 
 /* ---- label getter hook (0xC0000238: ldr r3,[pc,#0]; bx r3; .word t0_label|1) ---- */
-static const char t0_ext[40][20] = { "DMR", "DMR ID", "NXDN ID", "Pager RIC", "Digital TX Trim", "MMDVM", "P25 NAC",
+static const char t0_ext[41][20] = { "DMR", "DMR ID", "NXDN ID", "Pager RIC", "Digital TX Trim", "MMDVM", "P25 NAC",
                                       "DMR Color Code", "Digipeater", "Digipeat(MyCall)", "UIcheck", "UIdigipeat",
                                       "UIdigi Aliases", "UIflood", "UIflood Alias", "UIfloodSubstitution", "UItrace",
-                                      "UItrace Alias", "Digital Audio", "Voice AGC", "DMR RX", "DMR OVCM",
+                                      "UItrace Alias", "Digital Modes", "Voice AGC", "DMR RX", "DMR OVCM",
                                       "Pager TX Rate", "Pager TX Call", "Pager", "Pager RX", "Pager Clock",
                                       "YSF TX", "Rubrics", "Rubric 1", "Rubric 2", "Rubric 3", "Rubric 4",
                                       "Rubric 5", "Rubric 6", "Rubric 7", "Rubric 8", "Rubric 9", "Rubric 10",
-                                      "YSF/M17 Position" };
+                                      "Position TX", "DMR APRS ID" };
 void t0_label(char *dst, int idx)
 {
-    const char *s = (idx >= 0x7F00 && idx < 0x7F28) ? t0_ext[idx - 0x7F00]
+    const char *s = (idx >= 0x7F00 && idx < 0x7F29) ? t0_ext[idx - 0x7F00]
                   : (const char *)0xc000026cu + idx * 0x28 + (LANG() == 1 ? 0x14 : 0);
     MEMCPY(dst, s, 0x14);
 }
@@ -678,7 +731,7 @@ void t0_label(char *dst, int idx)
 int ed_key(uint32_t key, uint32_t arg)
 {
     int r = ED_KEY(key, arg);
-    if (ED_STATE[0] >= 41 && ED_STATE[0] <= 43 && ED_STATE[1] == 2) ED_STATE[1] = 3;
+    if (((ED_STATE[0] >= 41 && ED_STATE[0] <= 43) || ED_STATE[0] == 51) && ED_STATE[1] == 2) ED_STATE[1] = 3;
     if (ED_STATE[0] == 47 && ED_STATE[1] == 2) {             /* hex: only keys 2 / 3 multi-tap (2ABC, 3DEF) */
         char c = ED_BUF[ED_STATE[3]];
         if (!(c == '2' || c == '3' || (c >= 'A' && c <= 'F'))) ED_STATE[1] = 3;
@@ -712,6 +765,8 @@ __asm__(
     "    .word dgfalias_get, dgfalias_set, 0xc011f834, 0xc0120080\n"  /* 49 */
     "    .byte 5, 0x7f, 0x7f, 0\n"
     "    .word dgtalias_get, dgtalias_set, 0xc011f834, 0xc0120080\n"  /* 50 */
+    "    .byte 8, 0x7f, 0x7f, 0\n"
+    "    .word aprsid_get, aprsid_set, dig_cs1, dig_cs2\n"   /* 51 DMR APRS ID */
     "    .text\n");
 
 /* ---- APRS group: a 10th submenu, 59x "Digipeater" = items 208..216 ----
@@ -727,10 +782,10 @@ __asm__(
     "    .hword 208, 0x7F08\n"
     "    .byte 9, 0, 0, 0\n"
     "    .text\n");
-/* ---- Digital group: a 6th submenu, 65x "Digital Audio" = items 217..221, a 7th, 66x "Pager" = items 222..225, and an
- * 8th, 67x "Rubrics" = items 226..235 (a submenu holds at most 10 items) ----
+/* ---- Digital group: a 6th submenu, 65x "Digital Modes" = items 217..222, a 7th, 66x "Pager" = items 223..226, and an
+ * 8th, 67x "Rubrics" = items 227..236 (a submenu holds at most 10 items) ----
  * The Digital submenu array (5 x 8 B at 0xC0150384) is copied with the new entries; the group entry's pointer and count
- * are patched (Makefile); menu_group puts items 217..235 in group 5. */
+ * are patched (Makefile); menu_group puts items 217..236 in group 5. */
 __asm__(
     "    .section .rodata.dig_subs, \"a\"\n"
     "    .balign 4\n"
@@ -738,10 +793,10 @@ __asm__(
     "dig_subs:\n"
     "    .incbin \"" MENU_SRC "\", 0x150384, 40\n"
     "    .hword 217, 0x7F12\n"
-    "    .byte 5, 0, 0, 0\n"
-    "    .hword 222, 0x7F18\n"
+    "    .byte 6, 0, 0, 0\n"
+    "    .hword 223, 0x7F18\n"
     "    .byte 4, 0, 0, 0\n"            /* 660..663 */
-    "    .hword 226, 0x7F1C\n"
+    "    .hword 227, 0x7F1C\n"
     "    .byte 10, 0, 0, 0\n"
     "    .text\n");
 #define MENU_GROUPS ((const volatile uint16_t *)0xc012f07cu)   /* 9 x 12 B, first item at +0 */
@@ -751,7 +806,7 @@ int menu_group(void)
     uint32_t item = cur_item();
     int g = 8;
     if (item >= 208 && item <= 216) g = 4;
-    else if (item >= 217 && item <= 235) g = 5;
+    else if (item >= 217 && item <= 236) g = 5;
     else while (g > 0 && MENU_GROUPS[g * 6] > item) g--;
     MENU_CUR_GROUP = (uint8_t)g;
     ((void (*)(uint32_t))0xc0037d79u)(5);

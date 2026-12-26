@@ -626,6 +626,7 @@ COLD static void crc_pump(void)
 /* end of block: per-component totals (COLD: keeps the L2 hot path small) */
 COLD static void stack_scan_step(void);
 static void px_tick(void);
+static void on_data(void *ctx, int dt, const unsigned char *bits);
 COLD static void cp_account(void)
 {
     int j;
@@ -1166,11 +1167,12 @@ COLD static int tg_pass(int band, uint32_t t)        /* 1: a burst at t may play
     return lc_wanted(band, r->flco, r->dst, r->src, r->so);
 }
 
+static uint32_t vc_blk[2][3] DDRBSS;            /* last voice burst per band and slot (0 = not known), filtered or not: ch_state */
 COLD static void on_event(void *ctx, int kind, uint32_t t, float a, float g, float err)
 {
     int band = (int)(intptr_t)ctx;
     (void)a; (void)g;
-    if (kind == DMR_EV_VOICE_BURST) { burst_ok[band] = err < BURST_OK_ERR; vb_t[band] = t; vb_new[band] = 1; }
+    if (kind == DMR_EV_VOICE_BURST) { burst_ok[band] = err < BURST_OK_ERR; vb_t[band] = t; vb_new[band] = 1; if (burst_ok[band]) vc_blk[band & 1][ts_of(band, t)] = blocks | 1u; }
 }
 
 COLD static void on_lc(void *ctx, int dt, int flco, int fid, uint32_t dst, uint32_t src)
@@ -1297,6 +1299,10 @@ COLD static void pg_send(void)
     if (last) { pg_chunk = 0; pgq_head = (pgq_head + 1) % PGQ; } else pg_chunk++;
 }
 
+static int dr_pending(void);                   /* received DMR data for the ARM */
+static void dr_send(void);
+static void tick_send(void);
+static int tick_due(void);                     /* the ARM asked to be called */
 COLD static void ann_poll(int present)
 {
     uint8_t sq = *(volatile uint8_t *)0x8000CA60u;
@@ -1319,6 +1325,8 @@ COLD static void ann_poll(int present)
     }
     if (ann_pending && (ipc_quiet >= 2 || (blocks - ann_free_block) > ANN_FORCE)) ann_send();
     else if (!ann_pending && pgq_head != pgq_tail && (ipc_quiet >= 2 || (blocks - pg_tick) > ANN_FORCE)) pg_send();
+    else if (dr_pending() && ipc_quiet >= 2) dr_send();
+    else if (tick_due() && ipc_quiet >= 2) tick_send();
 #ifdef DBG_CRASH
     else if (!ann_pending && ipc_quiet >= 2 && cr_sd_busy()) cr_sd_send();
 #endif
@@ -1560,6 +1568,7 @@ COLD static void init_all(void)
     dmr_rx_init(&rxB, on_voice, on_event, (void *)(intptr_t)1);
     rxA.tsc = read_tsc; rxB.tsc = read_tsc;
     rxA.lc_cb = on_lc; rxB.lc_cb = on_lc;
+    rxA.data_cb = on_data; rxB.data_cb = on_data;
     aux_ysf = ysf_rx_init(&ysfA, &rxA, on_ysf_voice, on_ysf_call, (void *)(intptr_t)0);
     ysf_rx_init(&ysfB, &rxB, on_ysf_voice, on_ysf_call, (void *)(intptr_t)1);
     ysfA.imbe_cb = ysfB.imbe_cb = on_ysf_imbe;
@@ -2034,6 +2043,7 @@ int16_t *d74_process(void *ring, int16_t *src)
         {
             uint32_t tp = read_tsc(), dtp, tc = tp, tn;
             if (WANT_FE(b)) dmr_rx_process(r, s16[b], 24);
+            if (r->cach_new && !r->cach_sure) r->cach_new = 0;       /* maybe the other timeslot: nothing to time our TX by */
             if (r->cach_new) {
                 uint32_t ts = t0 - (uint32_t)((float)(r->t - r->cach_ts) * TSC_PER_SAMPLE);
                 r->cach_new = 0;
@@ -2228,7 +2238,8 @@ static int tx_slot = TX_SLOT;
    key-up stays stock D-STAR. No block (older ARM firmware) -> the compile-time TX_DST / TX_FLCO / TX_SLOT. */
 #define TXCFG_ADDR  0x80001F80u
 #define TXCFG_MAGIC 0x54524D44u           /* "DMRT" */
-typedef struct { uint32_t magic, mode, dst, src, seq; char call[12]; } txcfg_t;   /* mode bit 31: channel
+typedef struct { uint32_t magic, mode, dst, src, seq; char call[12]; } txcfg_t;   /* mode bits 29, 30 (DMR): the band is
+                                             known, band B; bit 31: channel
                                              without a transmit shift = simplex (no walk) */
                                           /* mode: kind | flco << 8 | slot << 16 | cc << 24; kind 0 D-STAR, 1 DMR,
                                              2 YSF (dst = DG-ID); call = MY callsign (8, space padded) */
@@ -2280,6 +2291,61 @@ COLD static int pos_read(void)
     for (i = 0; i < 36; i++) pos_dat[i] = (uint8_t)(w[1 + i / 4] >> (8 * (i & 3)));
     return 1;
 }
+/* own section, linked after all other code (link.cmd): adding this moved the vocoder's code and made two xombe
+   functions that call each other in a loop share L1P lines (tools/l1p_check.py) */
+#ifdef HOST
+#define PGTEXT
+#else
+#define PGTEXT __attribute__((section(".pgtext"), noinline))
+#endif
+/* a data packet to send after the call (src/arm/pos.c: the own position for the DMR network's APRS gateway, menu 654): magic, seq |
+   bursts << 8, destination, source, the bursts (12 bytes each), sum of the words before it. Published by the ARM during
+   the key-up, gone at the next one. Our answer, in its own cache line: the seq once the packet has gone out */
+#define DD_ADDR   0x80001E40u
+#define DD_ST     0x80001EC0u
+#define DD_MAGIC  0x54414444u             /* "DDAT" */
+#define DD_BURSTS 8
+#define DD_WORDS  (5 + 3 * DD_BURSTS)
+#ifndef DD_NPRE
+#define DD_NPRE   16                      /* preamble CSBKs: BrandMeister left packets with 1 or 2 unanswered and took those with 12 or
+                                             more (RadioFoundry docs/spec/dmr-data.md 12.6.4); 16 as MOTOTRBO radios */
+#endif
+static uint32_t dd_w[DD_WORDS] DDRBSS;
+static int dd_live DDRBSS;                /* this key-up ends with a packet: its seq + 1 */
+#ifdef HOST
+uint32_t sim_dd[DD_WORDS], sim_dd_st;
+#endif
+PGTEXT static int dd_read(void)
+{
+    uint32_t sum = 0;
+    int i, n;
+#ifndef HOST
+    volatile uint32_t *l1dibar = (volatile uint32_t *)0x01844048u, *l1diwc = (volatile uint32_t *)0x0184404Cu;
+    const volatile uint32_t *m = (const volatile uint32_t *)DD_ADDR;
+    *l1dibar = DD_ADDR; *l1diwc = 32;             /* invalidate the 128 B in L1D */
+    for (i = 0; i < 10000 && *l1diwc; i++) ;
+#else
+    const uint32_t *m = sim_dd;
+#endif
+    for (i = 0; i < DD_WORDS; i++) dd_w[i] = m[i];
+    if (dd_w[0] != DD_MAGIC) return 0;
+    for (i = 0; i < DD_WORDS - 1; i++) sum += dd_w[i];
+    n = (int)(dd_w[1] >> 8);
+    return sum == dd_w[DD_WORDS - 1] && n >= 2 && n <= DD_BURSTS;
+}
+PGTEXT static void dd_sent(void)
+{
+#ifndef HOST
+    volatile uint32_t *l1dwbar = (volatile uint32_t *)0x01844040u, *l1dwwc = (volatile uint32_t *)0x01844044u;
+    int w;
+    *(volatile uint32_t *)DD_ST = DD_MAGIC ^ (uint32_t)(dd_live - 1);
+    *l1dwbar = DD_ST; *l1dwwc = 1;
+    for (w = 0; w < 10000 && *l1dwwc; w++) ;
+#else
+    sim_dd_st = DD_MAGIC ^ (uint32_t)(dd_live - 1);
+#endif
+    dd_live = 0;
+}
 #ifndef TX_DL_OFS
 #define TX_DL_OFS 216                     /* symbols: our TS2 burst start after the downlink TS2 sync end (mod 288);
                                              calibrated (cal2): 180-252 -> TS2, 36-108 -> TS1, 0 / 144 slot edges */
@@ -2303,6 +2369,8 @@ COLD static int pos_read(void)
 #ifndef TX_HOLD_MAX
 #define TX_HOLD_MAX 600u                  /* blocks (300 ms): longest hold of the stock end flag */
 #endif
+/* a data packet after the call: 60 ms per burst on top */
+#define TX_HOLD_DATA (dd_live ? 120u * (uint32_t)(dtx.n_dpre + dtx.n_data + 1) : 0u)
 #define TX_GAP_CYC 2800000u               /* ~10 ms of the TSC (278.4 MHz) without a call = new transmission */
 #ifdef TX_CAL
 static const float tx_amp_tab[8] = { 7000, 7000, 7000, 7000, 7000, 7000, 7000, 7000 };
@@ -2399,7 +2467,14 @@ COLD static void tx_stop_cur(void)
     if (tx_kind == 2) ysf_tx_stop(&ytx); else if (tx_kind == 3) nxdn_tx_stop(&ntx);
     else if (tx_kind == 5) p25_tx_stop(&ptx);
     else if (tx_kind == 4) m17_drain = 1;     /* queued speech first (m17_tx_voice stops when it runs dry) */
-    else dmr_tx_stop(&dtx);
+    else {
+        /* only after speech that went out: not after a wake-up the user cut short, nor for another ID's packet */
+        if (dtx.phase == DMR_TX_VOICE && dtx.n_vframes >= 18u && dd_read() && dd_w[3] == dtx.src) {
+            dtx.data = (const uint8_t *)(dd_w + 4); dtx.n_data = (int)(dd_w[1] >> 8); dtx.n_dpre = DD_NPRE; dtx.data_dst = dd_w[2];
+            dd_live = (int)(dd_w[1] & 0xFFu) + 1;
+        }
+        dmr_tx_stop(&dtx);
+    }
 }
 COLD static int tx_cur_idle(void)
 {
@@ -2482,15 +2557,18 @@ COLD static void tx_phase(uint32_t ref, uint32_t now)
     dtx.n_wake = 0;
     tx_al_pre = (uint32_t)dtx.pre_syms;
 }
+/* only the band we transmit on counts: the other one may hear another repeater (TXCFG mode bit 29 = known, 30 = band B) */
+COLD static int tx_band_ok(int b) { return !((txcfg.mode & 0xFFu) == 1u && (txcfg.mode >> 29 & 1u)) || (int)(txcfg.mode >> 30 & 1u) == b; }
 COLD static void tx_align(void)
 {
     uint32_t now = read_tsc(), ms = now_ms();
-    int b = (dl_ok[1] && (!dl_ok[0] || (int32_t)(dl_last_ms[1] - dl_last_ms[0]) > 0)) ? 1 : 0;
+    int ok0 = dl_ok[0] && tx_band_ok(0), ok1 = dl_ok[1] && tx_band_ok(1);
+    int b = (ok1 && (!ok0 || (int32_t)(dl_last_ms[1] - dl_last_ms[0]) > 0)) ? 1 : 0, ok = b ? ok1 : ok0;
     uint32_t age = ms - dl_last_ms[b];
-    int heard_since_own = own_ok && dl_ok[b] && (int32_t)(dl_last_ms[b] - own_end_ms) > 0;
+    int heard_since_own = own_ok && ok && (int32_t)(dl_last_ms[b] - own_end_ms) > 0;
     tx_al_b = (uint8_t)b;
-    tx_al_mode = 0; tx_al_pre = 0; tx_al_age = dl_ok[b] ? age : 0xFFFFFFFFu; dtx.pre_syms = 0; tx_al_blk = ms; tx_al_n = 0;
-    if (dl_ok[b] && age < TX_DL_LIVE_MS) {
+    tx_al_mode = 0; tx_al_pre = 0; tx_al_age = ok ? age : 0xFFFFFFFFu; dtx.pre_syms = 0; tx_al_blk = ms; tx_al_n = 0;
+    if (ok && age < TX_DL_LIVE_MS) {
         /* (1) hotspot still transmitting: phase against its TS2 bursts, no wake-up */
         tx_phase(dl_ts2_tsc[b], now);
         tx_al_mode = 1;
@@ -2498,7 +2576,7 @@ COLD static void tx_align(void)
         /* (3) quick re-key after our own call: the hotspot we activated keeps our phase */
         tx_phase(own_ts2_tsc, now);
         tx_al_mode = 3; tx_al_age = ms - own_end_ms;
-    } else if (dl_ok[b] && age < TX_B_MS) {
+    } else if (ok && age < TX_B_MS) {
         /* (2) hotspot idle but still in DMR mode (TXHang < ModeHang): full wake-up, its own shift */
         int sh = tx_slot == 1 ? TX_B_SHIFT + 180 : TX_B_SHIFT;
 #ifdef TX_B_SWEEP
@@ -2605,7 +2683,7 @@ COLD static void walk_tick(void)
     } else if (walk_st == W_LISTEN) {
         int b;
         for (b = 0; b < 2; b++)
-            if (dl_ok[b] && (int32_t)(dl_last_ms[b] - walk_t0) > 0) { walk_b = b; break; }
+            if (dl_ok[b] && tx_band_ok(b) && (int32_t)(dl_last_ms[b] - walk_t0) > 0) { walk_b = b; break; }
         if (b < 2) { walk_st = W_PERMIT; walk_t0 = ms; walk_send(WOP_PERMIT); }   /* ARM: talk-permit beep */
         else if (ms - walk_t0 > WALK_LISTEN_MS) {
             walk_t0 = ms;
@@ -2854,7 +2932,7 @@ COLD static void term_our_tap(void)
 {
     if (tx_kind == 1 && dtx.n_bursts != tf_seen) {
         tf_seen = dtx.n_bursts;
-        if (dtx.ctl != 0x43) tf_push(0x1A, dtx.ctl, dtx.burst, 33, 33, 0);   /* DMR_DATA2; no wake-up CSBKs */
+        tf_push(0x1A, dtx.ctl, dtx.burst, 33, 33, 0);   /* DMR_DATA2; no wake-up CSBKs here (n_wake 0), only a packet's preambles */
     } else if (tx_kind == 2 && ytx.slot >= 5 && ytx.n_frames != tf_seen) {   /* VW: once its last block is filled */
         tf_seen = ytx.n_frames; tf_push(0x20, 0x01, ytx.frame, 120, 120, 0);
     } else if (tx_kind == 3 && ntx.n_frames != tf_seen) {
@@ -3932,13 +4010,6 @@ COLD static void xe_bench_block(void)
  *   page sent / failed               -> PG_END: cmd 0x69 {DONE, result} every 50 ms until the key-down (the ARM
  *                                       releases PTT on the first one), at most PG_END_MS
  * A DV key-up while PG_REQ fails the job (not an FM band). Status word for the ARM: seq << 8 | result. */
-/* own section, linked after all other code (link.cmd): adding this moved the vocoder's code and made two xombe
-   functions that call each other in a loop share L1P lines (tools/l1p_check.py) */
-#ifdef HOST
-#define PGTEXT
-#else
-#define PGTEXT __attribute__((section(".pgtext"), noinline))
-#endif
 #define PG_ADDR    0x80001D00u
 #define PG_MAGIC   0x50475458u            /* "PGTX" */
 #define PG_TEXT    100
@@ -3964,6 +4035,8 @@ static px_job_t px_job;
 static uint32_t px_cw[64];
 static pocsag_mod_t px_mod;
 static volatile int px_state, px_on;
+static int px_air;                         /* this key-up is a DMR data job */
+static int px_dmr;                         /* the job is DMR data (rate bit 9): 1 waiting or on the air, 2 it was the last job */
 static int px_lead, px_div, px_res, px_done_ok;
 static uint32_t px_seq_done, px_seq, px_t, px_tsend;
 static float px_amp;
@@ -4034,6 +4107,7 @@ PGTEXT static uint32_t px_keymark(void)
 #define PS_MAGIC  0x50475354u              /* "PGST" */
 #define PS_SLOTS  8u
 #define PS_STREAM 0x100u
+#define PX_DMR    0x200u                   /* DMR data (src/arm/dmr_sms.c): preambles << 16, len = bursts, ric = destination */
 #define PS_IDLE_N 2                        /* idle batches after the host's data before the job ends (0.9 s) */
 #ifdef HOST
 uint32_t sim_pgst[32 + 8 * 17];            /* hook_sim SIM_PGST: header [0..15], DSP line [16..31], slots [32..] */
@@ -4109,6 +4183,110 @@ PGTEXT static void ps_topup(uint32_t ms)
     ps_publish(ms);
 }
 
+/* ---- DMR data as a job (texts, src/arm/pager_tx.c ds_air): the ready-coded bursts, 26 bytes each, from the MMDVM terminal's
+ * queue area (not in use outside of that mode), checked by their sum in the job's first text word ---- */
+#define SB_ADDR   0x80001400u
+#define SB_BURSTS 24
+static uint8_t sb_buf[26 * SB_BURSTS] DDRBSS;
+#ifdef HOST
+uint8_t sim_sb[26 * SB_BURSTS];
+#endif
+PGTEXT static int sb_read(void)
+{
+    uint32_t sum = 0, want = *(const uint32_t *)px_job.text;
+    int i, n = 26 * (int)px_job.len;
+#ifdef HOST
+    const uint8_t *m = sim_sb;
+#else
+    const volatile uint8_t *m = (const volatile uint8_t *)SB_ADDR;
+#endif
+    if (px_job.len < 1 || px_job.len > SB_BURSTS) return 0;
+    ps_inv(SB_ADDR, (n + 63) / 64 * 16);
+    for (i = 0; i < n; i++) { sb_buf[i] = m[i]; sum = sum * 31u + sb_buf[i]; }
+    return sum == want;
+}
+/* a walk (tx_align) drops the carrier between its wake-up and the call: the job goes on */
+PGTEXT static int px_walking(void)
+{
+#if WALK
+    return px_dmr == 1 && walk_st != W_OFF && walk_st != W_WAKE && walk_st != W_TALK;
+#else
+    return 0;
+#endif
+}
+/* key-up of a data job, once the channel's settings are read: the call has no voice, only the packet */
+PGTEXT static void px_dmr_setup(void)
+{
+    dtx.data_only = 1; dtx.n_hdr = 0; dtx.n_term = 0;
+    if (px_state == PG_END) return;                /* late: nothing to send any more */
+    dtx.data = sb_buf; dtx.n_data = (int)px_job.len; dtx.n_dpre = (int)(px_job.rate >> 16 & 63u);
+    dtx.data_dst = px_job.ric; dtx.dst = px_job.ric; dtx.flco = 3;
+}
+/* received data bursts -> ARM, cmd 0x6A, two messages each: {part | band << 1 | slot << 2 | number << 4, data type, 13 bytes}, {.., 12 bytes} */
+#define DR_N 4
+static uint8_t dr_q[DR_N][28], dr_w, dr_r, dr_part;
+PGTEXT static void on_data(void *ctx, int dt, const unsigned char *bits)
+{
+    uint8_t *q = dr_q[dr_w % DR_N];
+    int i;
+    if ((uint8_t)(dr_w - dr_r) >= DR_N) return;
+    q[0] = (uint8_t)(((int)(intptr_t)ctx & 1) << 1 | ts_of((int)(intptr_t)ctx & 1, rxs[(int)(intptr_t)ctx & 1]->lc_ts) << 2 | (dr_w & 15) << 4); q[1] = (uint8_t)dt;
+    for (i = 2; i < 28; i++) q[i] = 0;
+    for (i = 0; i < 196; i++) if (bits[i < 98 ? i : i + 20]) q[2 + (i >> 3)] |= (uint8_t)(0x80 >> (i & 7));
+    dr_w++;
+#ifdef HOST
+    { extern void sim_data(int, const uint8_t *); sim_data(dt, q + 2); dr_r = dr_w; }
+#endif
+}
+#ifndef HOST
+PGTEXT static int dr_pending(void) { return dr_r != dr_w; }
+PGTEXT static void dr_send(void)
+{
+    uint8_t p[16], *q = dr_q[dr_r % DR_N];
+    int i, n = dr_part ? 12 : 13;
+    p[0] = (uint8_t)(q[0] | dr_part); p[1] = q[1];
+    for (i = 0; i < n; i++) p[2 + i] = q[2 + (dr_part ? 13 : 0) + i];
+    if (!mb_send(0x6A, p, 2 + n)) return;
+    if (dr_part) dr_r++;
+    dr_part ^= 1;
+}
+/* On a quiet channel the stock DSP sends the ARM nothing at all, so its waits and retries (dmr_sms.c, positions) would stand
+   still: while the ARM asks for it (1 = every 50 ms, 2 = every second), an empty 0x6A message (data type 0) calls it */
+#define TICK_ADDR 0x80001EBCu                  /* the last word of the position packet's two lines: the ARM's alone */
+static uint8_t tick_n, tick_on;
+PGTEXT static int tick_due(void) { return tick_on; }
+PGTEXT static void tick_send(void)
+{
+    static const uint8_t p[2] = { 0, 0 };
+    if (mb_send(0x6A, p, 2)) tick_on = 0;
+}
+PGTEXT static void tick_poll(void)              /* every 50 ms */
+{
+    uint32_t v;
+    ps_inv(TICK_ADDR & ~63u, 16);
+    v = *(const volatile uint32_t *)TICK_ADDR;
+    if (tick_n < 255) tick_n++;
+    if (v == 1u || (v == 2u && tick_n >= 20)) { tick_n = 0; tick_on = 1; }
+}
+#endif
+
+#ifndef HOST
+/* who is on the channels, for what the radio sends by itself (src/arm/pager_tx.c DSP_CH), 4 bits a band: voice within 0.5 s on
+   an unknown slot, TS1, TS2; bit 3 = a repeater's downlink (its CACH) within 1 s */
+PGTEXT static uint32_t ch_state(void)
+{
+    static uint32_t n_cach[2], cach_blk[2];
+    uint32_t m = 0;
+    int b, s;
+    for (b = 0; b < 2; b++) {
+        if (rxs[b]->n_cach_ok != n_cach[b]) { n_cach[b] = rxs[b]->n_cach_ok; cach_blk[b] = blocks | 1u; }
+        for (s = 0; s < 3; s++) if (vc_blk[b][s] && blocks - vc_blk[b][s] + 1u < 1001u) m |= 1u << (4 * b + s);
+        if (cach_blk[b] && blocks - cach_blk[b] + 1u < 2001u) m |= 8u << (4 * b);
+    }
+    return m;
+}
+#endif
+
 /* every block (cp_account) */
 PGTEXT static void px_tick(void)
 {
@@ -4118,18 +4296,28 @@ PGTEXT static void px_tick(void)
     if (++px_div < 100) return;                    /* every 50 ms */
     px_div = 0;
     ms = now_ms();
+#ifndef HOST
+    {   /* our clock for the ARM (its waits for answers, src/arm/pager_tx.c DSP_MS), in the line that is ours alone */
+        volatile uint32_t *l1dwbar = (volatile uint32_t *)0x01844040u, *l1dwwc = (volatile uint32_t *)0x01844044u;
+        int w;
+        ((volatile uint32_t *)DD_ST)[1] = ms; ((volatile uint32_t *)DD_ST)[2] = ch_state();
+        *l1dwbar = DD_ST; *l1dwwc = 3;
+        for (w = 0; w < 10000 && *l1dwwc; w++) ;
+    }
+    tick_poll();
+#endif
     txing = read_tsc() - tx_last_tsc < TX_GAP_CYC;
     if (px_state != PG_AIR && ps_read_hdr()) { ps_flush_apply(); ps_publish(PS_MS()); }   /* the ARM's clock, flushes */
     switch (px_state) {
     case PG_IDLE:
-        if (px_read()) { px_seq = px_job.seq; px_res = 0; px_state = PG_REQ; px_t = ms; px_tsend = ms - 1000u; }
+        if (px_read()) { px_seq = px_job.seq; px_res = 0; px_state = PG_REQ; px_t = ms; px_tsend = ms - 1000u; px_dmr = (px_job.rate & PX_DMR) != 0; }
         break;
     case PG_REQ:
         if (ms - px_t > PG_KEY_MS) px_finish(PGR_NOKEY);
         else if (ms - px_tsend >= 50u) { px_tsend = ms; px_send(PGOP_KEY); }
         break;
     case PG_AIR:
-        if (!txing) { px_on = 0; px_finish(PGR_ABORT); }    /* TX ended under us: the user's PTT, TOT */
+        if (!txing && !px_walking()) { px_on = 0; px_finish(PGR_ABORT); }    /* TX ended under us: the user's PTT, TOT */
         break;
     default:                                       /* PG_END */
         if (ms - px_tsend >= 50u) { px_tsend = ms; if (px_send(PGOP_DONE)) px_done_ok = 1; }
@@ -4146,6 +4334,22 @@ PGTEXT static int px_keyup(int dv)
     uint32_t mark;
     if (px_state == PG_IDLE && !px_seq_done) return 0;
     mark = px_keymark();
+    if (px_dmr) {                                  /* 2 = this key-up is the job, as DMR */
+        if (!dv) {                                 /* FM: also when the band changed while the walk listened (the ARM lets go) */
+            if (mark == px_seq && (px_state == PG_REQ || px_state == PG_AIR)) px_finish(PGR_NOTFM);
+            return 0;
+        }
+        if (px_state == PG_END && mark == px_seq_done) return 2;
+        if (px_state == PG_AIR && px_walking()) {
+            if (mark == px_seq) return 2;
+            px_finish(PGR_ABORT);                  /* the user pressed PTT while the walk listened: this is their call */
+            return 0;
+        }
+        if (px_state != PG_REQ || mark != px_seq) return 0;
+        if (!sb_read()) { px_finish(PGR_BAD); return 2; }
+        px_state = PG_AIR;
+        return 2;
+    }
     if (px_state == PG_END && mark == px_seq_done && !dv) {   /* the ARM's key-up came after the job ended: carrier */
         px_on = 1; px_lead = 0; px_mod.done = 1; return 1;
     }
@@ -4237,8 +4441,10 @@ COLD static void tx_common(int16_t *out, int dv)
 #endif
         tx_dv = dv;
         tx_on = tx_n <= TX_SWEEP && ((TX_MODES >> dv) & 1);
-        px_on = 0;
-        if (px_keyup(dv)) tx_on = 0;                /* a page job: this FM key-up is the page */
+        px_on = 0; dd_live = 0;
+        i = px_keyup(dv);
+        px_air = i == 2;                            /* a DMR data job */
+        if (i == 1) tx_on = 0;                      /* a page job: this FM key-up is the page */
         if (!dv || !ht_keyup()) ht_on = 0;
         else tx_on = 0;                             /* MMDVM hotspot host key-up: stock D-STAR carries host frames */
         {
@@ -4307,9 +4513,11 @@ COLD static void tx_common(int16_t *out, int dv)
                 dtx.src = src; dtx.dst = dst; dtx.flco = (int)flco; dtx.cc = (int)cc;
             }
         }
+        if (px_air && (!tx_on || tx_kind != 1)) { px_air = 0; tx_on = 0; if (px_state == PG_AIR) px_finish(PGR_NOTFM); }   /* not a DMR channel */
         if (tx_on) {
             dtx.dup = TX_DUP; dtx.shift_syms = TX_SHIFT_OF(tx_setting);
             dtx.n_wake = TX_WAKE; dtx.n_hdr = TX_NHDR; dtx.n_term = 2;
+            if (px_air) px_dmr_setup();
 #ifdef TX_MEASURE
             dtx.csbko = 0x3D;                 /* preamble CSBK for the whole key-up: hotspot stays idle, logs every burst */
             dtx.n_wake = 1000000;
@@ -4483,7 +4691,7 @@ COLD static void tx_common(int16_t *out, int dv)
 #endif
             }
             if (tx_rel && !tx_rel_back) {
-                uint32_t hmax = tx_kind == 4 ? TX_HOLD_MAX_M17 : TX_HOLD_MAX;
+                uint32_t hmax = tx_kind == 4 ? TX_HOLD_MAX_M17 : TX_HOLD_MAX + TX_HOLD_DATA;
                 if (tx_kind == 4 && tx_blocks - tx_rel >= hmax - 200u) m17_tx_stop(&mtx);   /* end before the cap */
                 if (!tx_cur_done() && tx_blocks - tx_rel < hmax) *rel = 0;
                 else if (tx_cur_finished() || tx_blocks - tx_rel >= hmax) {   /* last terminator fully sent */
@@ -4503,7 +4711,7 @@ COLD static void tx_common(int16_t *out, int dv)
 #else
         if (!tx_rel && sim_release) { tx_rel = tx_blocks; tx_rel_units = dtx.n_units; tx_rel_bursts = dtx.n_bursts; tx_stop_cur(); }
         if (tx_rel && tx_kind == 4 && tx_blocks - tx_rel >= TX_HOLD_MAX_M17 - 200u) m17_tx_stop(&mtx);
-        if (tx_rel && !tx_rel_back && (tx_cur_finished() || tx_blocks - tx_rel >= (tx_kind == 4 ? TX_HOLD_MAX_M17 : TX_HOLD_MAX)))
+        if (tx_rel && !tx_rel_back && (tx_cur_finished() || tx_blocks - tx_rel >= (tx_kind == 4 ? TX_HOLD_MAX_M17 : TX_HOLD_MAX + TX_HOLD_DATA)))
             tx_rel_back = tx_blocks;
 #endif
     }
@@ -4513,6 +4721,8 @@ COLD static void tx_common(int16_t *out, int dv)
     else if (dv && tx_kind == 5) p25_tx_render(&ptx, out, 24);
     else dmr_tx_render(&dtx, out, 24);
     if (dv && term_our) term_our_tap();
+    if (dd_live && dtx.phase == DMR_TX_DONE && !dtx.unit_live) dd_sent();
+    if (px_air && px_state == PG_AIR && dtx.phase == DMR_TX_DONE && !dtx.unit_live && dtx.ctl >= 0x46) px_finish(PGR_SENT);
     if (tx_rel) tx_after = ((dtx.n_units - tx_rel_units) & 0xFF) | (((dtx.n_bursts - tx_rel_bursts) & 0xFF) << 8)
                          | ((tx_rel_back ? tx_rel_back - tx_rel : 0xFFFFu) << 16);
     if (tx_pol < 0) for (i = 0; i < 24; i++) out[i] = (int16_t)(out[i] == -32768 ? 32767 : -out[i]);

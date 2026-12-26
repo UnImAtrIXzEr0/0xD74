@@ -41,6 +41,7 @@ void ui_p25(const volatile uint8_t *d);
 
 void walk_msg(const volatile uint8_t *d);       /* walk.c */
 void pager_dsp(const volatile uint8_t *d);      /* pager_tx.c: page TX key / done */
+void pager_dmr_rx(const volatile uint8_t *d);   /* a received DMR data burst */
 void pager_poll(void);
 void walk_publish(void);
 
@@ -74,6 +75,7 @@ uint64_t dmr_dsp_handler(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)
     else if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x67u) mmdvm_tq_req(DSP_MSG_DATA);   /* terminal: host frames */
     else if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x68u) crash_msg(DSP_MSG_DATA);      /* crash record -> SD */
     else if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x69u) pager_dsp(DSP_MSG_DATA);      /* POCSAG page TX */
+    else if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x6Au) pager_dmr_rx(DSP_MSG_DATA);   /* DMR data burst */
     else {
         pager_poll();
         if ((h & 0xFu) == 4u) mmdvm_rx_event(h, DSP_MSG_DATA);   /* MMDVM hotspot: band A stock RX events */

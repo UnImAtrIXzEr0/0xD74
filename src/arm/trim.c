@@ -134,6 +134,7 @@ uint32_t term_setting(void)                     /* 0 off, 1 MMDVM Terminal, 2 MM
     return (t.sel & SEL_HS) == SEL_HS ? 2u : (t.sel & SEL_HS) == SEL_TERM ? 1u : 0u;
 }
 uint32_t hs_get(void) { return term_setting(); }
+void posiv_changed(void);                       /* pager_tx.c */
 void hs_set(uint32_t v)
 {
     trim_set_t t;
@@ -141,6 +142,7 @@ void hs_set(uint32_t v)
     t.sel = (uint8_t)((t.sel & SEL_TRIM) | (v == 2u ? SEL_HS : v == 1u ? SEL_TERM : 0u));
     trim_write(&t);
     mmdvm_term_update(term_setting());
+    posiv_changed();
 }
 #define T1_HS 0x7100
 __attribute__((aligned(4))) const int16_t hs_opts[3] = { 1, T1_HS, T1_HS + 1 };      /* 1 = the stock's "Off" */
@@ -171,7 +173,9 @@ __attribute__((aligned(4))) const int16_t ysftx_opts[2] = { T1_SUBST + 13, T1_SU
 #define T1_RB   0x7500
 #define T1_PGRX 0x7600
 uint32_t pgrx_get(void); void pgrx_set(uint32_t v); uint32_t pgclock_get(void); void pgclock_set(uint32_t v);
-uint32_t pos_get(void); void pos_set(uint32_t v);
+uint32_t postx_get(void); void postx_set(uint32_t v);
+#define T1_IV   0x7700
+__attribute__((aligned(4))) const int16_t postx_opts[9] = { 1, T1_IV, 2, T1_IV + 1, T1_IV + 2, T1_IV + 3, T1_IV + 4, T1_IV + 5, T1_IV + 6 };
 uint32_t ysftx_get(void); void ysftx_set(uint32_t v);
 uint32_t rubric_get(int k); void rubric_set(int k, uint32_t v); const char *rubric_name(int r); int rubric_selected(int r);
 __attribute__((aligned(4))) const int16_t pgrx_opts[4] = { 1, 2, T1_PGRX, T1_PGRX + 1 };
@@ -277,8 +281,8 @@ __asm__(
     "    .word rb8_get, rb8_set, 0, rb_opts\n"              /* 155 Rubric 9 (max: rb_build) */
     "    .byte 0, 0, 0, 0x5f\n"
     "    .word rb9_get, rb9_set, 0, rb_opts\n"              /* 156 Rubric 10 (max: rb_build) */
-    "    .byte 0, 1, 0, 0x5f\n"
-    "    .word pos_get, pos_set, 0, onoff_opts\n"          /* 157 YSF/M17 Position (menu.c): Off, On */
+    "    .byte 0, 8, 0, 0x5f\n"
+    "    .word postx_get, postx_set, 0, postx_opts\n"      /* 157 Position TX (menu.c): Off, Manual, On, 1 .. 60 min */
     "    .text\n");
 
 /* item -> list editor (replaces c003dea0): stock {u16 item, u16 editor} pairs at 0xC003DECC, 0xFFFF end, else 0 */
@@ -293,8 +297,8 @@ uint32_t le_lookup(uint32_t item)
     if (item == 219) return 141;
     if (item == 220) return 146;                                /* 653 */
     if (item == 221) return 157;                                /* 654 */
-    if (item >= 222 && item <= 225) return 142 + (item - 222);  /* 660..663 */
-    if (item >= 226 && item <= 235) return 147 + (item - 226);  /* 670..679 */
+    if (item >= 223 && item <= 226) return 142 + (item - 223);  /* 660..663 */
+    if (item >= 227 && item <= 236) return 147 + (item - 227);  /* 670..679 */
     if (item >= 208 && item <= 216) {
         static const uint8_t dg_ed[9] = { 133, 134, 135, 0, 136, 0, 137, 138, 0 };
         return dg_ed[item - 208];
@@ -331,6 +335,12 @@ void t1_text(char *dst, int idx)
         static const char sub_txt[15][20] = { "First", "ID", "NOID", "Low", "Normal", "High", "TG Filter", "Monitor",
                                               "TS Filter", "TG+TS Filter", "512", "1200", "2400", "DN", "VW" };
         MEMCPY(dst, sub_txt[idx - T1_SUBST], 20);
+        return;
+    }
+    if (idx >= T1_IV && idx <= T1_IV + 6) {
+        static const char iv_txt[7][8] = { "Manual", "1 min", "5 min", "10 min", "20 min", "30 min", "60 min" };
+        const char *s = iv_txt[idx - T1_IV];
+        for (i = 0; i < 20; i++) { dst[i] = *s; if (*s) s++; }
         return;
     }
     if (idx >= T1_PGRX && idx <= T1_PGRX + 1) {

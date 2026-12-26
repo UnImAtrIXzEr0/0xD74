@@ -546,10 +546,14 @@ uint32_t term_setting(void);                    /* trim.c: menu 997 = MMDVM Term
 void mmdvm_term_update(uint32_t set);           /* below */
 static uint8_t term_live;
 void pos_keyup(void);                           /* pos.c */
+void pager_dmr_txreq(void);                     /* pager_tx.c */
+void walk_txreq(void);                          /* walk.c */
 
 void term_tx_prep(void)                         /* replaces bl c00c55de in handler 17 (every slot-1 TX request) */
 {
     uint8_t t;
+    walk_txreq();
+    pager_dmr_txreq();
     pos_keyup();                                /* before the DSP starts: no old position in this call */
     mmdvm_term_update(term_setting());          /* the menu setting itself decides, not a cached copy (trim.c tx_freq
                                                    reads settings in this task the same way) */

@@ -3,6 +3,30 @@
 Versions are shown on the radio in **Menu → Configuration → System → 991 Version**. Flash both images (DSP and ARM) when
 you update: see [Flash](README.md#flash).
 
+## V2.14 (2026-12-26)
+
+### Added
+- **Your position on APRS from DMR (BrandMeister):** with 654 On, a short data call with your position follows a DMR call, at most
+  every 5 minutes. See [Position TX](README.md). Menu **655 DMR APRS ID** sets another gateway ID; `Auto` takes the one of your country.
+  The **[BCN]** key sends it at once while the operating band is on a DMR channel; elsewhere it stays the APRS beacon key. 654 can also
+  send it every 1 to 60 minutes without a call: **the radio then transmits by itself.** Off by default.
+- **Text messages over DMR (SMS):** send one from the APRS message screen to `DM` and the DMR ID (`DM2631234`), or with Reply.
+  Texts to your DMR ID come into the message list and are confirmed automatically: **the radio transmits briefly by
+  itself for that**, on the operating band. Made for BrandMeister's text service (`DM262993`) and radios that use the Motorola
+  format. See [Text messages over DMR](README.md).
+
+### Changed
+- **Menu 654 is now called Position TX** (was YSF/M17 Position) and covers DMR too. New values: `Manual` (only the key sends it) and the
+  intervals. **If you had it On for YSF or M17, your DMR calls
+  now send your position as well.** The default stays Off.
+- **The submenu 65x is now called Digital Modes** (was Digital Audio). The menu numbers and your settings stay the same.
+
+### Fixed
+- **DMR on a repeater or duplex hotspot:** a call could fail after an earlier one had been broken off (PTT released) while the radio
+  was waiting for the repeater: it kept sending the wake-up until PTT was released.
+- **DMR on a repeater or duplex hotspot:** the first call after switching on or changing the mode could go out on the other timeslot in rare
+  cases, and with DMR repeaters on both bands the timing of the wrong one could be used.
+
 ## V2.13 (2026-12-25)
 
 ### Added

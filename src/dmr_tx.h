@@ -24,7 +24,7 @@
 #define DMR_TX_UNIT_SYMS 144
 #define DMR_TX_GUARD     12
 
-enum { DMR_TX_IDLE = 0, DMR_TX_WAKE, DMR_TX_HDR, DMR_TX_VOICE, DMR_TX_TERM, DMR_TX_DONE };
+enum { DMR_TX_IDLE = 0, DMR_TX_WAKE, DMR_TX_HDR, DMR_TX_VOICE, DMR_TX_TERM, DMR_TX_DONE, DMR_TX_DATA };
 
 /* fills d[49] (ambe_d bit order as DSD/mbelib, one bit per char) with the next 20 ms frame */
 typedef void (*dmr_tx_voice_cb)(void *ctx, char d[49]);
@@ -39,6 +39,11 @@ typedef struct {
     int      n_wake, n_hdr, n_term;
     int      bs_sync;        /* test only: BS-sourced syncs instead of MS */
     int      csbko;          /* wake-up CSBK opcode (0 = 0x38 BS_Dwn_Act; 0x3D = preamble, does not wake a hotspot) */
+    const uint8_t *data;     /* a data packet after the call's terminators: n_data bursts of 12 bytes, the data header and */
+    int      n_data, n_dpre; /* its rate 1/2 blocks, with n_dpre preamble CSBKs in front (0: none) */
+    int      data_only;      /* no voice call around it: preambles and packet right after the wake-up; the records of data are
+                                26 bytes then (data type, the burst's 196 bits ready coded) */
+    uint32_t data_dst;       /* the packet's destination (private), for the preambles */
     int      tag;            /* measurement only: nonzero -> wake CSBK bytes 2,3 = tag, bal */
     int      bal;            /* see dmr_tx_wake_sum(): chosen so the burst's mean symbol level is ~0 */
     float    amp;            /* output units for symbol +3 (DC-equivalent) */

@@ -1,5 +1,5 @@
 /*
- * Own position in our YSF (DN) and M17 calls, menu 654 "YSF/M17 Position" (default Off).
+ * Own position in our YSF (DN), M17 and DMR calls, menu 654 "Position TX" (default Off).
  *
  * Source: as the stock D-STAR "GPS Info. in Frame" (c00edcf4): menu 401 My Position picks the live $GPRMC sentence
  * (c00462a0; only with 400 Built-in GPS on and a valid fix) or one made from a stored position (c0046354). The digits
@@ -7,11 +7,15 @@
  *
  * At each key-up the UI task publishes the ready-made fields for the DSP (hook.c POS_ADDR):
  *   YSF: the 20 bytes of DT1 + DT2 (V/D mode 2 DCH, FN 6 and 7): a Yaesu radio's short position record, Mic-E coded;
- *   M17: the META field with a GNSS record (M17 specification 2.0).
+ *   M17: the META field with a GNSS record (M17 specification 2.0);
+ *   DMR: a data packet the DSP sends right after the call, on the same key-up (hook.c DD_ADDR): a Motorola LRRP report to
+ *        BrandMeister's APRS gateway <country code>999 or the ID set in 655, at most every DD_MIN_S.
+ *        Also without a call, with the [BCN] key or every so many minutes (pager_tx.c bcn_tick asks for the packet and sends it).
  * No position (switch off, no fix): the block says so, and nothing is sent.
  */
 #include <stdint.h>
 #include "pos.h"
+#include "dmr_data.h"
 
 /* ---- NMEA $GPRMC -> latitude / longitude in 1/10000 minutes (host test: src/test/pos_test.c) ---- */
 static int digits(const char *s, int n, uint32_t *v)
@@ -100,8 +104,70 @@ void pos_m17(int32_t lat, int32_t lon, uint8_t o[14])
 #define RMC_LIVE ((int (*)(int, char *, int))0xc00462a1u)                  /* sentence (4 = RMC), dst, size -> length */
 #define RMC_MEM  ((int (*)(int, int, char *, int))0xc0046355u)             /* My Position 0..4, sentence, dst, size */
 uint32_t pos_get(void);                         /* menu.c: 654 */
+uint32_t aprs_id(void);                         /* menu.c: 655, 0 = Auto */
 
 static uint8_t set8(uint32_t addr) { uint8_t v = 0; SET_RD(addr, 1, &v); return v; }
+
+/* ---- DMR: the packet for the DSP (hook.c DD_ADDR), uncached here ---- */
+#define DD         ((volatile uint32_t *)0x80001E40u)   /* magic, seq | bursts << 8, dst, src, 8 bursts of 12 bytes, sum */
+#define DD_ST      (*(volatile uint32_t *)0x80001EC0u)  /* the DSP's: magic ^ seq once that packet has gone out */
+#define DD_MAGIC   0x54414444u                          /* "DDAT" */
+#define DD_BURSTS  8
+#define DD_MIN_S   300u
+#define TXCFG      ((volatile uint32_t *)0x80001F80u)   /* ui.c publish_txcfg: magic, mode (kind in bits 0-7, 1 = DMR), dst, src */
+#define TXCFG_MAGIC 0x54524D44u
+#define TIME_GET   ((void (*)(uint8_t *, int))0xc001a89fu)                  /* YY MM DD hh mm ss; 1 = read the RTC */
+
+/* the packet of an interval report, asked for by the DSP-control task (pager_tx.c), made here in the UI task */
+volatile uint8_t bcn_st;                        /* 0 nothing, 1 asked for, 2 ready, 3 no position */
+uint8_t bcn_pkt[DD_BURSTS * DD_BLOCK];
+int bcn_n;
+uint32_t bcn_dst, bcn_ms, bcn_sent_dst;         /* the last one that went out: DSP clock, 0 = none yet */
+#define DSP_MS (*(volatile uint32_t *)0x80001EC4u)
+static uint32_t ip_id;
+static void bcn_make(int32_t lat, int32_t lon)
+{
+    uint8_t l[DD_LRRP_LEN];
+    uint32_t src = TXCFG[3];
+    int i;
+    bcn_dst = aprs_id();
+    if (!bcn_dst) bcn_dst = dd_aprs_id(src);
+    for (i = 0; i < DD_BURSTS * DD_BLOCK; i++) bcn_pkt[i] = 0;
+    bcn_n = TXCFG[0] == TXCFG_MAGIC && (TXCFG[1] & 0xFFu) == 1u && bcn_dst ? dd_udp(bcn_dst, src, DD_LRRP_PORT, ++ip_id, l, dd_lrrp(lat, lon, l), bcn_pkt, DD_BURSTS) : 0;
+    __asm__ volatile("" ::: "memory");
+    bcn_st = bcn_n ? 2 : 3;
+}
+
+static void dd_publish(int32_t lat, int32_t lon)
+{
+    static uint32_t seq, t_job, t_sent, last_dst;
+    static uint8_t have;
+    static union { uint32_t w[DD_BURSTS * 3]; uint8_t b[DD_BURSTS * DD_BLOCK]; } p;
+    uint8_t l[DD_LRRP_LEN], t[6];
+    uint32_t src = TXCFG[3], dst = aprs_id(), now, sum = 0, h[4];
+    int n, i;
+    if (!dst) dst = dd_aprs_id(src);
+    if (TXCFG[0] != TXCFG_MAGIC || (TXCFG[1] & 0xFFu) != 1u || !dst) return;
+    TIME_GET(t, 1);
+    now = t[2] * 86400u + t[3] * 3600u + t[4] * 60u + t[5];               /* a new month looks like a long time: sends */
+    if (seq && DD_ST == (DD_MAGIC ^ seq)) { t_sent = t_job; have = 1; }   /* the last one went out */
+    if (dst != last_dst) have = 0;              /* another gateway: does not wait */
+    if (have && now - t_sent < DD_MIN_S) return;
+    if (bcn_ms && dst == bcn_sent_dst && DSP_MS - bcn_ms < DD_MIN_S * 1000u) return;     /* an interval report just went out */
+    for (i = 0; i < DD_BURSTS * 3; i++) p.w[i] = 0;
+    n = dd_lrrp(lat, lon, l);
+    n = dd_udp(dst, src, DD_LRRP_PORT, ++ip_id, l, n, p.b, DD_BURSTS);
+    if (!n) return;
+    seq = seq >= 255u ? 1u : seq + 1u;
+    t_job = now;
+    last_dst = dst;
+    h[0] = DD_MAGIC; h[1] = seq | (uint32_t)n << 8; h[2] = dst; h[3] = src;
+    for (i = 0; i < 4; i++) sum += h[i];
+    for (i = 1; i < 4; i++) DD[i] = h[i];
+    for (i = 0; i < DD_BURSTS * 3; i++) { DD[4 + i] = p.w[i]; sum += p.w[i]; }
+    DD[4 + DD_BURSTS * 3] = sum;
+    DD[0] = DD_MAGIC;                           /* last, as below */
+}
 
 static volatile uint8_t pos_req;
 void ui_wake_dsp(void);                         /* pghot.c: wake the UI task (its own message pool) */
@@ -112,6 +178,7 @@ void ui_wake_dsp(void);                         /* pghot.c: wake the UI task (it
 void pos_keyup(void)
 {
     POSB[0] = 0;
+    DD[0] = 0;
     if (!pos_get()) return;
     pos_req = 1;
     ui_wake_dsp();
@@ -124,20 +191,25 @@ void pos_tick(void)
     union { uint32_t w[9]; uint8_t b[36]; } p;
     int32_t lat, lon;
     uint32_t src, sum = 0;
-    int i, n = 0;
-    if (!pos_req) return;
+    int i, n = 0, call = pos_req, bcn = bcn_st == 1;
+    if (!call && !bcn) return;
     pos_req = 0;
     for (i = 0; i < 104; i++) s[i] = 0;
     src = set8(0x11C0u);                        /* 401: 0..4 stored, else GPS */
     if (src < 5u) n = RMC_MEM((int)src, 4, s, 100);
     else if (set8(0x1100u) == 1u) n = RMC_LIVE(4, s, 100);                  /* 400 Built-in GPS */
-    if (n < 20 || n > 100 || !pos_parse_rmc(s, set8(0x1101u), &lat, &lon)) return;
-    if (!lat && !lon) return;                   /* a My Position never filled in */
+    if (n < 20 || n > 100 || !pos_parse_rmc(s, set8(0x1101u), &lat, &lon) || (!lat && !lon)) {      /* 0, 0: a My Position never filled in */
+        if (bcn) bcn_st = 3;
+        return;
+    }
+    if (bcn) bcn_make(lat, lon);
+    if (!call) return;
     p.w[8] = 0;
     pos_ysf(lat, lon, p.b);
     pos_m17(lat, lon, p.b + 20);
     for (i = 0; i < 9; i++) { POSB[1 + i] = p.w[i]; sum += p.w[i]; }
     POSB[10] = sum;
     POSB[0] = POS_MAGIC;                        /* last: the DSP takes a block only with its magic and the right sum */
+    dd_publish(lat, lon);
 }
 #endif

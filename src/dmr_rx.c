@@ -379,7 +379,7 @@ RX_COLD static void decode_lc(dmr_rx_t *rx, const unsigned char *bits, int dt)
 RX_COLD static void decode_data_burst(dmr_rx_t *rx, dmr_pend_t *p)
 {
     float g = 0, c = 0, best_e = 1e30f, ig;
-    int d, best_d = 0, j, dt;
+    int d, best_d = 0, j, dt, data;
     for (d = -DMR_FLY_SEARCH; d <= DMR_FLY_SEARCH; d++) {
         float *ys = s_ys, *ss = s_ss, gg, cc, r;
         int k;
@@ -401,8 +401,9 @@ RX_COLD static void decode_data_burst(dmr_rx_t *rx, dmr_pend_t *p)
         v = fec_near(w, g2087_cw, 256, 12, 3);
         dt = v < 0 ? (int)(w >> 12 & 15) : v & 15;
         cc_seen(rx, v < 0 ? -1 : v >> 4);
+        data = v >= 0 && dt >= 6 && dt <= 8 && rx->data_cb;
     }
-    if (dt != 1 && dt != 2) return;
+    if (dt != 1 && dt != 2 && !data) return;
     if (!cc_pass(rx)) return;
     for (j = 0; j < 108; j++) {
         int dib;
@@ -410,6 +411,7 @@ RX_COLD static void decode_data_burst(dmr_rx_t *rx, dmr_pend_t *p)
         dib = sym2dibit(slice((YAT(rx, payload_time(p->ts + best_d, j)) - c) * ig));
         s_bits[2 * j] = (unsigned char)((dib >> 1) & 1); s_bits[2 * j + 1] = (unsigned char)(dib & 1);
     }
+    if (data) { rx->lc_ts = p->ts + (uint32_t)best_d; rx->data_cb(rx->ctx, dt, s_bits); return; }
     if (!lc_tables_ok) lc_tables();
     rx->lc_ts = p->ts + (uint32_t)best_d;
     decode_lc(rx, s_bits, dt);
@@ -480,19 +482,23 @@ RX_COLD static void cach_tact(dmr_rx_t *rx, uint32_t ts, int sign)
     at = b[0]; tc = b[4]; ls1 = b[8]; ls0 = b[12];
     if (b[14] != (at ^ tc ^ ls1) || b[18] != (tc ^ ls1 ^ ls0) || b[22] != (at ^ tc ^ ls0)) { rx->n_cach_bad++; return; }
     rx->n_cach_ok++;
-    rx->cach_ts = ts; rx->cach_tc = tc; rx->cach_new = 1;
+    rx->cach_ts = ts; rx->cach_tc = tc; rx->cach_new = 1; rx->cach_sure = rx->pol_ok;
 }
 
 RX_COLD static void on_sync(dmr_rx_t *rx, uint32_t ts, int sign, float c2, int ms)
 {
     int i;
-    if (!ms) cach_tact(rx, ts, sign);             /* only a downlink has a CACH */
     /* polarity check: same-sign syncs 60 ms apart (same slot; the other slot's
        syncs interleave at 30 ms, so look at the last two) are data/idle bursts.
        A radio or simplex hotspot sends only a few of those at a call's start and with the wrong polarity its whole
        call stayed silent: "data" syncs in the voice superframes' 360 ms raster, POL_VOICE_RUN in a row with none in
        between, are voice syncs. (Fewer in a row: idle bursts of a weak signal with most syncs lost look the same) */
     if (sign > 0) {
+        uint32_t n;
+        int at = 0;                                 /* bursts of this slot since its last "voice" sync */
+        for (n = 1; n <= 6 && !at; n++)
+            if ((rx->pos_n > 0 && near_n60(ts, rx->pos_ts[0], n)) || (rx->pos_n > 1 && near_n60(ts, rx->pos_ts[1], n))) at = (int)n;
+        if (at) rx->pol_ok = at == 6;               /* closer than a superframe: those are data syncs upside down */
         if ((rx->pos_n > 0 && near_n60(ts, rx->pos_ts[0], 1)) || (rx->pos_n > 1 && near_n60(ts, rx->pos_ts[1], 1))) rx->inv_score++;
         else if ((rx->pos_n > 0 && near_n60(ts, rx->pos_ts[0], 6)) || (rx->pos_n > 1 && near_n60(ts, rx->pos_ts[1], 6))) rx->inv_run = 0;
         rx->pos_ts[1] = rx->pos_ts[0]; rx->pos_ts[0] = ts; if (rx->pos_n < 2) rx->pos_n++;
@@ -501,6 +507,7 @@ RX_COLD static void on_sync(dmr_rx_t *rx, uint32_t ts, int sign, float c2, int m
         int at = 0;                                 /* bursts of this slot since its last "data" sync */
         for (n = 1; n <= 6 && !at; n++)
             if ((rx->neg_n > 0 && near_n60(ts, rx->neg_ts[0], n)) || (rx->neg_n > 1 && near_n60(ts, rx->neg_ts[1], n))) at = (int)n;
+        if (at) rx->pol_ok = at < 6;                /* a superframe apart: may be voice syncs upside down */
         if (at == 1 && rx->inv_score > 0) rx->inv_score--;
         if (at == 6) rx->inv_run++;
         else if (at) rx->inv_run = 0;
@@ -511,10 +518,13 @@ RX_COLD static void on_sync(dmr_rx_t *rx, uint32_t ts, int sign, float c2, int m
         rx->inv_score = rx->inv_run = 0;
         rx->n_pol_flips++;
         rx->pos_n = rx->neg_n = 0;
+        rx->pol_ok = 0;
+        rx->cach_new = 0;
         rx->trk = 0;
         for (i = 0; i < DMR_MAXPEND; i++) rx->pend[i].used = 0;
         return;
     }
+    if (!ms) cach_tact(rx, ts, sign);             /* only a downlink has a CACH */
     /* a sync at a flywheel slot ends that superframe's remaining flywheel bursts */
     for (i = 0; i < DMR_MAXPEND; i++) {
         dmr_pend_t *p = &rx->pend[i];
@@ -556,7 +566,7 @@ RX_COLD void dmr_rx_restart(dmr_rx_t *rx)
     for (i = 0; i < 256; i++) rx->xin[i] = 0;
     for (i = 0; i < DMR_SPS * 48; i++) ((float *)rx->ph)[i] = 0;
     for (i = 0; i < DMR_SPS * (1 + DMR_MAXAUX); i++) { ((double *)rx->ph_s)[i] = 0; ((double *)rx->ph_q)[i] = 0; }
-    rx->trk = 0; rx->pos_n = rx->neg_n = 0; rx->inv_score = rx->inv_run = 0;
+    rx->trk = 0; rx->pos_n = rx->neg_n = 0; rx->inv_score = rx->inv_run = 0; rx->pol_ok = 0;
     rx->cc_rx = rx->cc_alt = -1;
     for (i = 0; i < DMR_MAXAUX; i++) rx->aux_trk[i] = 0;
 }

@@ -609,13 +609,16 @@ DMRRX_BITS = [0x80000000, 0x00800000, 0x80800000, 0]           # bit 31 TG filte
 OVCM = ['Off', 'On']                                             # 652 DMR OVCM (src/arm/menu.c ovcm_get): bit 22
 PGRATE = ['512', '1200', '2400']                                 # 660 Pager TX Rate (src/arm/menu.c pgrate_get)
 YSFTX = ['DN', 'VW']                                             # 653 YSF TX (src/arm/menu.c ysftx_get): bit 21
-YSFPOS = ['Off', 'On']                                           # 654 YSF/M17 Position (src/arm/menu.c pos_get): 0x1780 bit 5
+YSFPOS = ['Off', 'On', 'Manual']                                # 654 Position TX (src/arm/menu.c postx_get): 0x1780 bit 5; bits 6-8 = 6 without bit 5: Manual, 1-6 with it: an interval (shown as On, only set in the radio)
+APRSID = 0x17F8                                                  # 655 DMR APRS ID (src/arm/menu.c aprs_id): {id, ~id}, 0 / erased = Auto
 PGRATE_F = [1, 0, 2]                                             # 0x10F8 bits 28-29 per option (0: an erased word, 1200)
 PGCALL = ['Off', 'On']                                           # 661 Pager TX Call: 0x10F8 bit 30 = Off
 PGRX = ['Off', 'On', 'Named', 'Monitor']                         # 662 Pager RX: 0x1780 bits 0-1 stored 1, 0, 2; Monitor bit 4
 PGRX_F = [1, 0, 2, 16]
 PGCLOCK = ['Off', 'On']                                          # 663 Pager Clock: 0x1780 bit 2
 RUBRIC = ['Off'] + [str(i) for i in range(1, 96)]                # 670-679 Rubric 1-10: 0x1788 r[10], 0xD7, XOR ^ 0x5A
+def _postx(w):
+    return 1 if w >> 5 & 1 else 2 if w >> 6 & 7 == 6 else 0
 RUBRIC_IDS = tuple(str(i) for i in range(670, 680))
 PGRX_IDS = ('662', '663') + RUBRIC_IDS
 
@@ -666,13 +669,14 @@ def menu_value(img, m):
         lo, hi = struct.unpack('<II', img[a:a + 8])
         return [lo // 1_000_000, hi // 1_000_000 - 1]
     ric, ids, nx = pair(img, 0x10E4) or 0, pair(img, 0x10F0), pair(img, 0x10F8) or 0
+    aprs = pair(img, APRSID)
     sel, learned = _trim(img)
     if m['id'] in PGRX_IDS:
         w = pair(img, 0x1780) or 0
         if m['id'] in RUBRIC_IDS:
             return _rubrics(img)[int(m['id']) - 670]
         return {'662': 3 if w & 16 else (1, 0, 2, 1)[w & 3], '663': w >> 2 & 1}[m['id']]
-    return {'650': 0 if ric >> 28 & 1 else {1: 1, 2: 3}.get(ric >> 29 & 3, 2), '651': DMRRX_BITS.index(ric & 0x80800000), '652': ric >> 22 & 1, '653': ric >> 21 & 1, '654': (pair(img, 0x1780) or 0) >> 5 & 1, '660': {1: 0, 2: 2}.get(nx >> 28 & 3, 1), '661': 0 if nx >> 30 & 1 else 1, '992': (ric >> 24 & 15) ^ 1, '993': str(ids) if ids and 1 <= ids <= 16777215 else '',
+    return {'650': 0 if ric >> 28 & 1 else {1: 1, 2: 3}.get(ric >> 29 & 3, 2), '651': DMRRX_BITS.index(ric & 0x80800000), '652': ric >> 22 & 1, '653': ric >> 21 & 1, '654': _postx(pair(img, 0x1780) or 0), '655': str(aprs) if aprs and aprs <= 16777215 else 'Auto', '660': {1: 0, 2: 2}.get(nx >> 28 & 3, 1), '661': 0 if nx >> 30 & 1 else 1, '992': (ric >> 24 & 15) ^ 1, '993': str(ids) if ids and 1 <= ids <= 16777215 else '',
             '994': str(nx & 0xFFFF) if nx & 0xFFFF else '', '995': str(ric & 0x1FFFFF) if ric & 0x1FFFFF else '',
             '996': (sel & 63 or 21) - 1, '997': HS_BITS.index(sel & 0xC0 if sel & 0x40 else 0),
             '998': f'{nx >> 16 & 0xFFF:03X}' if nx >> 16 & 0x8000 else 'Auto'}[m['id']]
@@ -772,8 +776,12 @@ def set_menu(img, sid, value):
             v = number(value, what, 0, 1)                # DN, VW: bit 21
             _put_pair(out, 0x10E4, ric & ~0x00200000 | v << 21)
         elif sid == '654':
-            v = number(value, what, 0, 1)                # Off, On: 0x1780 bit 5
-            _put_pair(out, 0x1780, (pair(img, 0x1780) or 0) & ~0x20 | v << 5)
+            v, w = number(value, what, 0, 2), pair(img, 0x1780) or 0      # an interval set in the radio stays as long as it stays On
+            if v != _postx(w):
+                _put_pair(out, 0x1780, w & ~0x1E0 | (0, 0x20, 6 << 6)[v])
+        elif sid == '655':
+            v = str(value or '').strip()
+            _put_pair(out, APRSID, 0 if v.upper() in ('', 'AUTO') else number(v, what, 1, 16777215))
         elif sid in RUBRIC_IDS:
             r = _rubrics(img)
             r[int(sid) - 670] = number(value, what, 0, 95)

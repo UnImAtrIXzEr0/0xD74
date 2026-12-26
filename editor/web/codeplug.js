@@ -783,7 +783,9 @@ export const DMRRX = ['TG Filter', 'TS Filter', 'TG+TS Filter', 'Monitor'];   //
 export const DMRRX_BITS = [0x80000000, 0x00800000, 0x80800000, 0];        // bit 31 TG filter, bit 23 TS filter (0: Monitor)
 export const OVCM = ['Off', 'On'];                                          // 652 DMR OVCM (src/arm/menu.c ovcm_get): bit 22
 export const YSFTX = ['DN', 'VW'];                                          // 653 YSF TX (src/arm/menu.c ysftx_get): bit 21
-export const YSFPOS = ['Off', 'On'];                                        // 654 YSF/M17 Position (src/arm/menu.c pos_get): 0x1780 bit 5
+export const APRSID = 0x17F8;                                               // 655 DMR APRS ID (src/arm/menu.c aprs_id): {id, ~id}, 0 / erased = Auto
+export const YSFPOS = ['Off', 'On', 'Manual'];                             // 654 Position TX (src/arm/menu.c postx_get): 0x1780 bit 5; bits 6-8 = 6: Manual, 1-5: an interval (shown as On, only set in the radio)
+export const _postx = w => (w >>> 5 & 1 ? 1 : (w >>> 6 & 7) === 6 ? 2 : 0);
 export const PGRATE = ['512', '1200', '2400'];                              // 660 Pager TX Rate (src/arm/menu.c pgrate_get)
 export const PGRATE_F = [1, 0, 2];                                          // 0x10F8 bits 28-29 per option (0: an erased word, 1200)
 export const PGCALL = ['Off', 'On'];                                        // 661 Pager TX Call: 0x10F8 bit 30 = Off
@@ -833,12 +835,14 @@ export function menu_value(img, m) {
     if (RUBRIC_IDS.includes(m.id)) return _rubrics(img)[Number(m.id) - 670];
     return { 662: w & 16 ? 3 : [1, 0, 2, 1][w & 3], 663: w >>> 2 & 1 }[m.id];
   }
+  const aprs = pair(img, APRSID);
   const v = {
     650: ric >>> 28 & 1 ? 0 : ({ 1: 1, 2: 3 })[ric >>> 29 & 3] ?? 2,
     651: DMRRX_BITS.indexOf((ric & 0x80800000) >>> 0),
     652: ric >>> 22 & 1,
     653: ric >>> 21 & 1,
-    654: (pair(img, 0x1780) || 0) >>> 5 & 1,
+    654: _postx(pair(img, 0x1780) || 0),
+    655: aprs && aprs <= 16777215 ? String(aprs) : 'Auto',
     660: ({ 1: 0, 2: 2 })[nx >>> 28 & 3] ?? 1,
     661: nx >>> 30 & 1 ? 0 : 1,
     992: (ric >>> 24 & 15) ^ 1,
@@ -947,8 +951,11 @@ export function set_menu(img, sid, value) {
       const v = number(value, what, 0, 1);             // DN, VW: bit 21
       _put_pair(out, 0x10E4, ric & ~0x00200000 | v << 21);
     } else if (id === '654') {
-      const v = number(value, what, 0, 1);             // Off, On: 0x1780 bit 5
-      _put_pair(out, 0x1780, (pair(img, 0x1780) || 0) & ~0x20 | v << 5);
+      const v = number(value, what, 0, 2), w = pair(img, 0x1780) || 0;      // an interval set in the radio stays as long as it stays On
+      if (v !== _postx(w)) _put_pair(out, 0x1780, w & ~0x1E0 | [0, 0x20, 6 << 6][v]);
+    } else if (id === '655') {
+      const v = strip(pyStr(or(value, '')));
+      _put_pair(out, APRSID, ['', 'AUTO'].includes(v.toUpperCase()) ? 0 : number(v, what, 1, 16777215));
     } else if (RUBRIC_IDS.includes(id)) {
       const r = _rubrics(img);
       r[Number(id) - 670] = number(value, what, 0, 95);

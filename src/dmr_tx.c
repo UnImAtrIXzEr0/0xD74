@@ -226,7 +226,7 @@ void dmr_tx_start(dmr_tx_t *t)
 {
     int i;
     make_lc(t);
-    t->phase = t->n_wake > 0 ? DMR_TX_WAKE : t->n_hdr > 0 ? DMR_TX_HDR : DMR_TX_VOICE;
+    t->phase = t->data_only && t->n_data <= 0 ? DMR_TX_DONE : t->n_wake > 0 ? DMR_TX_WAKE : t->data_only ? DMR_TX_DATA : t->n_hdr > 0 ? DMR_TX_HDR : DMR_TX_VOICE;
     t->count = 0; t->vburst = 0; t->stop_req = 0;
     t->unit_sym = 0; t->unit_dup = 0; t->unit_live = 0; t->hold = t->pre_syms;
     t->sub = 0;
@@ -236,7 +236,7 @@ void dmr_tx_start(dmr_tx_t *t)
 
 void dmr_tx_stop(dmr_tx_t *t)
 {
-    if (t->phase != DMR_TX_IDLE && t->phase != DMR_TX_DONE && t->phase != DMR_TX_TERM) {
+    if (t->phase != DMR_TX_IDLE && t->phase != DMR_TX_DONE && t->phase != DMR_TX_TERM && t->phase != DMR_TX_DATA) {
         t->stop_req = 1;
         t->phase = t->n_term > 0 ? DMR_TX_TERM : DMR_TX_DONE;
         t->count = 0;
@@ -298,7 +298,7 @@ TX_COLD int dmr_tx_next_burst(dmr_tx_t *t, uint8_t *b)
         wake_burst(t, m, b);
         t->ctl = 0x43;
         if (++t->count >= t->n_wake) {
-            t->count = 0; t->phase = t->n_hdr > 0 ? DMR_TX_HDR : DMR_TX_VOICE;
+            t->count = 0; t->phase = t->data_only ? DMR_TX_DATA : t->n_hdr > 0 ? DMR_TX_HDR : DMR_TX_VOICE;
             /* a duplex hotspot starts its slot clock a fixed delay after hearing the wake-up, so which of its
                slots our 60 ms burst cadence hits is set here: one extra 30 ms unit moves us to the other slot */
             if (t->dup == 1) t->hold = t->shift_syms;
@@ -318,7 +318,31 @@ TX_COLD int dmr_tx_next_burst(dmr_tx_t *t, uint8_t *b)
         t->ctl = (uint8_t)(0x40 | dt);
         if (t->phase == DMR_TX_HDR) {
             if (++t->count >= t->n_hdr) { t->count = 0; t->phase = DMR_TX_VOICE; t->vburst = 0; }
-        } else if (++t->count >= t->n_term) { t->count = 0; t->phase = DMR_TX_DONE; }
+        } else if (++t->count >= t->n_term) { t->count = 0; t->phase = t->n_data > 0 ? DMR_TX_DATA : DMR_TX_DONE; }
+        break;
+    }
+    case DMR_TX_DATA: {
+        int k = t->count - t->n_dpre;                /* < 0: preambles, 0: header, then the blocks */
+        if (k < 0) {
+            m[0] = 0x80 | 0x3D; m[1] = 0;            /* LB, preamble CSBK */
+            m[2] = 0x80;                             /* data follows, to a radio */
+            m[3] = (uint8_t)(t->n_data - k - 1);     /* bursts still to follow */
+            m[4] = (uint8_t)(t->data_dst >> 16); m[5] = (uint8_t)(t->data_dst >> 8); m[6] = (uint8_t)t->data_dst;
+            m[7] = (uint8_t)(t->src >> 16); m[8] = (uint8_t)(t->src >> 8); m[9] = (uint8_t)t->src;
+            wake_burst(t, m, b);
+            t->ctl = 0x43;
+        } else {
+            int dt = k ? 7 : 6;                      /* rate 1/2 data, data header */
+            if (t->data_only) {
+                const uint8_t *r = t->data + 26 * k;
+                dt = r[0];
+                for (i = 0; i < 196; i++) putb(b, i < 98 ? i : i + 68, getb(r + 1, i));
+            } else bptc19696(t->data + 12 * k, b);
+            slot_type(b, t->cc, dt);
+            put_bits(b, 108, t->bs_sync ? SYNC_BS_DATA : SYNC_MS_DATA, 48);
+            t->ctl = (uint8_t)(0x40 | dt);
+        }
+        if (++t->count >= t->n_dpre + t->n_data) { t->count = 0; t->phase = DMR_TX_DONE; }
         break;
     }
     case DMR_TX_VOICE: {

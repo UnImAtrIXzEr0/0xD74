@@ -267,7 +267,7 @@ static void publish_txcfg(uint32_t band, const urmode_t *m)
     uint32_t id = m->kind == 4 ? m->dst2 : m->kind == 3 ? nxdn_my_id() : dmr_my_id();   /* source ID; 0 = not set:
                                                     the key-up stays D-STAR. M17: text 5 */
     if (m->kind == 2 && ysftx_get()) mode |= 1u << 29;                      /* YSF TX (653): VW */
-    if (m->kind == 1) mode |= tx_cc(band) << 24 | 1u << 28;                 /* colour code (bit 28: valid, 0 allowed) */
+    if (m->kind == 1) mode |= tx_cc(band) << 24 | 1u << 28 | 1u << 29 | (band & 1u) << 30;     /* colour code (bit 28: valid, 0 allowed); the band (29: valid) */
     if (TXCFG[0] == TXCFG_MAGIC && (TXCFG[1] & ~(1u << 31)) == mode && TXCFG[2] == m->dst && TXCFG[3] == id
         && TXCFG[5] == c[0] && TXCFG[6] == c[1] && TXCFG[7] == c[2]) return;
     {   /* bit 31 (simplex channel, no walk) is tx_freq()'s (trim.c), in the DSP-control task: kept, in one step */
@@ -1140,7 +1140,7 @@ void list_full_note(const char to[9])
     msg_popup(rec, 8);
 }
 /* DSP-control task -> UI task; full: dropped (the page is in PAGES.CSV, DAPNET repeats news and time) */
-enum { UQ_PAGE, UQ_OTHER, UQ_NEWS, UQ_ONEWS, UQ_TIME };
+enum { UQ_PAGE, UQ_OTHER, UQ_NEWS, UQ_ONEWS, UQ_TIME, UQ_SMS, UQ_SMSBAD };       /* UQ_SMS: a text over DMR, ric = the sender */
                                                          /* 662 Monitor: UQ_OTHER a page for somebody else, UQ_ONEWS news of a rubric not selected */
 #define UQ_N 8u
 static struct { uint32_t ric; uint8_t kind, r, slot, len; char t[PG_MAX]; } uq[UQ_N];
@@ -1158,6 +1158,23 @@ static void uq_put(int kind, uint32_t ric, int r, int slot, const char *t, int n
     __asm__ volatile("" ::: "memory");                   /* the entry before its index */
     uq_wr++;
     ui_wake_dsp();
+}
+/* a text over DMR (pager_tx.c), or the note that ours was not acknowledged (pop-up only). Longer than a list entry: in parts,
+   "1/2 " in front, the last one first, so that they read downwards in the list (newest on top) */
+int ui_call_live(void) { return call_live; }
+void sms_show(uint32_t id, const char *t, int n, int failed)
+{
+    static const char bad[] = "Not delivered: no answer.";
+    char s[0x43];
+    int k, i, l, parts = n <= 0x43 ? 1 : (n + 62) / 63;
+    if (failed) { uq_put(UQ_SMSBAD, id, 0, 0, bad, (int)sizeof bad - 1); return; }
+    if (parts == 1) { uq_put(UQ_SMS, id, 0, 0, t, n); return; }
+    for (k = parts - 1; k >= 0; k--) {
+        s[0] = (char)('1' + k); s[1] = '/'; s[2] = (char)('0' + parts); s[3] = ' ';
+        l = n - 63 * k; if (l > 63) l = 63;
+        for (i = 0; i < l; i++) s[4 + i] = t[63 * k + i];
+        uq_put(UQ_SMS, id, 0, 0, s, 4 + l);
+    }
 }
 static void page_to_aprs(uint32_t ric, int func, const char *t, int n, int other)
 {
@@ -1251,6 +1268,11 @@ void ui_queue_run(void)
             page_to_aprs(uq[k].ric, uq[k].r, uq[k].t, uq[k].len, uq[k].kind == UQ_OTHER);
         else if (uq[k].kind == UQ_NEWS || uq[k].kind == UQ_ONEWS)
             rubric_news(uq[k].r, uq[k].slot, uq[k].t, uq[k].len, uq[k].kind == UQ_ONEWS);
+        else if (uq[k].kind == UQ_SMS || uq[k].kind == UQ_SMSBAD) {
+            char from[12], *f = put_s(from, uq[k].ric > 9999999u ? "D" : "DM");
+            f = put_dec(f, uq[k].ric);
+            msg_to_aprs(from, (int)(f - from), uq[k].t, uq[k].len, uq[k].kind == UQ_SMSBAD);
+        }
         else TIME_SET((const uint8_t *)uq[k].t);
         __asm__ volatile("" ::: "memory");               /* done with the entry */
         uq_rd++;

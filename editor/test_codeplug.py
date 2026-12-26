@@ -272,7 +272,7 @@ def test_settings_menu():
     h = cp.set_menu(cp.set_menu(cp.set_menu(h, '652', 0), '992', 3), '995', '2097151')
     assert cp.menu_value(h, by['653']) == 1 and cp.menu_value(h, by['995']) == '2097151'
     assert cp.menu_value(cp.set_menu(h, '653', 0), by['653']) == 0
-    # 654 YSF/M17 Position: 0x1780 bit 5 (an erased word reads Off); 662 / 663 keep it
+    # 654 Position TX: 0x1780 bit 5 (an erased word reads Off); 662 / 663 keep it
     assert cp.menu_value(f, by['654']) == 0 and cp.menu_text(f, by['654']) == 'Off'
     h = cp.set_menu(f, '654', 1)
     assert cp.pair(h, 0x1780) == (cp.pair(f, 0x1780) or 0) | 0x20 and cp.menu_text(h, by['654']) == 'On'
@@ -280,6 +280,23 @@ def test_settings_menu():
         h = cp.set_menu(cp.set_menu(h, '662', v), '663', v & 1)
         assert cp.menu_value(h, by['654']) == 1 and cp.menu_value(h, by['662']) == v
     assert cp.menu_value(cp.set_menu(h, '654', 0), by['654']) == 0 and cp.menu_value(cp.set_menu(h, '654', 0), by['662']) == 3
+    k = cp.set_menu(h, '654', 2); assert cp.menu_text(k, by['654']) == 'Manual' and cp.pair(k, 0x1780) == cp.pair(h, 0x1780) & ~0x20 | 0x180
+    for iv in 3, 6:                                               # 20 min, 1 min (6 is Manual only without bit 5)
+        k = bytearray(h); w = cp.pair(h, 0x1780) | iv << 6; k[0x1780:0x1788] = w.to_bytes(4, 'little') + (~w & 0xFFFFFFFF).to_bytes(4, 'little'); k = bytes(k)
+        assert cp.menu_text(k, by['654']) == 'On' and cp.pair(cp.set_menu(k, '654', 1), 0x1780) == w      # an interval: stays with On, goes with Off
+        assert cp.pair(cp.set_menu(cp.set_menu(k, '654', 0), '654', 1), 0x1780) == w & ~0x1C0
+    # 655 DMR APRS ID: pair at 0x17F8 (an erased one reads Auto), right behind the last rubric name
+    assert cp.menu_value(f, by['655']) == 'Auto'
+    h = cp.set_menu(f, '655', '262999')
+    assert cp.pair(h, 0x17F8) == 262999 and cp.menu_text(h, by['655']) == '262999' and h[:0x17F8] == f[:0x17F8] and h[0x1800:] == f[0x1800:]
+    for v in ('auto', ''):
+        assert cp.menu_value(cp.set_menu(h, '655', v), by['655']) == 'Auto'
+    for v in ('0', '16777216', 'x'):
+        try:
+            cp.set_menu(f, '655', v)
+        except ValueError:
+            continue
+        raise AssertionError(v)
     # 660 / 661 Pager TX: 0x10F8 bits 28-30 (an erased / older word reads 1200 / On); 994 / 998 keep them
     assert cp.menu_text(f, by['660']) == '1200' and cp.menu_text(f, by['661']) == 'On'
     g = cp.set_menu(cp.set_menu(cp.set_menu(img, '994', '4321'), '660', 2), '661', 0)

@@ -33,6 +33,12 @@ pager_addr_test: pager_addr_test.c ../arm/pager_tx.c
 # own position in YSF / M17 calls (src/arm/pos.c): ./pos_test
 pos_test: pos_test.c ../arm/pos.c ../arm/pos.h
 	$(CC) $(CFLAGS) -o $@ pos_test.c
+# DMR packet data, LRRP report (src/arm/dmr_data.c): ./dmr_data_test
+dmr_data_test: dmr_data_test.c ../arm/dmr_data.c ../arm/dmr_data.h
+	$(CC) $(CFLAGS) -o $@ dmr_data_test.c
+# text messages over DMR (src/arm/dmr_sms.c): ./dmr_sms_test
+dmr_sms_test: dmr_sms_test.c ../arm/dmr_sms.c ../arm/dmr_sms.h ../arm/dmr_data.c ../arm/dmr_data.h
+	$(CC) $(CFLAGS) -o $@ dmr_sms_test.c
 # digital TX trim, menu 996 (src/arm/trim.c): ./trim_test
 trim_test: trim_test.c ../arm/trim.c
 	$(CC) $(CFLAGS) -o $@ trim_test.c

@@ -49,10 +49,12 @@
 uint8_t walk_beep_permit = 0x2b;
 uint8_t walk_beep_deny = 0x21;
 
-static uint8_t our_drop, rekey_pending, rel_wait, rel_posted, sm_idle;
+static uint8_t our_drop, rekey_pending, rel_wait, rel_posted, sm_idle, drop_wait;
 uint32_t walk_cnt;                  /* debug (ZR): drops | keys << 8 | fails << 16 | watchdog releases << 24 */
 
-static int phys_held(void) { return !((GPIO01_IN >> 7) & 1u); }
+int pager_dmr_keyed(void);                      /* pager_tx.c: a text over DMR keys the radio */
+void pager_dmr_user(void);                      /* pager_tx.c: the user's PTT takes over from a data job */
+static int phys_held(void) { return !((GPIO01_IN >> 7) & 1u) || pager_dmr_keyed(); }
 
 /* crash trail (debug, 12/2026): the ARM's last steps around key-up in free shared RAM (0x80001C00, uncached here;
    0x80001B40..0x80001EFF has no stock reference). The DSP copies it into its crash record
@@ -357,10 +359,20 @@ static void publish(void)
     WALK_ST[0] = WALK_MAGIC;
 }
 
+/* every TX request (mmdvm.c term_tx_prep), the same task: a new key-up owes nothing to the last one. A walk that ended while the
+   radio was back in receive (PTT let go, a data job that made way) sends no further request, so its our_drop stayed set and
+   the next walk's wake-up was never dropped: the transmitter stayed on (2026-12-26) */
+void walk_txreq(void) { our_drop = 0; rekey_pending = 0; rel_wait = 0; rel_posted = 0; drop_wait = 0; }
+
+/* the stock key flow ignores a release while its record of the key says "released" already (c0098606), and then no try after
+   the first would have any effect */
+#define KEYREC_PTT    (*(volatile uint8_t *)0xC235A221u)     /* key flow: last state of key 0x19 */
+static void drop_now(void) { if (!KEYREC_PTT) KEYREC_PTT = 1; inject_ptt(0); walk_cnt += 1u; }
+
 /* DSP request (cmd 0x60), DSP-control task */
 void walk_msg(const volatile uint8_t *d)
 {
-    int held = phys_held();
+    int held = (pager_dmr_user(), phys_held());
     int tx = tx_band() != 0;                                      /* the radio is transmitting (band A or B) */
     int idle = PTT_STATE(1) == 0 && PTT_STATE(2) == 0 && DV_SUB(1) < 3 && DV_SUB(2) < 3;   /* back in receive */
     uint16_t sm = SM1;
@@ -372,17 +384,20 @@ void walk_msg(const volatile uint8_t *d)
     if (idle) our_drop = 0;
     switch (d[0]) {
     case 1:                                                      /* DROP */
-        if (held && tx && sm == 10 && !our_drop) { our_drop = 1; inject_ptt(0); walk_cnt += 1u; }
+        /* asked every 20 ms while the wake-up is over and the transmitter still on. Again after 0.5 s without effect, and
+           then whoever holds the key: nobody (a data job that is gone) must not mean a carrier without end */
+        if (tx && ++drop_wait >= 25) { drop_wait = 0; our_drop = 0; if (!held) drop_now(); }
+        if (held && tx && sm == 10 && !our_drop) { our_drop = 1; drop_now(); }
         break;
     case 2:                                                      /* KEY */
         if (held && idle && (sm == 5 || sm == 6 || sm_idle >= 3) && !rekey_pending) { rekey_pending = 1; inject_ptt(1); walk_cnt += 1u << 8; }
         break;
     case 3:                                                      /* PERMIT */
-        if (held) stock_beep(walk_beep_permit);
+        if (held && !pager_dmr_keyed()) stock_beep(walk_beep_permit);
         break;
     case 4:                                                      /* FAIL */
         if (held && tx) inject_ptt(0);
-        if (held) stock_beep(walk_beep_deny);
+        if (held && !pager_dmr_keyed()) stock_beep(walk_beep_deny);
         walk_cnt += 1u << 16;
         break;
     case 6:                                                      /* TALK */

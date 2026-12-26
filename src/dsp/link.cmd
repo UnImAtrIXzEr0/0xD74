@@ -32,9 +32,6 @@ SECTIONS
   .l2text :
   {
     entry.obj(.text)
-    hook.obj(.text)
-    dmr_rx.obj(.text)
-    *(.l2text)
     /* xombe's per-sample loops (FFTs, voiced grains, output high-pass) and the biggest RX synthesis / FEC functions */
     *(.text:xombe__irfft) *(.text:xombe__rfft) *(.text:xombe__dk_add_grain)
     *(.text:xombe__dk_wavetable) *(.text:xombe__synth_voiced_a)
@@ -49,6 +46,11 @@ SECTIONS
     *(.text:xombe__L_from_f0) *(.text:xombe__pred_store_voice) *(.text:xombe__f3_first_half) *(.text:xombe__count_voiced)
     *(.text:xombe__unpack49) *(.text:xombe__get_fields) *(.text:xombe__frame_class)
     *(.text:xombe__synth_unvoiced_a) *(.text:xombe__synth_unvoiced_b) *(.text:noise_segment) *(.text:round_half_up) *(.text:xombe__harmonic_voicing) *(.text:harm_voicing)
+    /* our own code last, here and in .ddrtext: it grows with every version and would move the codecs, whose calls in loops
+       then meet modulo 32 KB in the L1P by chance (tools/l1p_check.py stops the build) */
+    hook.obj(.text)
+    dmr_rx.obj(.text)
+    *(.l2text)
   } > L2FREE
   .l2rodata : { dmr_rx.obj(.const) } > L2FREE
   .l2snap   : { *(.l2snap) } > L2FREE        /* diagnostic build only (snap.asm) */
@@ -60,10 +62,11 @@ SECTIONS
   .ddrtext   : { *(.text:xombe__pitch_errors_part) *(.text:xombe__kern_error_at) *(.text:xombe__pitch_refine_part)
                  *(.text:xombe__voicing_metric_part) *(.text:xombe__kern_line_fit) *(.text:window_value)
                  *(.text:xe_step) *(.text:xombe__es_step)
-                 *(.text:codec2_decode_3200) *(.text:apply_lpc_correction) *(.text:decode_lspds_scalar)
-                 *(.text:enc_pack) *(.text:lspd_bits) *(.text:speech_to_uq_lsps) *(.text:m_powf)
-                 *(.ddrtext)
+                 *(.text:codec2_decode_3200) *(.text:lsp_to_lpc) *(.text:apply_lpc_correction) *(.text:decode_lspds_scalar)
+                 *(.text:enc_pack) *(.text:lspd_bits) *(.text:speech_to_uq_lsps) *(.text:lpc_to_lsp10) *(.text:estimate_amplitudes) *(.text:m_powf)
+                 *(.text:imbe_enc_begin) *(.text:clampi) *(.text:imbe_enc_quant) *(.text:uq) *(.text:put_bits) *(.text:codec2_rand) *(.text:unpack) *(.text:imbe_ecc) *(.text:st_unpack) *(.text:__c6xabi_fixflli) *(.text:xombe__vad_half_a)
                  *(.text)
+                 *(.ddrtext)
                  *(.pgtext) } > DDRFREE      /* POCSAG TX: last, so it does not move the rest */
   .ddrrodata : { *(.const) *(.switch) } > DDRFREE
   .ddrdata   : { *(.fardata) } > DDRFREE

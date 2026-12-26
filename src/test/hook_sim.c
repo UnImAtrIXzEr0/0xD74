@@ -13,7 +13,31 @@
 int16_t *d74_process(void *ring, int16_t *src);
 extern int sim_release;
 extern uint32_t sim_pgst[];
+extern uint32_t sim_dd[29], sim_dd_st;   /* hook.c (HOST): the data packet after a DMR call; SIM_DD=block,lat,lon: published there, src from SIM_TXCFG */
 /* SIM_TXCFG=kind,flco,slot,dst[,CALL]: the ARM's UR-derived TX target (0x80001F80) for simulated DV key-ups */
+extern uint32_t sim_txcfg[8];
+#include "../arm/dmr_data.c"
+#include "../arm/dmr_sms.c"
+/* SIM_SMS=dst,text: a text over DMR as a job (pager_tx.c ds_air), sent by the SIM_DVTX key-up; received data bursts are
+   printed and go through dmr_sms.c with the ID SIM_ME */
+extern uint8_t sim_sb[];
+int ds_air(const ds_burst_t *b, int n, int pre, uint32_t dst)
+{
+    extern uint32_t sim_page[32];
+    uint32_t sum = 0;
+    for (int i = 0; i < n; i++) for (int k = 0; k < 26; k++) { uint8_t v = k ? b[i].b[k - 1] : b[i].dt; sim_sb[26 * i + k] = v; sum = sum * 31u + v; }
+    sim_page[2] = dst; sim_page[3] = 0x200u | (uint32_t)pre << 16; sim_page[4] = (uint32_t)n; sim_page[5] = sum; sim_page[1] = sim_page[30] = 1; sim_page[0] = 0x50475458u;
+    printf("job: %d bursts, %d preambles\n", n, pre);
+    return 1;
+}
+void ds_text(uint32_t src, const char *t, int n) { printf("text from %u: %.*s\n", src, n, t); }
+void ds_report(uint32_t dst, int ok) { printf("report %u %d\n", dst, ok); }
+static uint32_t sim_ms;
+void sim_data(int dt, const uint8_t *b)
+{
+    printf("data %d\n", dt);
+    ds_rx(sim_ms, getenv("SIM_ME") ? (uint32_t)atol(getenv("SIM_ME")) : 0, 0, 1, dt, b);
+}
 extern uint32_t sim_pos[11];   /* hook.c (HOST): the ARM's position block; SIM_POS=block,lat,lon (1/10000 min): published there */
 void pos_ysf(int32_t lat, int32_t lon, uint8_t o[20]); void pos_m17(int32_t lat, int32_t lon, uint8_t o[14]);
 uint32_t sim_txcfg[8];   /* hook.c (HOST): PTT release seen by the stock DV generator */
@@ -108,7 +132,25 @@ int main(int argc, char **argv)
     }
     long pos0 = -1; int pos_la = 0, pos_lo = 0;
     if (getenv("SIM_POS")) sscanf(getenv("SIM_POS"), "%ld,%d,%d", &pos0, &pos_la, &pos_lo);
+    long dd0 = -1; int dd_la = 0, dd_lo = 0;
+    if (getenv("SIM_DD")) sscanf(getenv("SIM_DD"), "%ld,%d,%d", &dd0, &dd_la, &dd_lo);
+    if (getenv("SIM_SMS")) {
+        unsigned d = 0; char t[128] = "";
+        sscanf(getenv("SIM_SMS"), "%u,%127[^\n]", &d, t);
+        ds_send(0, d, t, (int)strlen(t)); ds_tick(0, sim_txcfg[3]);
+    }
     while (fread(blk, 2, 24, in) == 24) {
+        sim_ms = (uint32_t)(nb / 2);
+        if (nb == dd0) {
+            uint8_t l[DD_LRRP_LEN]; uint32_t sum = 0;
+            int n = dd_lrrp(dd_la, dd_lo, l);
+            memset(sim_dd, 0, sizeof sim_dd);
+            sim_dd[2] = dd_aprs_id(sim_txcfg[3]); sim_dd[3] = sim_txcfg[3];
+            n = dd_udp(sim_dd[2], sim_dd[3], DD_LRRP_PORT, 1, l, n, (uint8_t *)(sim_dd + 4), 8);
+            sim_dd[0] = 0x54414444u; sim_dd[1] = 7u | (uint32_t)n << 8;
+            for (int i = 0; i < 28; i++) sum += sim_dd[i];
+            sim_dd[28] = sum;
+        }
         if (nb == pos0) {
             uint8_t b[36] = {0}; uint32_t sum = 0;
             pos_ysf(pos_la, pos_lo, b); pos_m17(pos_la, pos_lo, b + 20);
@@ -169,7 +211,7 @@ int main(int argc, char **argv)
     }
     wav_hdr(usb, n); wav_hdr(spkf, n); fclose(usb); fclose(spkf);
     if (dvf) fclose(dvf);
-    if (getenv("SIM_PAGE")) { extern uint32_t sim_page_st, sim_page_ops;
+    if (getenv("SIM_PAGE") || getenv("SIM_SMS")) { extern uint32_t sim_page_st, sim_page_ops;
         printf("page status %08x, key requests %u, done messages %u\n", sim_page_st, sim_page_ops & 0xFFFF, sim_page_ops >> 16); }
     if (pgst_n) printf("pgst wr %u rd %u batches %d put %d\n", sim_pgst[1], sim_pgst[16], pgst_n, pgst_put);
     if (fmf) fclose(fmf);
