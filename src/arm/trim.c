@@ -87,10 +87,12 @@ static int digital_keyup(void)
 
 uint32_t tx_trim_used;                          /* last applied trim (debug: ZR) */
 extern uint8_t rf_inhibit, rf_blocked;
+void publish_chan(void);                         /* ui.c: the bands' channels, before the DSP reads TXCFG */
 void mmdvm_tx_off(void);                         /* mmdvm.c: hotspot TX latch */           /* mmdvm.c: terminal-mode TX with the transmitter off */
 void tx_freq(uint32_t hz, uint32_t band)        /* replaces bl c00632c4 @ 0xC00C561E (TX on) */
 {
     int dig;
+    publish_chan();
     /* DMR: a repeater or duplex hotspot always sends on another frequency than it receives. Without a transmit shift it
        is a simplex hotspot or a radio, which never answers the walk (walk.c): TXCFG mode bit 31. Here, because the DSP
        reads it when the ARM turns its TX on, which comes after this. The band from DISP_SEL, as TXCFG's: the stock's

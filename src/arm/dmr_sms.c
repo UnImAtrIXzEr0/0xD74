@@ -27,6 +27,16 @@
 #define RSP_NPRE   4
 #define PKT_NPRE   16
 
+/* SMSLOG=1 (never in a release): what became of our own packets and the answers to them, only while one is on its way; no IDs, no text */
+enum { DL_SENT = 1, DL_AIR, DL_HDR_BAD, DL_HDR_OTHER, DL_ANSWER, DL_STRAY, DL_TIMEOUT, DL_END, DL_WAITING, DL_HELD };
+#ifdef SMS_LOG
+void ds_log(uint32_t now, int ev, uint32_t a);                             /* pager_tx.c */
+static int log_on(void);
+#define DS_LOG(ev, a) do { if (log_on()) ds_log(now, ev, (uint32_t)(a)); } while (0)
+#else
+#define DS_LOG(ev, a) ((void)0)
+#endif
+
 static uint32_t rd24(const uint8_t *p) { return (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2]; }
 static uint32_t rd16(const uint8_t *p) { return (uint32_t)p[0] << 8 | p[1]; }
 static void wr24(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 16); p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)v; }
@@ -191,6 +201,10 @@ static struct {
     uint8_t n, p[6 + 2 * 0x43];
     uint32_t dst, t, due, t0, ip_id;
 } tx[2];                                        /* [0] TMS acknowledgement, [1] our text */
+#ifdef SMS_LOG
+static int log_on(void) { return tx[0].st || tx[1].st; }
+static uint32_t log_t;
+#endif
 static int air;                                 /* on the air: 0 nothing, 1 the response, 2 + i: tx[i] */
 static int tack_wait;                           /* tx[0] is due after our link response */
 static uint32_t ns_next, ip_id, tms_seq;
@@ -210,7 +224,13 @@ int ds_addr(const uint8_t *a, uint32_t *id)
     return 1;
 }
 
-static void tx_end(int i, int ok) { tx[i].st = TX_FREE; if (i) ds_report(tx[i].dst, ok); }
+#ifdef SMS_LOG
+static uint32_t end_now;
+#define LOG_END() do { uint32_t now = end_now; DS_LOG(DL_END, ok | i << 8); } while (0)
+#else
+#define LOG_END() ((void)0)
+#endif
+static void tx_end(int i, int ok) { LOG_END(); tx[i].st = TX_FREE; if (i) ds_report(tx[i].dst, ok); }
 static void tx_put(int i, uint32_t now, uint32_t dst, uint32_t due)     /* tx[i].p, .n filled */
 {
     if (!ns_next && !ip_id) { ns_next = now >> 6 & 7u; ip_id = now & 0xFFFFu; }   /* not the same numbers after each start */
@@ -376,6 +396,7 @@ static void rx_end(uint32_t now)
 static void response(uint32_t now, uint32_t src, int code)
 {
     int i, cl = code >> 3;                      /* class (2 bits), type (3 bits); then the status */
+    DS_LOG(DL_ANSWER, code | tx[0].st << 8 | tx[1].st << 12);
     for (i = 0; i < 2; i++) {
         if (!tx[i].st || tx[i].st == TX_AIR || !tx[i].tries || tx[i].dst != src) continue;
         if (cl == 1) { if (tx[i].used >> (code & 7) & 1) { tx_end(i, 1); return; } }
@@ -388,6 +409,7 @@ static void response(uint32_t now, uint32_t src, int code)
             return;
         }
     }
+    DS_LOG(DL_STRAY, code);
 }
 /* packets of the other band or slot come in between ours: only what is on ours (slot 0 = not known) belongs to it */
 static int same_ch(int ch) { return ((rx.ch ^ ch) & 4) == 0 && (!(rx.ch & 3) || !(ch & 3) || ((rx.ch ^ ch) & 3) == 0); }
@@ -395,14 +417,17 @@ void ds_rx(uint32_t now, uint32_t me, int ch, int ans, int dt, const uint8_t b[2
 {
     uint8_t h[18];
     int i, k, per;
+#ifdef SMS_LOG
+    end_now = now;
+#endif
     if (!me) return;
     if (dt == 6) {
         uint32_t dst, src;
         if (rx.on && (same_ch(ch) || now - rx.t > RX_GAP)) rx_end(now);     /* a new header: the last packet lost its end */
         ds_bptc_dec(b, h);
-        if (rd16(h + 10) != dd_crc_header(h)) return;
+        if (rd16(h + 10) != dd_crc_header(h)) { DS_LOG(DL_HDR_BAD, ch); return; }
         dst = rd24(h + 2); src = rd24(h + 5);
-        if ((h[0] & 0x80) || dst != me || !src || src == me) return;
+        if ((h[0] & 0x80) || dst != me || !src || src == me) { DS_LOG(DL_HDR_OTHER, h[0]); return; }
         k = h[0] & 15;
         if (k == 1) { response(now, src, h[9]); return; }
         if ((k != 2 && k != 3 && k != 13) || rx.on) return;
@@ -448,6 +473,10 @@ void ds_air_done(uint32_t now, int res)
 {
     int a = air;
     air = 0;
+#ifdef SMS_LOG
+    end_now = now;
+#endif
+    DS_LOG(DL_AIR, res | a << 8);
     if (a == 1) {
         rsp.on = 0;
         if (tack_wait && tx[0].st == TX_DUE) tx[0].due = now + TACK_GAP;
@@ -465,9 +494,16 @@ void ds_tick(uint32_t now, uint32_t me)
 {
     static ds_burst_t o[DS_BURSTS];
     int i, n;
+#ifdef SMS_LOG
+    end_now = now;
+#endif
     if (rx.on && now - rx.t > RX_GAP) rx_end(now);
     for (i = 0; i < 2; i++) {
+#ifdef SMS_LOG
+        if (tx[i].st == TX_WAIT && now - log_t >= 500u) { log_t = now; DS_LOG(DL_WAITING, now - tx[i].t); }
+#endif
         if (tx[i].st == TX_WAIT && now - tx[i].t >= ACK_WAIT) {
+            DS_LOG(DL_TIMEOUT, tx[i].tries | i << 8);
             if (tx[i].tries >= DS_LIMIT(i)) tx_end(i, 0);
             else { tx_again(i); tx[i].st = TX_DUE; tx[i].due = now; }
         }
@@ -490,7 +526,12 @@ void ds_tick(uint32_t now, uint32_t me)
         tx[i].used |= (uint8_t)(1u << tx[i].ns);
         n = confirmed(tx[i].tries & 1, tx[i].dst, me, tx[i].ns, 1, PORT_TMS, tx[i].ip_id, tx[i].p, tx[i].n, o);
         air = 2 + i; tx[i].st = TX_AIR;
-        if (!ds_air(o, n, PKT_NPRE, tx[i].dst)) { air = 0; tx[i].st = TX_DUE; }
+        if (!ds_air(o, n, PKT_NPRE, tx[i].dst)) {
+            air = 0; tx[i].st = TX_DUE;
+#ifdef SMS_LOG
+            if (now - log_t >= 2000u) { log_t = now; DS_LOG(DL_HELD, tx[i].tries | i << 8); }
+#endif
+        } else DS_LOG(DL_SENT, tx[i].tries | i << 8 | n << 16);
         return;
     }
 }

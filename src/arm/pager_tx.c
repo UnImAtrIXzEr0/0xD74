@@ -56,6 +56,24 @@ int pager_tone(const char *t, int n)
     return c >= 'A' && c <= 'D' ? c - 'A' : -1;
 }
 
+/* DMR: is our timeslot taken? m: the DSP's view of the PTT band (DSP_CH, 4 bits: voice bursts of the last 2 s), live: a call is on
+   the display, on: its timeslot on that band, 0 = not known. A call heard on the other slot must not hold back a text; one on ours
+   does from its header to its end, also while no voice burst is read */
+static int slot_busy(uint32_t m, int slot, int live, int on)
+{
+    if (m & (1u | (slot == 1 ? 2u : 4u))) return 1;
+    return live && (!on || on == slot);
+}
+
+/* a text wanted while one is on its way: 1 = the same one again (Send or Re-TX pressed once more): it is on its way already */
+static int same_text(uint32_t dst, const char *text, uint32_t dst0, const char *t0)
+{
+    int i;
+    if (dst != dst0) return 0;
+    for (i = 0; i < 0x43; i++) { if (text[i] != t0[i]) return 0; if (!text[i]) break; }
+    return 1;
+}
+
 #ifndef PAGER_HOST_TEST
 
 #define PJ             ((volatile uint32_t *)0x80001D00u)  /* job for the DSP (hook.c PG_ADDR), uncached here */
@@ -206,16 +224,28 @@ static int page_start(uint32_t ric, uint32_t func, int addr, const char *text, i
 #define PTT_HELD()     (!(*(volatile uint32_t *)0x01E26020u >> 7 & 1u))     /* walk.c GPIO01_IN */
 uint32_t dmr_my_id(void);                       /* menu.c */
 int ui_call_live(void);                         /* ui.c */
-void sms_show(uint32_t id, const char *t, int n, int failed);              /* ui.c */
+int ui_call_slot(int band);
+void sms_show(uint32_t id, const char *t, int n, int note);                /* ui.c */
+enum { SN_BAD = 1, SN_WAITS, SN_SENT, SN_OTHER, SN_AGAIN };                          /* its notes: ui.c sms_notes */
 static struct { uint32_t dst; char t[0x43]; } sms_req;
 static volatile uint8_t sms_full;               /* the text got no list entry: say so once it is delivered */
 static char sms_to[9];
 static volatile uint8_t sms_new, sms_busy;      /* a text for the DSP-control task; one is on its way */
+static volatile uint8_t sms_note;               /* UI task -> DSP-control task: show this note */
+static uint32_t sms_no;                         /* SN_OTHER: whom the refused text was for */
+static uint8_t sms_waits, sms_told;             /* the user was told that the text waits; ... that, or that it is on its way: tell the end, too */
 
+/* 0 = taken, SMS_AGAIN = the very text that is on its way already (no refusal, and not sent twice), else refused */
+#define SMS_AGAIN 0x100
 static int sms_start(uint32_t dst, const char *text)                       /* UI task */
 {
     int i, n = 0;
-    if (mmdvm_term || mmdvm_hot || !DMR_ON() || !dmr_my_id() || dst == dmr_my_id() || dst > 0xFFFFFFu || sms_new || sms_busy) return refuse();
+    if (mmdvm_term || mmdvm_hot || !DMR_ON() || !dmr_my_id() || dst == dmr_my_id() || dst > 0xFFFFFFu) return refuse();
+    if (sms_new || sms_busy) {
+        if (same_text(dst, text, sms_req.dst, sms_req.t)) { sms_note = SN_AGAIN; return SMS_AGAIN; }
+        sms_no = dst; __asm__ volatile("" ::: "memory"); sms_note = SN_OTHER;
+        return refuse();
+    }
     for (i = 0; i < 0x43; i++) { sms_req.t[i] = n == i && text[i] ? text[i] : 0; if (sms_req.t[i]) n++; }
     if (!n) return refuse();
     sms_req.dst = dst; sms_full = 0;
@@ -227,8 +257,7 @@ static int sms_start(uint32_t dst, const char *text)                       /* UI
 /* somebody talks on our slot of the PTT band, whether the RX filter (651) lets us hear them or not */
 static int voice_on(void)
 {
-    uint32_t m = DSP_CH >> (4 * (OP_BAND & 1));
-    return ui_call_live() || (m & (1u | ((TXCFG[1] >> 16 & 0xFFu) == 1u ? 2u : 4u)));
+    return slot_busy(DSP_CH >> (4 * (OP_BAND & 1)) & 15u, (TXCFG[1] >> 16 & 0xFFu) == 1u ? 1 : 2, ui_call_live(), ui_call_slot(OP_BAND & 1));
 }
 /* a signal that is no DMR repeater's (that one may be on the air for the other slot): another mode, a simplex station */
 static int other_signal(void) { return CARRIER(OP_BAND & 1) && !(DSP_CH >> (4 * (OP_BAND & 1)) & 8u); }
@@ -246,15 +275,18 @@ static void settle_tick(void)
 }
 static uint32_t air_wait;                       /* a text waits for such a signal to go since then, 0 = no; 10 s at most: with an open
                                                    squelch it never goes */
+/* our text has to wait: say so once, else the sent mark in the list and silence look like a refusal */
+static void held(void) { if (sms_busy && !sms_waits) { sms_waits = sms_told = 1; sms_show(sms_req.dst, 0, 0, SN_WAITS); } }
 int ds_air(const ds_burst_t *b, int n, int n_pre, uint32_t dst)
 {
     uint32_t sum = 0;
     int i, k;
     if (mmdvm_term || mmdvm_hot || !DMR_ON() || TXING(1) || TXING(2) || PTT_HELD() || n < 1 || n > DS_BURSTS) return 0;
     if (n > 1) {                                /* a call is running: only the acknowledgements, for which somebody waits */
-        if (DSP_MS - set_t < SETTLE_MS || voice_on()) return 0;
+        if (DSP_MS - set_t < SETTLE_MS) return 0;
+        if (voice_on()) { held(); return 0; }
         if (!other_signal()) air_wait = 0;
-        else { if (!air_wait) air_wait = DSP_MS | 1u; if (DSP_MS - air_wait + 1u < 10001u) return 0; }
+        else { if (!air_wait) air_wait = DSP_MS | 1u; if (DSP_MS - air_wait + 1u < 10001u) { held(); return 0; } }
         air_wait = 0;
     }
     if (!pj_claim()) return 0;
@@ -275,18 +307,33 @@ int ds_air(const ds_burst_t *b, int n, int n_pre, uint32_t dst)
     arm_trail(0x2A, (uint32_t)n, PSTATE());
     return 1;
 }
+#ifdef SMS_LOG
+/* SMSLOG=1 (diagnostic build): the last 64 steps of our own texts, each with the DSP's receive counters (hook.c sms_log); in RAM only,
+   read with tools/smslog.py */
+struct sms_log { uint32_t magic, n; struct { uint32_t t, ev, dsp[12]; } e[64]; } sms_log = { 0x4C534D53u, 0, { { 0 } } };
+void ds_log(uint32_t now, int ev, uint32_t a)
+{
+    const volatile uint32_t *m = (const volatile uint32_t *)0x80001B80u;
+    int i, k = (int)(sms_log.n & 63u);
+    sms_log.e[k].t = now; sms_log.e[k].ev = (uint32_t)ev << 24 | (a & 0xFFFFFFu);
+    for (i = 0; i < 12; i++) sms_log.e[k].dsp[i] = m[i];
+    sms_log.n++;
+}
+#endif
 void ds_text(uint32_t src, const char *t, int n) { sms_show(src, t, n, 0); }
 void ds_report(uint32_t dst, int ok)
 {
     sms_busy = 0; air_wait = 0;
     if (ok) {
+        if (sms_told && !sms_full) sms_show(dst, 0, 0, SN_SENT);      /* list full: that note says it, too */
+        sms_waits = sms_told = 0;
         if (sms_full && !pj_full) { int i; for (i = 0; i < 9; i++) pj_to[i] = sms_to[i]; pj_full = 2; ui_wake_dsp(); }
         sms_full = 0;
         return;
     }
-    sms_full = 0;
+    sms_full = 0; sms_waits = sms_told = 0;
     if (!mmdvm_term && !mmdvm_hot) stock_beep(walk_beep_deny);
-    sms_show(dst, 0, 0, 1);
+    sms_show(dst, 0, 0, SN_BAD);
 }
 /* ---- the position without a call, every so many minutes (654), only with the PTT band on a DMR channel ----
  * The UI task makes the packet (pos.c, the stock sentence builders run there), this task sends it. One try: a repeater that
@@ -351,6 +398,7 @@ static void bcn_tick(uint32_t now)
     if (bcn_st == 1) { if (now - bcn_t > 5000u) { bcn_t = now; ui_wake_dsp(); } return; }
     if (bcn_st == 3 && bcn_man) { man_end(0); return; }
     if (bcn_st == 3) { bcn_st = 0; bcn_due = now + BCN_FIRST; return; }
+    if (!bcn_man && ui_call_live()) return;     /* by itself: never into a call the user hears, whatever its slot */
     if (ds_busy() || voice_on() || other_signal() || bcn_n < 1 || bcn_n > 8) return;
     for (i = 0; i < bcn_n; i++) {
         o[i].dt = i ? 7 : 6;
@@ -397,8 +445,16 @@ static void sms_tick(void)
     hand_tick();
     settle_tick();
     if (sms_new) {
-        sms_busy = 1; sms_new = 0;
+        sms_busy = 1; sms_waits = sms_told = 0; sms_new = 0;
         if (ds_send(DSP_MS, sms_req.dst, sms_req.t, 0x43)) sms_busy = 0;
+    }
+    if (sms_note) {
+        int k = sms_note;
+        sms_note = 0;
+        if (sms_busy) {                         /* else it has just gone through */
+            if (k == SN_AGAIN) { sms_told = 1; if (!TXING(1) && !TXING(2) && (voice_on() || other_signal())) { k = SN_WAITS; sms_waits = 1; } }
+            sms_show(k == SN_OTHER ? sms_no : sms_req.dst, 0, 0, k);
+        }
     }
     ds_tick(DSP_MS, DMR_ON() ? TXCFG[3] : 0);
     bcn_tick(DSP_MS);
@@ -437,7 +493,7 @@ int pg_msg_new(const uint8_t *a, const char *text, const char *rid, void *ctx)
     REC_STAMP(rec);
     for (i = 0; i < 0x43; i++) rec[0x21 + i] = 0;
     for (i = 0; i < 0x43 && text[i]; i++) rec[0x21 + i] = (uint8_t)text[i];
-    if ((r = sms ? sms_start(ric, text) : page_start(ric, func, ad, text, 0x43, ctx)) != 0) return r;
+    if ((r = sms ? sms_start(ric, text) : page_start(ric, func, ad, text, 0x43, ctx)) != 0) return r == SMS_AGAIN ? 0 : r;      /* again: no second list entry */
     if (LIST_ADD(rec) == 0) LIST_NOTIFY();
     else {                                      /* the list is full: say so once the page is out (pager_ui_note) */
         for (i = 0; i < 9; i++) (sms ? sms_to : pj_to)[i] = (char)rec[1 + i];
@@ -454,7 +510,10 @@ int pg_msg_resend(uint32_t idx, void *ctx)
     int ad = 0;
     REC_BY_IDX(rec, idx);
     if (rec[0] == 0x1D) ad = pager_addr(rec + 1, &ric, &func);
-    if (rec[0] == 0x1D && !ad && ds_addr(rec + 1, &ric)) return sms_start(ric, (const char *)rec + 0x21);
+    if (rec[0] == 0x1D && !ad && ds_addr(rec + 1, &ric)) {
+        int r = sms_start(ric, (const char *)rec + 0x21);
+        return r == SMS_AGAIN ? 0 : r;
+    }
     if (!ad) return ORIG_RESEND(idx, ctx);
     return page_start(ric, func, ad, (const char *)rec + 0x21, 0x43, ctx);
 }

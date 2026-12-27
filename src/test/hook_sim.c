@@ -15,7 +15,7 @@ extern int sim_release;
 extern uint32_t sim_pgst[];
 extern uint32_t sim_dd[29], sim_dd_st;   /* hook.c (HOST): the data packet after a DMR call; SIM_DD=block,lat,lon: published there, src from SIM_TXCFG */
 /* SIM_TXCFG=kind,flco,slot,dst[,CALL]: the ARM's UR-derived TX target (0x80001F80) for simulated DV key-ups */
-extern uint32_t sim_txcfg[8];
+extern uint32_t sim_txcfg[16];
 #include "../arm/dmr_data.c"
 #include "../arm/dmr_sms.c"
 /* SIM_SMS=dst,text: a text over DMR as a job (pager_tx.c ds_air), sent by the SIM_DVTX key-up; received data bursts are
@@ -40,7 +40,7 @@ void sim_data(int dt, const uint8_t *b)
 }
 extern uint32_t sim_pos[11];   /* hook.c (HOST): the ARM's position block; SIM_POS=block,lat,lon (1/10000 min): published there */
 void pos_ysf(int32_t lat, int32_t lon, uint8_t o[20]); void pos_m17(int32_t lat, int32_t lon, uint8_t o[14]);
-uint32_t sim_txcfg[8];   /* hook.c (HOST): PTT release seen by the stock DV generator */
+uint32_t sim_txcfg[16];   /* hook.c (HOST): PTT release seen by the stock DV generator */
 void d74_txpack(void *frame_struct, int pingpong);
 void dmr_test_channels(int32_t *a, int32_t *b);
 void d74_txmod_dv_c(void *obj, int16_t *out, void *in);

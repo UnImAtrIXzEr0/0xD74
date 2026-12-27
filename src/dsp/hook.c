@@ -216,10 +216,13 @@ COLD static uint32_t now_ms(void)
     return clk_ms;
 }
 static int      dl_ok[2] DDRBSS;
+static uint32_t dl_heard_ms[2] DDRBSS;      /* last TACT whose polarity was not proven yet: somebody is there (walk_tick) */
+static uint32_t ch_hz[2] DDRBSS;            /* each band's receive frequency as the receivers last saw it (rxmode_read), 0 = unknown */
 /* our own last DMR transmission: the downlink-equivalent TS2 reference it was sent against (kept within 1 s of
    the TSC so it survives TSCL wraps) and the ms of its last block. A hotspot we activated keeps that phase */
 static uint32_t own_ts2_tsc DDRBSS, own_end_ms DDRBSS;
 static int      own_ok DDRBSS;
+static uint32_t own_hz DDRBSS;              /* the PTT band's channel at that call */
 #ifdef TX_WAKE_SWEEP
 static uint32_t wk_cal_n DDRBSS;
 #endif
@@ -345,6 +348,7 @@ COLD static void term_tx_tap(int dv);             /* MMDVM terminal: our D-STAR 
 COLD static void rxmode_read(void)
 {
     uint8_t nm[2];
+    uint32_t hz[2];
     int b;
 #ifndef HOST
     volatile uint32_t *l1dibar = (volatile uint32_t *)0x01844048u, *l1diwc = (volatile uint32_t *)0x0184404Cu;
@@ -362,9 +366,10 @@ COLD static void rxmode_read(void)
     {   /* our DMR ID (TX config [3], 0x80001F80 + 12, written by the ARM): private calls to us pass a private-call
            filter (the answer to a call can come from another ID: BrandMeister's parrot answers PC 262997 from 9990) */
         volatile uint32_t *t = (volatile uint32_t *)0x80001F80u;
-        *l1dibar = 0x80001F80u; *l1diwc = 4;
+        *l1dibar = 0x80001F80u; *l1diwc = 16;
         for (w = 0; w < 10000 && *l1diwc; w++) ;
         rx_own_id = t[0] == 0x54524D44u ? t[3] & 0xFFFFFFu : 0;
+        for (b = 0; b < 2; b++) hz[b] = t[0] == 0x54524D44u ? t[12 + b] : 0;      /* txcfg_t hz */
     }
     {   /* [3]: DMR colour code per band (0xCC01 << 16 | B << 8 | A); older ARM firmware: none, any is received */
         uint32_t c = m[0] == RXCFG_MAGIC ? m[3] : 0;
@@ -388,7 +393,18 @@ COLD static void rxmode_read(void)
         if (agc_on) agc_level(atoi(getenv("SIM_AGC")) - 1);  /* SIM_AGC 1 Low, 2 Normal, 3 High */
         nm[0] = (uint8_t)(a >= 0 && a < RXM_N ? a : 0); nm[1] = (uint8_t)(c >= 0 && c < RXM_N ? c : 0);
     }
+    { extern uint32_t sim_txcfg[16]; for (b = 0; b < 2; b++) hz[b] = sim_txcfg[12 + b]; }
 #endif
+    /* another channel, maybe with the same mode: another repeater, so its downlink timing and proven polarity are void
+       (tx_align compares the channel itself: a key-up can come before we get here) */
+    for (b = 0; b < 2; b++) {
+        if (!hz[b] || hz[b] == ch_hz[b]) continue;
+        if (ch_hz[b]) {
+            dl_ok[b] = 0;
+            if (nm[b] == rxm[b] && rxm[b] == RXM_DMR && !(b == 0 && trm_on)) band_restart(b);
+        }
+        ch_hz[b] = hz[b];
+    }
     for (b = 0; b < 2; b++)
         if (nm[b] != rxm[b] && !(b == 0 && trm_on)) { rxm[b] = nm[b]; band_restart(b); n_rxm_change++; }
     for (b = 0; b < 2; b++) dstar_ok[b] = !RXM_DIGITAL(rxm[b]);   /* band on a DMR/YSF/NXDN/M17/P25 channel: no D-STAR */
@@ -1204,8 +1220,11 @@ COLD static void on_lc(void *ctx, int dt, int flco, int fid, uint32_t dst, uint3
         ann_cmd = 0x5A; ann_len = 12;              /* (a pending YSF / M17 announcement may have set 13 / 16) */
         ann_band = band; ann_phase = 0; ann_tick = blocks;
         ann_pending = 1;
-    } else if (ann_cmd == 0x5A && !ann_payload[11])     /* slot not known at the call's start: the 1.5 s repeat */
-        ann_payload[11] = (uint8_t)ts_of(band, rxs[band & 1]->lc_ts);   /* (ann_poll) then carries it */
+    } else if (ann_cmd == 0x5A && band == ann_band) {   /* slot not known at the call's start, or the same caller goes on on the */
+        int ts = ts_of(band, rxs[band & 1]->lc_ts);     /* other one (no voice on the shown one for 0.5 s; the same call can be on */
+        uint32_t v = vc_blk[band & 1][ann_payload[11] < 3 ? ann_payload[11] : 0];      /* both): the 1.5 s repeat (ann_poll) then carries it */
+        if (ts && (!ann_payload[11] || !v || blocks - v + 1u >= 1001u)) ann_payload[11] = (uint8_t)ts;
+    }
     ann_last_block = blocks;
     ann_lc_t = rxs[band & 1]->lc_ts;
 }
@@ -1549,9 +1568,9 @@ COLD static void init_all(void)
     int i;
     for (i = 0; i < STACK_WORDS - 256; i++) d74_stack[i] = STACK_FILL;
     start_tsc();
-    dl_ok[0] = dl_ok[1] = 0; clk_tsc = 0; clk_acc = 0; clk_ms = 0;
+    dl_ok[0] = dl_ok[1] = 0; dl_heard_ms[0] = dl_heard_ms[1] = 0; clk_tsc = 0; clk_acc = 0; clk_ms = 0;
     beep_reset();
-    own_ts2_tsc = 0; own_end_ms = 0; own_ok = 0;
+    own_ts2_tsc = 0; own_end_ms = 0; own_ok = 0; own_hz = 0; ch_hz[0] = ch_hz[1] = 0;
 #ifdef TX_WAKE_SWEEP
     wk_cal_n = 0;
 #endif
@@ -2043,7 +2062,7 @@ int16_t *d74_process(void *ring, int16_t *src)
         {
             uint32_t tp = read_tsc(), dtp, tc = tp, tn;
             if (WANT_FE(b)) dmr_rx_process(r, s16[b], 24);
-            if (r->cach_new && !r->cach_sure) r->cach_new = 0;       /* maybe the other timeslot: nothing to time our TX by */
+            if (r->cach_new && !r->cach_sure) { r->cach_new = 0; dl_heard_ms[b] = now_ms(); }      /* maybe the other timeslot: nothing to time our TX by */
             if (r->cach_new) {
                 uint32_t ts = t0 - (uint32_t)((float)(r->t - r->cach_ts) * TSC_PER_SAMPLE);
                 r->cach_new = 0;
@@ -2238,11 +2257,12 @@ static int tx_slot = TX_SLOT;
    key-up stays stock D-STAR. No block (older ARM firmware) -> the compile-time TX_DST / TX_FLCO / TX_SLOT. */
 #define TXCFG_ADDR  0x80001F80u
 #define TXCFG_MAGIC 0x54524D44u           /* "DMRT" */
-typedef struct { uint32_t magic, mode, dst, src, seq; char call[12]; } txcfg_t;   /* mode bits 29, 30 (DMR): the band is
+typedef struct { uint32_t magic, mode, dst, src, seq; char call[12]; uint32_t hz[2]; } txcfg_t;   /* mode bits 29, 30 (DMR): the band is
                                              known, band B; bit 31: channel
                                              without a transmit shift = simplex (no walk) */
                                           /* mode: kind | flco << 8 | slot << 16 | cc << 24; kind 0 D-STAR, 1 DMR,
-                                             2 YSF (dst = DG-ID); call = MY callsign (8, space padded) */
+                                             2 YSF (dst = DG-ID); call = MY callsign (8, space padded); hz (words 12, 13 of
+                                             the block): the bands' receive frequency */
 static txcfg_t txcfg;
 COLD static int txcfg_read(void)
 {
@@ -2254,12 +2274,14 @@ COLD static int txcfg_read(void)
     for (w = 0; w < 10000 && *l1diwc; w++) ;
     txcfg.magic = m[0]; txcfg.mode = m[1]; txcfg.dst = m[2]; txcfg.src = m[3]; txcfg.seq = m[4];
     for (w = 0; w < 12; w++) txcfg.call[w] = ((const volatile char *)(m + 5))[w];
+    txcfg.hz[0] = m[12]; txcfg.hz[1] = m[13];
 #else
     {   /* host simulation: hook_sim fills sim_txcfg (SIM_TXCFG) */
-        extern uint32_t sim_txcfg[8];
+        extern uint32_t sim_txcfg[16];
         int w;
         txcfg.magic = sim_txcfg[0]; txcfg.mode = sim_txcfg[1]; txcfg.dst = sim_txcfg[2]; txcfg.src = sim_txcfg[3]; txcfg.seq = sim_txcfg[4];
         for (w = 0; w < 12; w++) txcfg.call[w] = ((const char *)(sim_txcfg + 5))[w];
+        txcfg.hz[0] = sim_txcfg[12]; txcfg.hz[1] = sim_txcfg[13];
     }
 #endif
     return txcfg.magic == TXCFG_MAGIC;
@@ -2524,6 +2546,10 @@ static const int wk_tab[4] = { 40, 8, 40, 16 };
 #ifndef WALK_WAKE
 #define WALK_WAKE 6                       /* wake-up CSBKs (60 ms each) per attempt */
 #endif
+#ifndef WALK_HEARD_MS
+#define WALK_HEARD_MS 2500                /* so long if a downlink is there whose polarity isn't proven yet: with voice on both
+                                             slots that takes 720 to 1080 ms, more with a weak signal (dmr_rx.c POL_PROOF) */
+#endif
 #ifndef WALK_LISTEN_MS
 #define WALK_LISTEN_MS 1000               /* listen for the downlink after the drop; the Dual Hat answered within 40 ms */
 #endif
@@ -2559,20 +2585,23 @@ COLD static void tx_phase(uint32_t ref, uint32_t now)
 }
 /* only the band we transmit on counts: the other one may hear another repeater (TXCFG mode bit 29 = known, 30 = band B) */
 COLD static int tx_band_ok(int b) { return !((txcfg.mode & 0xFFu) == 1u && (txcfg.mode >> 29 & 1u)) || (int)(txcfg.mode >> 30 & 1u) == b; }
+/* the downlink heard on band b was this channel's (txcfg is the key-up's; ch_hz the receivers' view, up to 130 ms older) */
+COLD static int tx_same_ch(int b) { return txcfg.hz[b] == ch_hz[b]; }
 COLD static void tx_align(void)
 {
     uint32_t now = read_tsc(), ms = now_ms();
-    int ok0 = dl_ok[0] && tx_band_ok(0), ok1 = dl_ok[1] && tx_band_ok(1);
+    int ok0 = dl_ok[0] && tx_band_ok(0) && tx_same_ch(0), ok1 = dl_ok[1] && tx_band_ok(1) && tx_same_ch(1);
+    uint32_t hz = txcfg.hz[txcfg.mode >> 30 & 1u];            /* the PTT band's channel */
     int b = (ok1 && (!ok0 || (int32_t)(dl_last_ms[1] - dl_last_ms[0]) > 0)) ? 1 : 0, ok = b ? ok1 : ok0;
     uint32_t age = ms - dl_last_ms[b];
-    int heard_since_own = own_ok && ok && (int32_t)(dl_last_ms[b] - own_end_ms) > 0;
+    int own = own_ok && own_hz == hz, heard_since_own = own && ok && (int32_t)(dl_last_ms[b] - own_end_ms) > 0;
     tx_al_b = (uint8_t)b;
     tx_al_mode = 0; tx_al_pre = 0; tx_al_age = ok ? age : 0xFFFFFFFFu; dtx.pre_syms = 0; tx_al_blk = ms; tx_al_n = 0;
     if (ok && age < TX_DL_LIVE_MS) {
         /* (1) hotspot still transmitting: phase against its TS2 bursts, no wake-up */
         tx_phase(dl_ts2_tsc[b], now);
         tx_al_mode = 1;
-    } else if (own_ok && !heard_since_own && ms - own_end_ms < TX_OWN_MS) {
+    } else if (own && !heard_since_own && ms - own_end_ms < TX_OWN_MS) {
         /* (3) quick re-key after our own call: the hotspot we activated keeps our phase */
         tx_phase(own_ts2_tsc, now);
         tx_al_mode = 3; tx_al_age = ms - own_end_ms;
@@ -2618,7 +2647,7 @@ COLD static void tx_align(void)
         /* + 576: two 60 ms frames, the same phase; keeps the value >= 0 for TS1's ofs (360), whose float -> uint32
            conversion would be undefined below 0 */
         own_ts2_tsc = now + (uint32_t)((float)((int32_t)(syms % 288u) - ofs + 576) * TSC_PER_SYM);
-        own_end_ms = ms; own_ok = 1;
+        own_end_ms = ms; own_ok = 1; own_hz = hz;
     }
 }
 uint32_t d74_txstack[4096] HISTACK  /* 16 KB: the TX hook and xombe's encoder steps run here */
@@ -2660,6 +2689,13 @@ COLD static int walk_released(void)
 {
     return walk_arm[0] == WALK_MAGIC && (walk_arm[1] & 0xFFu);
 }
+/* a downlink on our band since t0, though its polarity is not proven yet: no new wake-up into it */
+COLD static int walk_heard(uint32_t t0)
+{
+    int b;
+    for (b = 0; b < 2; b++) if (tx_band_ok(b) && dl_heard_ms[b] && (int32_t)(dl_heard_ms[b] - t0) > 0) return 1;
+    return 0;
+}
 /* every block (from cp_account) */
 COLD static void walk_tick(void)
 {
@@ -2685,7 +2721,7 @@ COLD static void walk_tick(void)
         for (b = 0; b < 2; b++)
             if (dl_ok[b] && tx_band_ok(b) && (int32_t)(dl_last_ms[b] - walk_t0) > 0) { walk_b = b; break; }
         if (b < 2) { walk_st = W_PERMIT; walk_t0 = ms; walk_send(WOP_PERMIT); }   /* ARM: talk-permit beep */
-        else if (ms - walk_t0 > WALK_LISTEN_MS) {
+        else if (ms - walk_t0 > (walk_heard(walk_t0) ? WALK_HEARD_MS : WALK_LISTEN_MS)) {
             walk_t0 = ms;
             if (walk_try < WALK_TRIES) walk_st = W_REWAKE;
             else walk_st = W_FAIL;                               /* ARM: deny beep */
@@ -4225,11 +4261,19 @@ PGTEXT static void px_dmr_setup(void)
 /* received data bursts -> ARM, cmd 0x6A, two messages each: {part | band << 1 | slot << 2 | number << 4, data type, 13 bytes}, {.., 12 bytes} */
 #define DR_N 4
 static uint8_t dr_q[DR_N][28], dr_w, dr_r, dr_part;
+#ifdef DBG_SMS
+static uint16_t dr_lost;
+#endif
 PGTEXT static void on_data(void *ctx, int dt, const unsigned char *bits)
 {
     uint8_t *q = dr_q[dr_w % DR_N];
     int i;
-    if ((uint8_t)(dr_w - dr_r) >= DR_N) return;
+    if ((uint8_t)(dr_w - dr_r) >= DR_N) {
+#ifdef DBG_SMS
+        dr_lost++;
+#endif
+        return;
+    }
     q[0] = (uint8_t)(((int)(intptr_t)ctx & 1) << 1 | ts_of((int)(intptr_t)ctx & 1, rxs[(int)(intptr_t)ctx & 1]->lc_ts) << 2 | (dr_w & 15) << 4); q[1] = (uint8_t)dt;
     for (i = 2; i < 28; i++) q[i] = 0;
     for (i = 0; i < 196; i++) if (bits[i < 98 ? i : i + 20]) q[2 + (i >> 3)] |= (uint8_t)(0x80 >> (i & 7));
@@ -4271,8 +4315,8 @@ PGTEXT static void tick_poll(void)              /* every 50 ms */
 #endif
 
 #ifndef HOST
-/* who is on the channels, for what the radio sends by itself (src/arm/pager_tx.c DSP_CH), 4 bits a band: voice within 0.5 s on
-   an unknown slot, TS1, TS2; bit 3 = a repeater's downlink (its CACH) within 1 s */
+/* who is on the channels, for what the radio sends by itself (src/arm/pager_tx.c DSP_CH), 4 bits a band: voice within 2 s on
+   an unknown slot, TS1, TS2 (a call that fades must not look like a free slot); bit 3 = a repeater's downlink (its CACH) within 1 s */
 PGTEXT static uint32_t ch_state(void)
 {
     static uint32_t n_cach[2], cach_blk[2];
@@ -4280,10 +4324,36 @@ PGTEXT static uint32_t ch_state(void)
     int b, s;
     for (b = 0; b < 2; b++) {
         if (rxs[b]->n_cach_ok != n_cach[b]) { n_cach[b] = rxs[b]->n_cach_ok; cach_blk[b] = blocks | 1u; }
-        for (s = 0; s < 3; s++) if (vc_blk[b][s] && blocks - vc_blk[b][s] + 1u < 1001u) m |= 1u << (4 * b + s);
+        for (s = 0; s < 3; s++) if (vc_blk[b][s] && blocks - vc_blk[b][s] + 1u < 4001u) m |= 1u << (4 * b + s);
         if (cach_blk[b] && blocks - cach_blk[b] + 1u < 2001u) m |= 8u << (4 * b);
     }
     return m;
+}
+#endif
+
+#if defined(DBG_SMS) && !defined(HOST)
+/* SMSLOG=1: how far a received DMR answer got, for the ARM's log (src/arm/pager_tx.c ds_log), every 50 ms. Per band 8 x 16 bits: data
+   syncs, voice syncs, CACH read, then dmr_rx dg[4], dropped for the colour code; then magic, per band {receiving, polarity
+   proven, colour code heard + 1, wanted + 1} (4 bits each), bursts lost << 16 | waiting for the mailbox, blocks */
+#define SLOG_ADDR  0x80001B80u
+PGTEXT static void sms_log(void)
+{
+    volatile uint32_t *l1dwbar = (volatile uint32_t *)0x01844040u, *l1dwwc = (volatile uint32_t *)0x01844044u;
+    volatile uint16_t *h = (volatile uint16_t *)SLOG_ADDR;
+    volatile uint32_t *m = (volatile uint32_t *)SLOG_ADDR;
+    uint32_t st = 0;
+    int b, k, w;
+    for (b = 0; b < 2; b++) {
+        const dmr_rx_t *r = rxs[b];
+        h[8 * b] = (uint16_t)r->n_sync_data; h[8 * b + 1] = (uint16_t)r->n_sync_voice; h[8 * b + 2] = (uint16_t)r->n_cach_ok;
+        for (k = 0; k < 4; k++) h[8 * b + 3 + k] = r->dg[k];
+        h[8 * b + 7] = (uint16_t)r->n_cc_drop;
+        st |= ((uint32_t)!skipping[b] | (uint32_t)(r->pol_ok != 0) << 4 | ((uint32_t)(r->cc_rx + 1) & 15u) << 8 | ((uint32_t)(r->cc_want + 1) & 15u) << 12) << (16 * b);
+    }
+    m[9] = st; m[10] = (uint32_t)dr_lost << 16 | (uint8_t)(dr_w - dr_r); m[11] = blocks;
+    m[8] = 0x474F4C53u;                            /* "SLOG" */
+    *l1dwbar = SLOG_ADDR; *l1dwwc = 12;
+    for (w = 0; w < 10000 && *l1dwwc; w++) ;
 }
 #endif
 
@@ -4305,6 +4375,9 @@ PGTEXT static void px_tick(void)
         for (w = 0; w < 10000 && *l1dwwc; w++) ;
     }
     tick_poll();
+#ifdef DBG_SMS
+    sms_log();
+#endif
 #endif
     txing = read_tsc() - tx_last_tsc < TX_GAP_CYC;
     if (px_state != PG_AIR && ps_read_hdr()) { ps_flush_apply(); ps_publish(PS_MS()); }   /* the ARM's clock, flushes */

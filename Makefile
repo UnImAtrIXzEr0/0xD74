@@ -36,11 +36,17 @@ endif
 ifeq ($(DSPSNAP),1)
 DSP_DBG   += -DDSPSNAP
 endif
+# SMSLOG=1: diagnostic images (both) that note why an answer to one of our own DMR texts was missed (tools/smslog.py). With the
+# development CAT commands, so that tools/smstest.py can send a series of texts. Never a release
+ifeq ($(SMSLOG),1)
+DSP_DBG   += -DDBG_SMS
+ARM_EXTRA += -DSMS_LOG=1
+endif
 # DEBUG=1 (and CRASHLOG=1): the ARM also gets the development CAT commands (screenshots with tools/thd74dbg.py, memory
 # writes, keys, SD card; src/arm/catext.c) and the caller-ID diagnostics. The release has only ZV and ZR (read-only),
 # which the codeplug editor and the installer use. Also a log of the last steps and a memory read that works while the UI
 # hangs (tools/hangdump.py); if a task hangs, both go to CRASH.LOG by themselves (walk.c hang_check).
-ARM_CAT := $(if $(filter 1,$(DEBUG)),1,0)
+ARM_CAT := $(if $(filter 1,$(DEBUG) $(SMSLOG)),1,0)
 ifeq ($(DEBUG),1)
 ARM_EXTRA += -DCALLERID_DEBUG=1 -DHANG_LOG=1
 endif
@@ -53,7 +59,7 @@ dsp:
 	@test -n "$(TI_CGT)$(DSP_HOST)" || { echo "give TI_CGT=<c6000 code generation tools dir> or DSP_HOST=<user@x86 host> (see src/dsp/Makefile)"; exit 1; }
 	$(MAKE) -C src/dsp clean
 	$(MAKE) -C src/dsp image TI_CGT="$(TI_CGT)" DSP_HOST="$(DSP_HOST)" IMAGE=../../$(DSP_IMAGE) EXTRA="$(DSP_FLAGS) $(DSP_DBG)" \
-	    L1P_WARN=$(if $(filter-out -DDBG_CRASH -DDSPSNAP,$(DSP_DBG)),1,0) \
+	    L1P_WARN=$(if $(filter-out -DDBG_CRASH -DDSPSNAP -DDBG_SMS,$(DSP_DBG)),1,0) \
 	    TXCALLP="$(DSP_CALLP)"
 	$(PY) tools/thd74flash.py keycheck $(DSP_IMAGE)
 

@@ -37,6 +37,25 @@ int main(void)
         for (i = 0; i < sizeof c / sizeof c[0]; i++)
             if (pocsag_numeric(c[i].s, 0x43) != c[i].num) { fails++; printf("FAIL numeric '%s'\n", c[i].s); }
     }
+    {   /* DMR: is our timeslot taken? m: DSP_CH of the PTT band: 1 voice on an unknown slot, 2 TS1, 4 TS2, 8 downlink */
+        /* on: the timeslot of the call on the display, 0 = not known, another mode or the other band */
+        static const struct { uint32_t m; int slot, live, on, busy; } c[] = {
+            { 8, 2, 0, 0, 0 }, { 8 | 4, 2, 0, 0, 1 }, { 8 | 2, 1, 0, 0, 1 }, { 8 | 1, 2, 0, 0, 1 },     /* free; ours; unknown */
+            { 8 | 2, 2, 1, 1, 0 }, { 8 | 4, 1, 1, 2, 0 }, { 8, 2, 1, 1, 0 },                            /* the call we hear is on the other slot */
+            { 8 | 2 | 4, 2, 1, 1, 1 }, { 8 | 2 | 1, 2, 1, 1, 1 },                                       /* both slots; maybe ours */
+            { 8, 2, 1, 0, 1 }, { 0, 2, 1, 0, 1 }, { 8 | 2, 2, 1, 0, 1 },                                /* a call without a known slot, or on the other band */
+            { 8 | 2, 2, 1, 2, 1 }, { 8 | 4, 1, 1, 1, 1 }, { 8, 2, 1, 2, 1 } };                          /* on ours, no voice burst read yet or a fade, the other slot talks */
+        unsigned i;
+        for (i = 0; i < sizeof c / sizeof c[0]; i++)
+            if (slot_busy(c[i].m, c[i].slot, c[i].live, c[i].on) != c[i].busy) { fails++; printf("FAIL slot_busy %u\n", i); }
+    }
+    {   /* Send or Re-TX pressed again while the text waits */
+        static const char a[0x44] = "Test 1", b[0x44] = "Test 1", c[0x44] = "Test 12", e[0x44] = "Test";
+        char f[0x43], g[0x43]; int i;
+        for (i = 0; i < 0x43; i++) f[i] = g[i] = 'x';
+        if (!same_text(5, b, 5, a) || same_text(6, b, 5, a) || same_text(5, c, 5, a) || same_text(5, e, 5, a) || !same_text(5, f, 5, g)) { fails++; printf("FAIL same_text\n"); }
+        g[0x42] = 'y'; if (same_text(5, f, 5, g)) { fails++; printf("FAIL same_text, last character\n"); }
+    }
     printf(fails ? "FAILED (%d)\n" : "PASS\n", fails);
     return fails != 0;
 }

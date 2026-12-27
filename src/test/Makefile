@@ -27,9 +27,17 @@ c2host.stamp: $(C2HOST_SRC)
 hook_sim: hook_sim.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../golay24.c ../ysf_tx.c ../nxdn_rx.c ../nxdn_tx.c ../k5.c \
           ../pocsag_rx.c ../pocsag_tx.c ../m17_rx.c ../m17_tx.c ../m17.c ../p25_rx.c ../p25_tx.c ../arm/pos.c $(VOC) c2host.stamp
 	$(CC) $(CFLAGS) -DHOST -DPOS_HOST_TEST -I../codec2 -o $@ $(filter %.c %.o,$^) c2host/*.o -lm -Wl,-dead_strip
+# DMR channel change: no timing or polarity from the old channel (src/dsp/hook.c): ./chan_test
+chan_test: chan_test.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../golay24.c ../ysf_tx.c ../nxdn_rx.c ../nxdn_tx.c ../k5.c \
+          ../pocsag_rx.c ../pocsag_tx.c ../m17_rx.c ../m17_tx.c ../m17.c ../p25_rx.c ../p25_tx.c ../arm/pos.c $(VOC) c2host.stamp
+	$(CC) $(CFLAGS) -DHOST -DPOS_HOST_TEST -I../codec2 -o $@ $(filter-out ../dsp/hook.c,$(filter %.c %.o,$^)) c2host/*.o -lm -Wl,-dead_strip
 # APRS addressee -> page RIC (src/arm/pager_tx.c): ./pager_addr_test
 pager_addr_test: pager_addr_test.c ../arm/pager_tx.c
 	$(CC) $(CFLAGS) -o $@ pager_addr_test.c
+# DMR polarity proof with a weak signal (src/dmr_rx.c): ./pol_test
+pol_test: pol_test.c ../dmr_rx.c ../dmr_rx.h
+	$(CC) $(CFLAGS) -I.. -o $@ pol_test.c -lm
+
 # own position in YSF / M17 calls (src/arm/pos.c): ./pos_test
 pos_test: pos_test.c ../arm/pos.c ../arm/pos.h
 	$(CC) $(CFLAGS) -o $@ pos_test.c
@@ -39,6 +47,9 @@ dmr_data_test: dmr_data_test.c ../arm/dmr_data.c ../arm/dmr_data.h
 # text messages over DMR (src/arm/dmr_sms.c): ./dmr_sms_test
 dmr_sms_test: dmr_sms_test.c ../arm/dmr_sms.c ../arm/dmr_sms.h ../arm/dmr_data.c ../arm/dmr_data.h
 	$(CC) $(CFLAGS) -o $@ dmr_sms_test.c
+# its diagnostic log (SMSLOG=1): ./smslog_test
+smslog_test: smslog_test.c ../arm/dmr_sms.c ../arm/dmr_sms.h ../arm/dmr_data.c ../arm/dmr_data.h
+	$(CC) $(CFLAGS) -o $@ smslog_test.c
 # digital TX trim, menu 996 (src/arm/trim.c): ./trim_test
 trim_test: trim_test.c ../arm/trim.c
 	$(CC) $(CFLAGS) -o $@ trim_test.c

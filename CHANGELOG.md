@@ -3,6 +3,19 @@
 Versions are shown on the radio in **Menu → Configuration → System → 991 Version**. Flash both images (DSP and ARM) when
 you update: see [Flash](README.md#flash).
 
+## V2.15 (2026-12-27)
+
+### Added
+- **Text messages over DMR:** a pop-up tells when your text has to wait for the channel (`Waits: channel in use.`) and when it is delivered
+  after that. Pressing Send or Re-TX again for the same text is no longer refused with the deny beep; it is not sent twice.
+
+### Fixed
+- **Text messages over DMR:** a text was refused or held back while somebody talked on the other timeslot. Only a call on your own
+  timeslot holds it back now; the same goes for your position sent with the **[BCN]** key.
+- **DMR on a repeater or duplex hotspot:** after changing from one DMR channel to another, the first call could still use the timing of the
+  old channel's repeater and go out on the wrong timeslot.
+- **DMR on a repeater or duplex hotspot:** with a very weak signal the timeslots could be mixed up, so that a call went out on the other one.
+
 ## V2.14 (2026-12-26)
 
 ### Added

@@ -402,6 +402,9 @@ RX_COLD static void decode_data_burst(dmr_rx_t *rx, dmr_pend_t *p)
         dt = v < 0 ? (int)(w >> 12 & 15) : v & 15;
         cc_seen(rx, v < 0 ? -1 : v >> 4);
         data = v >= 0 && dt >= 6 && dt <= 8 && rx->data_cb;
+#ifdef DBG_SMS
+        rx->dg[v < 0 ? 0 : dt == 3 ? 1 : dt >= 6 && dt <= 8 ? 2 : 3]++;
+#endif
     }
     if (dt != 1 && dt != 2 && !data) return;
     if (!cc_pass(rx)) return;
@@ -451,6 +454,7 @@ RX_SMALL static void add_pend(dmr_rx_t *rx, uint32_t ts, int burst, int search, 
 #define POL_SPACING_TOL 24
 #define POL_FLIP_SCORE  3
 #define POL_VOICE_RUN   5
+#define POL_PROOF       4      /* pol_n: two data sync pairs, or four voice ones, or a mix, with nothing against it in between */
 
 RX_COLD static int near_n60(uint32_t a, uint32_t b, uint32_t n)      /* a n bursts of one slot after b */
 {
@@ -485,6 +489,13 @@ RX_COLD static void cach_tact(dmr_rx_t *rx, uint32_t ts, int sign)
     rx->cach_ts = ts; rx->cach_tc = tc; rx->cach_new = 1; rx->cach_sure = rx->pol_ok;
 }
 
+/* evidence for the polarity: w > 0 speaks for it, 0 against it */
+RX_COLD static void pol_proof(dmr_rx_t *rx, int w)
+{
+    rx->pol_n = !w ? 0 : rx->pol_n + w > POL_PROOF ? POL_PROOF : rx->pol_n + w;
+    rx->pol_ok = rx->pol_n >= POL_PROOF;
+}
+
 RX_COLD static void on_sync(dmr_rx_t *rx, uint32_t ts, int sign, float c2, int ms)
 {
     int i;
@@ -498,7 +509,9 @@ RX_COLD static void on_sync(dmr_rx_t *rx, uint32_t ts, int sign, float c2, int m
         int at = 0;                                 /* bursts of this slot since its last "voice" sync */
         for (n = 1; n <= 6 && !at; n++)
             if ((rx->pos_n > 0 && near_n60(ts, rx->pos_ts[0], n)) || (rx->pos_n > 1 && near_n60(ts, rx->pos_ts[1], n))) at = (int)n;
-        if (at) rx->pol_ok = at == 6;               /* closer than a superframe: those are data syncs upside down */
+        /* closer than a superframe: those are data syncs upside down. One pair a superframe apart proves little: of a
+           weak signal's data syncs, upside down, any two may be left (src/test/pol_test.c) */
+        if (at) pol_proof(rx, at == 6 ? 1 : 0);
         if ((rx->pos_n > 0 && near_n60(ts, rx->pos_ts[0], 1)) || (rx->pos_n > 1 && near_n60(ts, rx->pos_ts[1], 1))) rx->inv_score++;
         else if ((rx->pos_n > 0 && near_n60(ts, rx->pos_ts[0], 6)) || (rx->pos_n > 1 && near_n60(ts, rx->pos_ts[1], 6))) rx->inv_run = 0;
         rx->pos_ts[1] = rx->pos_ts[0]; rx->pos_ts[0] = ts; if (rx->pos_n < 2) rx->pos_n++;
@@ -507,7 +520,7 @@ RX_COLD static void on_sync(dmr_rx_t *rx, uint32_t ts, int sign, float c2, int m
         int at = 0;                                 /* bursts of this slot since its last "data" sync */
         for (n = 1; n <= 6 && !at; n++)
             if ((rx->neg_n > 0 && near_n60(ts, rx->neg_ts[0], n)) || (rx->neg_n > 1 && near_n60(ts, rx->neg_ts[1], n))) at = (int)n;
-        if (at) rx->pol_ok = at < 6;                /* a superframe apart: may be voice syncs upside down */
+        if (at) pol_proof(rx, at < 6 ? 2 : 0);      /* a superframe apart: may be voice syncs upside down */
         if (at == 1 && rx->inv_score > 0) rx->inv_score--;
         if (at == 6) rx->inv_run++;
         else if (at) rx->inv_run = 0;
@@ -518,7 +531,7 @@ RX_COLD static void on_sync(dmr_rx_t *rx, uint32_t ts, int sign, float c2, int m
         rx->inv_score = rx->inv_run = 0;
         rx->n_pol_flips++;
         rx->pos_n = rx->neg_n = 0;
-        rx->pol_ok = 0;
+        rx->pol_ok = rx->pol_n = 0;
         rx->cach_new = 0;
         rx->trk = 0;
         for (i = 0; i < DMR_MAXPEND; i++) rx->pend[i].used = 0;
@@ -566,8 +579,9 @@ RX_COLD void dmr_rx_restart(dmr_rx_t *rx)
     for (i = 0; i < 256; i++) rx->xin[i] = 0;
     for (i = 0; i < DMR_SPS * 48; i++) ((float *)rx->ph)[i] = 0;
     for (i = 0; i < DMR_SPS * (1 + DMR_MAXAUX); i++) { ((double *)rx->ph_s)[i] = 0; ((double *)rx->ph_q)[i] = 0; }
-    rx->trk = 0; rx->pos_n = rx->neg_n = 0; rx->inv_score = rx->inv_run = 0; rx->pol_ok = 0;
+    rx->trk = 0; rx->pos_n = rx->neg_n = 0; rx->inv_score = rx->inv_run = 0; rx->pol_ok = rx->pol_n = 0;
     rx->cc_rx = rx->cc_alt = -1;
+    rx->cach_new = 0; rx->cach_ts = rx->t - 96001u;      /* the gap breaks the slot grid: no TACT until the next one (hook.c ts_of: 2 s) */
     for (i = 0; i < DMR_MAXAUX; i++) rx->aux_trk[i] = 0;
 }
 

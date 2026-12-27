@@ -190,10 +190,6 @@ The codeplug editor, with made-up data:
   A path that is fine for D-STAR, and for the DMR wake-up, can still lose DMR, YSF and NXDN voice. This happened
   in testing: the hotspot was behind a metal wall about 25 ft away. Move closer, or improve the antenna
   separation, before debugging anything else.
-- **P25 transmit is checked against our own decoder only.** For P25, xombe's encoder analyses the microphone and
-  its voice model is re-quantized as IMBE. Through the hotspot's TG 10
-  parrot it sounds good, but the parrot plays it back through the same open-source decoder. How it sounds on a
-  commercial P25 radio or a scanner has not been checked yet. Reports welcome.
 - **P25 NAC (menu 998).** A P25 hotspot or repeater silently ignores calls with the wrong NAC. **Auto** (the default)
   copies the NAC of the last P25 call the radio heard on a DV band whose UR is a P25 target, and uses 0x293
   (MMDVMHost's default) until it has heard one. Or type a fixed NAC as 1–3 hex digits (keys 2 and 3 give A–C and
@@ -205,18 +201,16 @@ The codeplug editor, with made-up data:
   When the radio is switched off with both bands digital, band B comes back in FM (the stock power-on check, kept
   as a safety net for now). With band A in DR, [MODE] on band B goes to DV. The received-call pop-up shows the
   most recent call.
-- **In MMDVM terminal mode, DMR and NXDN are not tested yet.** D-STAR, YSF and P25 have been tested with echoes and
-  parrots. D-STAR was tested with BlueDV Connect (Android, Bluetooth) and DroidStar (macOS, USB), YSF and P25 with a
-  macOS client that embeds MMDVMHost. BlueDV for Windows is not tested. While 997 = Terminal, DV/DR key-ups
-  never go on the air, including APRS/D-PRS beacons sent in DV.
+- **MMDVM terminal mode** has been tested with D-STAR, YSF, P25, DMR and NXDN, but not with BlueDV for Windows. While
+  997 = Terminal, DV/DR key-ups never go on the air, including APRS/D-PRS beacons sent in DV.
 - **The display may stay dark when you key up in terminal mode** in DMR, YSF, P25 or NXDN. Over the air it lights as usual.
 - **Watch for freezes during terminal-mode key-ups.** Test builds before V0.06b froze a few times. The likely cause, a task
   stack that was too small, is fixed, and about 30 key-ups since then ran without a freeze. If yours freezes, wait 40
   seconds before you pull the battery (a watchdog may restart it), and please report it.
 - **Set the mic to Medium** (menu 112 Mic Sensitivity) for DMR, YSF and NXDN. On High, a parrot that checks levels
   called the audio too loud. Versions before V0.06b sent these modes 6 dB too quiet.
-- **MMDVM hotspot mode does D-STAR and POCSAG pages only.** D-STAR is so far tested only with `tools/mmdvm_test.py` as the host.
-  D-STAR from MMDVMHost / Pi-Star / WPSD with the D74 as their modem should work, but is untested. It needs band A in **DV**
+- **MMDVM hotspot mode does D-STAR and POCSAG pages only.** D-STAR works with MMDVMHost / Pi-Star / WPSD
+  and the D74 as their modem. It needs band A in **DV**
   (not DR). A call that starts within about 0.2 s of the hotspot's own transmission ending (for example a reflector
   echo) is caught by late entry, while the receiver is still turning around: the host gets its header only from the
   slow data. Later calls arrive with their header.
@@ -365,8 +359,10 @@ them as `On`. Positions of others are not decoded.
 **Text messages over DMR.** On a DMR channel (DV or DR with a DMR target in UR), write an APRS message to `DM` and the DMR ID, for example
 `DM2631234`; Reply on a received text does the same. It goes to that radio as a private data call on the channel's slot, in the
 format BrandMeister's text service and MOTOTRBO radios use (Motorola TMS), with up to 67 characters. The other side confirms it; without an
-answer the radio sends it up to 4 times (2 if no repeater answers the wake-up), then gives the deny beep and a pop-up `Not delivered`. While a call is running it waits for a
-pause, up to 2 minutes; after a change of channel or mode it waits 2 seconds before it sends there. The list marks the message
+answer the radio sends it up to 4 times (2 if no repeater answers the wake-up), then gives the deny beep and a pop-up `Not delivered`. While a call is running on your
+timeslot it waits for a pause, up to 2 minutes, and goes out by itself (a call on the other timeslot doesn't matter). A pop-up says
+`Waits: channel in use.`, and `Delivered.` once it is through. Only one text can be on its way: Send or Re-TX of the same one shows
+`Already on its way.` and doesn't send it twice, another one is refused with the deny beep. After a change of channel or mode it waits 2 seconds before it sends there. The list marks the message
 as sent (`*`) from the start.
 - **BrandMeister:** `DM262993` is its text service; it answers, for example, to the text `echo`. Set your SMS options in
   SelfCare. Which services exist depends on the network.
@@ -539,8 +535,8 @@ those modes, such as MMDVMHost; put the band in DV and set the UR call to the mo
    - **BlueDV Connect** (Android): turn on the radio's Bluetooth (menu 930), pair the tablet or phone, and connect
      to the TH-D74 in the app. The Frequency setting doesn't matter;
    - **DroidStar** (macOS, Linux, Windows): choose the radio's serial port as the MMDVM modem;
-   - BlueDV for Windows ([SERIAL] + [DSTAR], Enable DTR) or MMDVMHost / Pi-Star (D-Star only) should work the same way,
-     but are untested.
+   - MMDVMHost / Pi-Star (D-Star only) works the same way;
+   - BlueDV for Windows ([SERIAL] + [DSTAR], Enable DTR) should work the same way, but is untested.
 3. Link the host to a reflector. Calls from it play on **band A** (put it in DV or DR) at your volume, with the
    caller pop-up and RX history, as if received over the air.
 4. **Press PTT on a DV/DR band to talk:** the radio runs its D-STAR encoder and sends your voice to the host, with
@@ -717,7 +713,7 @@ Files live in `/KENWOOD/TH-D74/0XD74/` on the radio's microSD:
 ### Hotspot notes
 
 Tested with a duplex and a simplex MMDVM hotspot.
-- **DMR:** used with a duplex and a simplex hotspot (BrandMeister). Direct calls between radios are untested.
+- **DMR:** used with a duplex and a simplex hotspot (BrandMeister), and for direct calls between radios.
 - **NXDN:** needs a matching RAN.
 - **M17:** needs an M17-capable stack, because upstream MMDVMHost dropped M17. Examples: WPSD, or an M17 gateway.
 - **P25:** enable P25 in the hotspot (Pi-Star: P25 Mode + P25 Network). The radio's NAC (menu 998) must match the
@@ -764,7 +760,7 @@ tells you when to press what, and installs both parts. It takes about 3 minutes.
 - **Try it without touching the radio:** `python3 install.py --check`
 - The first run may download `pyserial`, Python's serial port library, into `.venv` in this folder.
 - The radio must be on V1.11 (or any OpenD74 or 0xD74 version). The installer checks this.
-- Tested on a TH-D74E (and a TH-D74A for the OpenD74 base) from macOS. Linux, Windows (`py build.py`, `py install.py`) and `--stock` on a real radio are untested.
+- Tested on a TH-D74E (and a TH-D74A for the OpenD74 base) from macOS, Linux and Windows (`py build.py`, `py install.py`). `--stock` on a real radio is untested.
 
 The installer puts the result of your build (`build/0xd74.patch`) into the stock firmware from your copy of the updater.
 
@@ -877,7 +873,7 @@ programming mode, with a power-cycle in between. The order doesn't matter.
    make flash-arm PORT=/dev/cu.usbmodemXXXX
    ```
 4. Turn the radio off, then **on normally**. You should see the 0xD74 power-on logo, and
-   **Menu → Configuration → System → 991 Version** should show **V2.14**.
+   **Menu → Configuration → System → 991 Version** should show **V2.15**.
 
 Notes:
 - **The bootloader is never touched.** The flasher refuses to write below flash `0x00200000`. Whatever goes wrong
@@ -890,7 +886,7 @@ Notes:
   .venv/bin/python tools/thd74flash.py flashseg --port … --segment DATA_00E0 --image re/v111/02_DATA_00E0_00e00000.bin --execute
   .venv/bin/python tools/thd74flash.py flashstock --port … --firmware re/v111/00_FIRMWARE_00200000.bin --execute
   ```
-- **The version in programming mode** shows 0xD74's version (V2.14). CAT `FV` keeps answering V1.11, so
+- **The version in programming mode** shows 0xD74's version (V2.15). CAT `FV` keeps answering V1.11, so
   Kenwood's PC programming software still recognises the radio.
 
 ## Troubleshooting

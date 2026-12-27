@@ -465,6 +465,7 @@ static volatile uint8_t call_redo;         /* the call shown found no room for i
 static void call_do(uint32_t job, const volatile uint8_t *d);
 static void mode_icon_sync(int band);
 static void amp_check(void);
+void publish_chan(void);
 static void ur_update(uint16_t bits)
 {
     urmode_t m;
@@ -479,6 +480,7 @@ static void ur_update(uint16_t bits)
         if ((cls == 2 || cls == 3) && pm.kind == 5) p25_nac_heard(p25_nac_rx - 1u);
         p25_nac_rx = 0;
     }
+    publish_chan();
     publish_txcfg((uint32_t)sel, &m);
     publish_rxcfg();
     term_poll();
@@ -555,6 +557,9 @@ static int icon_kind[2];                                      /* what each band'
  * menu 662 lets it receive pages. Set by the DSP-control task (page_done), cleared by mode_icon_sync. */
 #define KIND_POC     6
 #define BAND_FREQ(b) (*(volatile uint32_t *)(0xC235C1A0u + (b) * 0x28u))   /* current channel RX frequency, Hz */
+/* both bands' channels for the DSP, TXCFG words 12 and 13 (hook.c txcfg_t hz): another one = another repeater, whose slot
+   timing it must learn first. Also at each key-up (trim.c tx_freq), which can come before the redraw */
+void publish_chan(void) { TXCFG[12] = BAND_FREQ(0); TXCFG[13] = BAND_FREQ(1); }
 static volatile uint32_t poc_freq[2];                         /* the frequency the last page came on, 0 = none */
 static int poc_on(uint32_t band)
 {
@@ -1162,12 +1167,14 @@ static void uq_put(int kind, uint32_t ric, int r, int slot, const char *t, int n
 /* a text over DMR (pager_tx.c), or the note that ours was not acknowledged (pop-up only). Longer than a list entry: in parts,
    "1/2 " in front, the last one first, so that they read downwards in the list (newest on top) */
 int ui_call_live(void) { return call_live; }
-void sms_show(uint32_t id, const char *t, int n, int failed)
+/* the timeslot of the DMR call shown, if it is on that band; 0 = not known, or no DMR call */
+int ui_call_slot(int band) { return call_live && call_band == band && ds.kind == 1 && !dmr_p25 ? dmr_ts : 0; }
+void sms_show(uint32_t id, const char *t, int n, int note)
 {
-    static const char bad[] = "Not delivered: no answer.";
+    static const char *const sms_notes[] = { "Not delivered: no answer.", "Waits: channel in use.", "Delivered.", "Not sent: the last text is still on its way.", "Already on its way." };   /* pager_tx.c SN_ */
     char s[0x43];
     int k, i, l, parts = n <= 0x43 ? 1 : (n + 62) / 63;
-    if (failed) { uq_put(UQ_SMSBAD, id, 0, 0, bad, (int)sizeof bad - 1); return; }
+    if (note) { const char *m = sms_notes[note - 1]; for (l = 0; m[l]; l++) ; uq_put(UQ_SMSBAD, id, 0, 0, m, l); return; }
     if (parts == 1) { uq_put(UQ_SMS, id, 0, 0, t, n); return; }
     for (k = parts - 1; k >= 0; k--) {
         s[0] = (char)('1' + k); s[1] = '/'; s[2] = (char)('0' + parts); s[3] = ' ';

@@ -79,6 +79,7 @@ typedef struct {
     uint32_t pos_ts[2], neg_ts[2];   /* last two same-sign sync times (both slots) */
     int      pos_n, neg_n;
     int      pol_ok;             /* the last syncs prove pol: data syncs closer than a superframe, or voice syncs a superframe apart */
+    int      pol_n;              /* how much of that was seen in a row (dmr_rx.c pol_proof) */
     uint32_t n_pol_flips;
     /* multi-mode front end: extra sync patterns correlated on the same matched-filter
        output (right-aligned in 24 taps, zero-mean, zero padded) */
@@ -110,6 +111,9 @@ typedef struct {
     int      cc_alt;             /* a different one seen once (two in a row change cc_rx) */
     uint32_t cc_t;               /* sample time it was last confirmed */
     uint32_t n_cc_drop;          /* bursts dropped for it */
+#ifdef DBG_SMS
+    uint16_t dg[4];              /* data bursts read: slot type not readable, CSBK (3), header / blocks (6-8), others */
+#endif
     uint32_t (*tsc)(void);       /* optional cycle counter for profiling */
     uint32_t dec_cyc_max;        /* worst burst-decode cycles */
     dmr_voice_cb voice_cb;

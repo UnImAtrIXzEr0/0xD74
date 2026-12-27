@@ -4,7 +4,7 @@
 #include <stdint.h>
 #define TRIM_HOST_TEST
 static uint8_t nv[4];
-static uint32_t TXCFG[8] = { 0x54524D44u, 2 }, sent;
+static uint32_t TXCFG[16] = { 0x54524D44u, 2 }, sent;
 static uint8_t DISP_SEL, bcls[2] = { 3, 3 };
 #define TXCFG_MAGIC 0x54524D44u
 #define SET_RD(a, n, p) memcpy(p, nv, n)
@@ -16,6 +16,7 @@ static uint8_t DISP_SEL, bcls[2] = { 3, 3 };
 static uint32_t rx_hzs[3] = { 0, 435000000u, 435000000u };  /* the bands (1 A, 2 B) receive here */
 #define rx_hz rx_hzs[1]
 #define RX_HZ(b) rx_hzs[b]
+void publish_chan(void) {}
 #include "../arm/trim.c"
 uint8_t rf_inhibit, rf_blocked;
 void mmdvm_tx_off(void) {}

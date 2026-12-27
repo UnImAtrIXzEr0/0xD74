@@ -31,6 +31,9 @@ build/
 *.elf
 src/test/dmr_test
 src/test/hook_sim
+src/test/chan_test
+src/test/pol_test
+src/test/smslog_test
 src/test/voc_compare
 src/test/ambe_file
 src/test/*.log
