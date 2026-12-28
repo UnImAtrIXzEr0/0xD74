@@ -270,7 +270,15 @@ static void tack(uint32_t now, uint32_t dst, uint32_t seq, int after_rsp)
     tack_wait = after_rsp;
 }
 
-/* a text's characters -> what the message list can show */
+/* a text's characters -> what the message list can show. What no longer fits only leaves a mark and its hash: deliver() */
+static struct { uint32_t h; uint8_t cut; } over;
+static int put_c(char *o, int n, char c)
+{
+    if (n < DS_TEXT) { o[n] = c; return n + 1; }
+    over.h = (over.h ^ (uint8_t)c) * 16777619u;
+    if (c != ' ') over.cut = 1;
+    return n;
+}
 static int put_uni(char *o, int n, uint32_t c)
 {
     static const struct { uint16_t c; char a, b; } de[] = { { 0xE4, 'a', 'e' }, { 0xF6, 'o', 'e' }, { 0xFC, 'u', 'e' }, { 0xC4, 'A', 'e' },
@@ -280,20 +288,24 @@ static int put_uni(char *o, int n, uint32_t c)
     if (c == '\r' || c == '\n' || c == '\t') { if (!n || o[n - 1] == ' ') return n; c = ' '; }
     if (c < 0x20 || c == 0x7F || c == 0xFEFF || (c >= 0xDC00 && c < 0xE000)) return n;     /* second half of a pair: one '?' */
     for (i = 0; i < sizeof de / sizeof de[0]; i++) if (de[i].c == c) {
-        if (n < DS_TEXT) o[n++] = de[i].a;
-        if (de[i].b && n < DS_TEXT) o[n++] = de[i].b;
-        return n;
+        n = put_c(o, n, de[i].a);
+        return de[i].b ? put_c(o, n, de[i].b) : n;
     }
-    if (n < DS_TEXT) o[n++] = c < 0x7F ? (char)c : '?';
-    return n;
+    return put_c(o, n, c < 0x7F ? (char)c : '?');
 }
-static void deliver(uint32_t now, uint32_t src, const char *t, int n)
+static void deliver(uint32_t now, uint32_t src, char *t, int n)         /* t: DS_TEXT characters */
 {
-    uint32_t h = 2166136261u;
-    int i;
+    uint32_t h = 2166136261u, rest = over.h;
+    int i, cut = over.cut;
+    over.h = 0; over.cut = 0;                   /* for the next text */
     while (n && t[n - 1] == ' ') n--;
-    if (!n) return;
+    if (!n && !cut) return;
     for (i = 0; i < n; i++) h = (h ^ (uint8_t)t[i]) * 16777619u;
+    if (cut) {                                  /* the hash is of all of it: texts that differ only behind the cut are two */
+        h = (h ^ rest) * 16777619u;
+        if (n > DS_TEXT - 3) n = DS_TEXT - 3;
+        for (i = 0; i < 3; i++) t[n++] = '.';
+    }
     i = last_txt.on && last_txt.src == src && last_txt.h == h && now - last_txt.t < 60000u;
     last_txt.on = 1; last_txt.src = src; last_txt.h = h; last_txt.t = now;
     if (!i) ds_text(src, t, n);

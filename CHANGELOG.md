@@ -3,6 +3,12 @@
 Versions are shown on the radio in **Menu → Configuration → System → 991 Version**. Flash both images (DSP and ARM) when
 you update: see [Flash](README.md#flash).
 
+## Unreleased
+
+### Fixed
+- **Text messages over DMR:** a received text of more than 160 characters lost its end without a sign; now it ends in `...`. Two long
+  texts that differ only behind the cut are no longer taken for a repeat, so the second one is shown too.
+
 ## V2.15 (2026-12-27)
 
 ### Added

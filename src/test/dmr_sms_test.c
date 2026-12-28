@@ -186,6 +186,17 @@ int main(void)
         CHECK(n_text == 1 && !strcmp(text, "ahoj")); CHECK(tx[0].st == TX_DUE && !memcmp(tx[0].p, "\x00\x04\xBF\x00\x95\x40", 6)); }
     /* longest texts: ours fits; one of 140 characters comes in whole */
     reset(); { char l[200]; memset(l, 'a', 199); l[199] = 0; ds_send(now, BM, l, 199); run(100); CHECK(nsent == 1 && sent[0].n == 12 && sent[0].n <= DS_BURSTS); l[140] = 0; n = bm_text(l, 2, o); CHECK(n == 1 + 21); reset(); give(o, n, -1); CHECK(n_text == 1 && strlen(text) == 140); }
+    /* more than the list gets: "..." at the end; just as long as it holds, or only spaces behind that: none; umlauts count twice */
+    { char l[200], w[200]; memset(l, 'a', 199); l[160] = 0; reset(); n = bm_text(l, 2, o); CHECK(n); give(o, n, -1); CHECK(n_text == 1 && !strcmp(text, l));
+      l[160] = l[161] = ' '; l[162] = 0; reset(); n = bm_text(l, 2, o); CHECK(n); give(o, n, -1); l[160] = 0; CHECK(n_text == 1 && !strcmp(text, l));
+      l[160] = 'a'; l[161] = 0; strcpy(w, l); strcpy(w + DS_TEXT - 3, "..."); reset(); n = bm_text(l, 2, o); CHECK(n); give(o, n, -1); CHECK(n_text == 1 && !strcmp(text, w));
+      memset(l, 0xE4, 100); l[100] = 0; reset(); n = bm_text(l, 2, o); give(o, n, -1); CHECK(n_text == 1 && strlen(text) == DS_TEXT && !strcmp(text + DS_TEXT - 5, "ea..."));
+      /* the next one is short, or empty: nothing left over from the cut one */
+      n = bm_text("short", 3, o); run(20000); give(o, n, -1); CHECK(n_text == 2 && !strcmp(text, "short"));
+      reset(); n = bm_text(l, 2, o); give(o, n, -1); n = bm_text("", 3, o); run(20000); give(o, n, -1); CHECK(n_text == 1);
+      /* two that differ only behind the cut: both shown; the same one again with a new number: a repeat */
+      memset(l, 'a', 199); l[161] = 0; reset(); n = bm_text(l, 2, o); give(o, n, -1); run(20000); l[160] = 'b'; n = bm_text(l, 3, o); give(o, n, -1); CHECK(n_text == 2);
+      run(20000); n = bm_text(l, 4, o); give(o, n, -1); CHECK(n_text == 2); }
     /* noise and damaged bursts: no crash, no text */
     reset(); n = bm_text("hello", 1, o);
     for (i = 0; i < 300000; i++) { ds_burst_t z = o[rand() % n]; for (j = rand() % 40; j > 0; j--) { k = rand() % 196; z.b[k >> 3] ^= (uint8_t)(0x80 >> (k & 7)); }

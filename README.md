@@ -361,13 +361,14 @@ them as `On`. Positions of others are not decoded.
 format BrandMeister's text service and MOTOTRBO radios use (Motorola TMS), with up to 67 characters. The other side confirms it; without an
 answer the radio sends it up to 4 times (2 if no repeater answers the wake-up), then gives the deny beep and a pop-up `Not delivered`. While a call is running on your
 timeslot it waits for a pause, up to 2 minutes, and goes out by itself (a call on the other timeslot doesn't matter). A pop-up says
-`Waits: channel in use.`, and `Delivered.` once it is through. Only one text can be on its way: Send or Re-TX of the same one shows
+`Waits: channel in use.`, and `Delivered.` once it is through. Over a network,
+`Delivered.` can mean that the network has taken the text, not that the other radio has received it. Only one text can be on its way: Send or Re-TX of the same one shows
 `Already on its way.` and doesn't send it twice, another one is refused with the deny beep. After a change of channel or mode it waits 2 seconds before it sends there. The list marks the message
 as sent (`*`) from the start.
 - **BrandMeister:** `DM262993` is its text service; it answers, for example, to the text `echo`. Set your SMS options in
   SelfCare. Which services exist depends on the network.
 - **Receiving:** texts to your DMR ID (993) come into the message list, with pop-up and beep, sender `DM<ID>`. Texts longer than
-  a list entry come as several (`1/2 …`). Besides TMS the radio reads the ETSI formats (IP text on port 5016, short
+  a list entry come as several (`1/2 …`); at most 160 characters are kept, and a text that was cut ends in `...`. Besides TMS the radio reads the ETSI formats (IP text on port 5016, short
   data). Umlauts are written out (`ä` as `ae`), other special characters as `?`.
 - **The radio confirms every text to your ID by itself, so it transmits briefly without PTT**, on the operating band only. A
   text heard on the other band is shown, but not confirmed. With the battery saver (menu 920) the radio can sleep through a text;

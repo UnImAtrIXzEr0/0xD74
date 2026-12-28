@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 #define DS_BURSTS  24                           /* the longest packet of ours (67 characters: header + 12 blocks) and room */
-#define DS_TEXT    160                          /* characters kept of a received text */
+#define DS_TEXT    160                          /* characters kept of a received text; a longer one ends in "..." */
 typedef struct { uint8_t dt, b[25]; } ds_burst_t;       /* data type, the burst's 196 payload bits, MSB first */
 
 /* addressee "DM<radio ID>", or "D" and 8 digits (9 characters, NUL or space filled) -> 1 */
