@@ -5,7 +5,7 @@ you update: see [Flash](README.md#flash).
 
 ## Unreleased
 
-This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f3. Not tested on a radio.
+This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f4. Not tested on a radio.
 
 ### Fixed
 - **A stray `0xE0` byte on the USB or Bluetooth port** no longer swallows CAT commands while menu 997 is Off.
@@ -17,6 +17,15 @@ This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f3. Not tested on a r
 - **DMR:** caller and talkgroup are now read with bit errors too. With a TG filter, calls with a weak signal stayed silent.
 - **Text messages over DMR:** a received text of more than 160 characters lost its end without a sign; now it ends in `...`. Two long
   texts that differ only behind the cut are no longer taken for a repeat, so the second one is shown too.
+- **Dropout after your own digital call:** 15 seconds after it, and at every multiple of that, a digital call being received was
+  interrupted for almost half a second.
+- **MMDVM terminal and hotspot mode (997):** when the hotspot program stopped or lost its connection in the middle of a call, band A
+  stayed silent until the radio was restarted. Turning 997 off during a call from the program left the transmitter on until the
+  time-out timer, and later calls were ignored.
+- **CAT:** a hotspot program that was stopped in the middle of a message made the radio swallow the next commands.
+- **Digipeater:** very long APRS packets overwrote up to 7 bytes of memory when the radio added its own call to the path.
+- **A call that breaks off after a moment** no longer leaves a scrap of speech (up to 60 ms) that was played at the start of the next one.
+- **More stack for the task that handles calls and texts:** counted at the worst case, only about 100 bytes were left.
 
 ## V2.15 (2026-12-27)
 

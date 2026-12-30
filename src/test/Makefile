@@ -113,6 +113,9 @@ imbe_enc_test: imbe_enc_test.c $(VOC)
 	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
 ambe_params: ambe_params.c $(VOC)
 	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
+# a call too short to be played must not come out at the start of the next: ./voc_rest_test
+voc_rest_test: voc_rest_test.c $(VOC)
+	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
 voc_compare: voc_compare.c $(VOC)
 	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
 # DMR TX encoder/modulator round trip:  ./dmr_tx_test params.bin [bursts.bin [baseband.wav]]
@@ -135,7 +138,7 @@ ambe_file: ambe_file.c xombe_host.o
 clean:
 	rm -rf hook_sim pgst_gen pgst_test voc_compare dmr_test ambe_file ambe_params dmr_tx_test dmr_lc_test mmdvm_check stub ysf_tx_test ysf_mmdvm_check \
 	    p25_test p25_tx_test imbe_enc_test xe_test mmdvm_com_test mmdvm_com.inc \
-	    hs_end_test hs_arm.inc hs_dsp.inc tsc_test
+	    hs_end_test hs_arm.inc hs_dsp.inc tsc_test voc_rest_test
 .PHONY: all clean
 # direct AMBE+2 encoder (vocoder/xe.c, xombe enc/stepped.c): stepped == xombe_enc_frame_bits, block-paced run:
 #   ./xe_test in8k.pcm [out8k.pcm]

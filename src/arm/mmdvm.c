@@ -491,6 +491,12 @@ static void frame(unsigned port, const uint8_t *f, unsigned len)
    task id (0x0B) at creation, so the unused part can be read back. */
 uint8_t com_stack[2048] __attribute__((aligned(8)));
 
+/* Stack of the DSP-control task (id 15), which runs dmr_dsp_handler and everything it calls. Stock: 1 KB at
+   0xC23503BC, of which the stock handlers use at most 430 bytes. Ours reach 816 (ui_page > call_do > dmr_ds > ... >
+   mode_icon_sync, static count), plus 40 for the task and its dispatcher and 72 for an interrupt: 928 of 1024, and
+   calls through pointers are not in that count. */
+uint8_t dspc_stack[2048] __attribute__((aligned(8)));
+
 /* Can "E0 len cmd" start an MMDVM frame? A stray 0xE0 (line noise, a host killed mid-frame) in front of CAT text used
    to swallow up to 255 characters of commands: "E0 I D CR" read as a 73-byte frame. So when both bytes could be CAT
    text, it is a frame only if it is one of the four with such a length that hosts really send; anything else with a
