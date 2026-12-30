@@ -273,7 +273,7 @@ export class State {
       if (await r.cmd('ID') !== 'ID TH-D74')
         throw new RadioError('The device on USB did not answer as a TH-D74. If the radio is in programming mode, turn it off and on again.');
       if (!(await r.cmd(`ZR ${MIRROR.toString(16).toUpperCase().padStart(8, '0')},4`)).startsWith('ZR '))
-        throw new RadioError('This radio does not run the 0xD74 firmware, which the editor needs to read it.');
+        throw new RadioError("This radio does not run the Kenwouldn't firmware, which the editor needs to read it.");
       const img = new Uint8Array(cp.IMAGE_SIZE);
       let len = 0;
       while (len < cp.IMAGE_SIZE) {

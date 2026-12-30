@@ -4,9 +4,9 @@
 <!-- Made by make_single.mjs from index.html and the modules next to it: do not edit here. -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-U0HUbBEyyWOUnPr3CY+HU2K27bw7API03dB1QZve01s='; style-src 'unsafe-inline'; img-src data:; connect-src https://api.brandmeister.network; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-QjSZP2A2HwdyYoDSXjitGSGC7iDQuwWemjQDJafYPlg='; style-src 'unsafe-inline'; img-src data:; connect-src https://api.brandmeister.network; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<title>0xD74 codeplug</title>
+<title>Kenwouldn't codeplug</title>
 <style>
 :root { color-scheme: light dark;
   --bg: light-dark(#f4f5f2, #14171a); --panel: light-dark(#ffffff, #1c2024); --line: light-dark(#d9dcd5, #30363c);
@@ -68,7 +68,7 @@ td input.cell.wide { width: 30em; } td input.cell:disabled { opacity: .55; } .li
 </head>
 <body>
 <header>
-  <h1>0xD74 codeplug</h1><span id="source"></span>
+  <h1>Kenwouldn't codeplug</h1><span id="source"></span>
   <progress id="prog" max="1" value="0" hidden aria-label="Reading the radio"></progress>
   <button id="connect">Connect radio</button>
   <button id="read" class="main">Read radio</button>
@@ -583,7 +583,7 @@ function settings(img) {
 }
 
 function decode(img) {
-  if (img.length !== IMAGE_SIZE) fail(`This file is ${comma(img.length)} bytes. An 0xD74 codeplug is ${comma(IMAGE_SIZE)} bytes.`);
+  if (img.length !== IMAGE_SIZE) fail(`This file is ${comma(img.length)} bytes. A Kenwouldn't codeplug is ${comma(IMAGE_SIZE)} bytes.`);
   const ch = [];
   for (let n = 0; n < CHANNELS; n++) { const c = channel(img, n); if (c) ch.push(c); }
   if (ch.filter(c => !(100_000 <= c.freq && c.freq <= 524_000_000) || c.freq % 10 > 0).length > ch.length / 20)
@@ -2324,7 +2324,7 @@ class State {
       if (await r.cmd('ID') !== 'ID TH-D74')
         throw new RadioError('The device on USB did not answer as a TH-D74. If the radio is in programming mode, turn it off and on again.');
       if (!(await r.cmd(`ZR ${MIRROR.toString(16).toUpperCase().padStart(8, '0')},4`)).startsWith('ZR '))
-        throw new RadioError('This radio does not run the 0xD74 firmware, which the editor needs to read it.');
+        throw new RadioError("This radio does not run the Kenwouldn't firmware, which the editor needs to read it.");
       const img = new Uint8Array(cp.IMAGE_SIZE);
       let len = 0;
       while (len < cp.IMAGE_SIZE) {

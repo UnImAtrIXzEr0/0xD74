@@ -2,7 +2,7 @@
   <img src="src/arm/boot_logo.png" alt="Power-on logo: Kenwouldn't. So we did." width="240">
 </p>
 
-<h1 align="center">0xD74</h1>
+<h1 align="center">Kenwouldn't</h1>
 
 <p align="center">
   <b>Open-source digital voice modes for the Kenwood TH-D74</b><br>
@@ -18,13 +18,15 @@
 
 ---
 
-0xD74 is a set of firmware modifications for the **Kenwood TH-D74** handheld (firmware **V1.11**). It adds digital
+Kenwouldn't is a set of firmware modifications for the **Kenwood TH-D74** handheld (firmware **V1.11**). It adds digital
 voice modes the radio was never sold with. The demodulators, modulators and vocoders run on the radio's own
 TI C674x DSP; the user interface runs on its ARM9. There is no external hardware: you flash two patched firmware
 segments, and the radio keeps every stock feature.
 
-0xD74 started as a fork of [OpenD74](https://github.com/cspencer49519/OpenD74) by cspencer49519 and is now
-developed as a project of its own.
+Kenwouldn't is a fork of [0xD74](https://github.com/jcmerg/0xD74) by jcmerg, which itself started as a fork of
+[OpenD74](https://github.com/cspencer49519/OpenD74) by cspencer49519. Most of what is described here is their work. File names, the
+folder `0XD74` on the microSD and the hotspot identification keep the name 0xD74, so existing cards and programs go on working.
+Kenwouldn't is not connected with, or endorsed by, Kenwood.
 
 ## Contents
 
@@ -79,7 +81,7 @@ Also included:
   selects the mode.
 - **UR-field transmit targets.** Type `TG91`, `YSF`, `NX10`, `M17ECHO` or `P2510` as the UR call in DV mode.
 - **Menu items** for DMR ID, DMR color code, NXDN ID, Pager RIC, Digital TX Trim, MMDVM and P25 NAC
-  (Configuration → System 992–998), and Voice AGC, DMR RX filter, DMR OVCM, YSF TX, Position TX and DMR APRS ID (Digital Modes 650–655), and Pager TX Rate, Pager TX Call, Pager RX and Pager Clock (Pager 660–663), Rubric 1–10 (Rubrics 670–679). Menu 991 shows the 0xD74 version (V2.14, also shown as "Current Version" in
+  (Configuration → System 992–998), and Voice AGC, DMR RX filter, DMR OVCM, YSF TX, Position TX and DMR APRS ID (Digital Modes 650–655), and Pager TX Rate, Pager TX Call, Pager RX and Pager Clock (Pager 660–663), Rubric 1–10 (Rubrics 670–679). Menu 991 shows this firmware's version (V2.14, also shown as "Current Version" in
   programming mode), while CAT `FV` still reports V1.11 so Kenwood's software keeps working.
 - **Text messages over DMR** (BrandMeister's SMS and other radios), written and read like APRS messages. See
   [Text messages over DMR](#receive-each-channel-monitors-what-it-is-for).
@@ -249,11 +251,11 @@ The codeplug editor, with made-up data:
 * **No Kenwood firmware is included or distributed.** You need a copy of Kenwood's TH-D74 V1.11 updater. The installer or build extracts
   the stock segments from it and patches them locally. The resulting images contain Kenwood's code: do not
   redistribute them.
-* **No finished firmware, and why.** 0xD74 contains voice codecs. AMBE+2 (DMR, YSF DN, NXDN) may be covered by patents in
+* **No finished firmware, and why.** Kenwouldn't contains voice codecs. AMBE+2 (DMR, YSF DN, NXDN) may be covered by patents in
   your country, and P25's and YSF VW's IMBE runs on the same code. **This project grants no patent licence.** So there is no
   compiled firmware here, neither in the repository nor in the releases: you [build it yourself](#install) with one command.
-  The codec, [xombe](https://github.com/x0rro/xombe), is not included as a whole either (only 0xD74's changes to it and the IMBE part): the build fetches its pinned release from its own
-  project and applies 0xD74's changes. Check whether you need a licence, and get it from the patent holder, before you build,
+  The codec, [xombe](https://github.com/x0rro/xombe), is not included as a whole either (only this project's changes to it and the IMBE part): the build fetches its pinned release from its own
+  project and applies this project's changes. Check whether you need a licence, and get it from the patent holder, before you build,
   use or pass on the firmware. Please don't publish images or patch files you built.
 * This is a free, non-commercial amateur radio project.
 * Not affiliated with Kenwood / JVCKENWOOD, DVSI, or any network named here.
@@ -617,7 +619,7 @@ Your own DV/FM key-ups and terminal mode (transmitter off) were re-checked as un
 
 ### Codeplug editor
 
-Kenwood's MCP-D74 and other programs see a P25 or DMR channel as just "DV" with an odd UR call. 0xD74 has its own
+Kenwood's MCP-D74 and other programs see a P25 or DMR channel as just "DV" with an odd UR call. Kenwouldn't has its own
 editor: one file, **`0xd74-editor.html`**, attached to each [release](https://github.com/jcmerg/0xD74/releases) and in
 [editor/web/](editor/web/). Download it and open it with a double click in **Chrome or Edge** on a desktop computer
 (Windows, macOS, Linux). Nothing else is needed: no Python, no server, and an internet connection only to download the
@@ -641,7 +643,7 @@ with the browser's Web Serial; Firefox, Safari and phones have none, and there i
 | APRS | User phrases and status texts |
 | DTMF | DTMF and EchoLink memories |
 | FM radio | The 10 FM broadcast memories |
-| Settings | Every menu setting by its menu number, with the radio's own choices, 0xD74's included |
+| Settings | Every menu setting by its menu number, with the radio's own choices, this firmware's included |
 
 **Names for the SD card.** This button needs no codeplug. It downloads BrandMeister's talkgroup names, turns RadioID.net's
 `user.csv` (DMR and P25) and `nxdn.csv` (NXDN) into the radio's format, and copies them to the microSD card: set menu 980 to **Mass Storage** and connect USB,
@@ -751,7 +753,7 @@ You need:
   it can't be included here, so you have to find one yourself. The installer refuses a wrong or changed file;
 - Python 3.9 or newer;
 - **[Docker](https://www.docker.com/products/docker-desktop/)**, running, with about 4 GB of free disk space, and an internet
-  connection: 0xD74 is [not offered as a finished firmware](#important), your computer builds it.
+  connection: Kenwouldn't is [not offered as a finished firmware](#important), your computer builds it.
 
 1. Save your memories (MCP-D74, or the SD card export).
 2. [Download 0xD74](https://github.com/jcmerg/0xD74/archive/refs/heads/main.zip) (the original, V2.15) or this fork's branch, and unpack it.
@@ -779,7 +781,7 @@ tells you when to press what, and installs both parts. It takes about 3 minutes.
 - The first run may download `pyserial`, Python's serial port library, into `.venv` in this folder.
 - On Linux your user must be in the group that owns the port (`dialout` on Debian and Ubuntu), and `python3-venv` must be installed.
   Stop the modem manager for the installation (`sudo systemctl stop ModemManager`): it looks at every new port for some seconds.
-- The radio must be on V1.11 (or any OpenD74 or 0xD74 version). The installer checks this.
+- The radio must be on V1.11 (or any OpenD74, 0xD74 or Kenwouldn't version). The installer checks this.
 - Tested on a TH-D74E (and a TH-D74A for the OpenD74 base) from macOS, Linux and Windows (`py build.py`, `py install.py`). `--stock` on a real radio is untested.
 
 The installer puts the result of your build (`build/0xd74.patch`) into the stock firmware from your copy of the updater.
@@ -851,7 +853,7 @@ make arm LOGO=                               # stock KENWOOD logo
 
 This is the manual way, for images you built yourself. Otherwise use the [installer](#install).
 
-0xD74 is **two firmware images, and you must flash both**:
+Kenwouldn't is **two firmware images, and you must flash both**:
 
 | Image | Built as | Radio flash segment | What it contains |
 |---|---|---|---|
@@ -900,13 +902,13 @@ Notes:
   with an image, programming mode still works, so you can always flash again.
 - **Interrupted flash** (cable pulled, battery flat): enter programming mode and flash the same image again.
 - **Back to stock:** flash the extracted stock segments the same way, or run Kenwood's own updater. That should
-  work on a radio running 0xD74: the update protocol treats a different version as "update required". It has not
+  work on a radio running Kenwouldn't: the update protocol treats a different version as "update required". It has not
   been tried yet.
   ```sh
   .venv/bin/python tools/thd74flash.py flashseg --port … --segment DATA_00E0 --image re/v111/02_DATA_00E0_00e00000.bin --execute
   .venv/bin/python tools/thd74flash.py flashstock --port … --firmware re/v111/00_FIRMWARE_00200000.bin --execute
   ```
-- **The version in programming mode** shows 0xD74's version (V2.15-f5). CAT `FV` keeps answering V1.11, so
+- **The version in programming mode** shows this firmware's version (V2.15-f5). CAT `FV` keeps answering V1.11, so
   Kenwood's PC programming software still recognises the radio.
 
 ## Troubleshooting
@@ -973,7 +975,7 @@ Keep test transmissions on parrots and echoes, and keep `make` producing images 
 
 ## Licence
 
-0xD74 is released under the **GNU General Public License v2.0 or later** (`LICENSE`). Included third-party code
+Kenwouldn't is released under the **GNU General Public License v2.0 or later** (`LICENSE`). Included third-party code
 keeps its own licence:
 
 * xombe: MIT (`src/vocoder/xombe.LICENSE`), fetched by the build; `src/vocoder/xombe.diff` holds 0xD74's changes to it;
@@ -985,7 +987,8 @@ keeps its own licence:
 
 Copyright (C) 2026 cspencer49519 and the contributors of OpenD74 (https://github.com/cspencer49519/OpenD74,
 GPL-2.0-or-later), on which 0xD74 is based.<br>
-Copyright (C) 2026 jcmerg and the contributors of 0xD74.
+Copyright (C) 2026 jcmerg and the contributors of 0xD74 (https://github.com/jcmerg/0xD74, GPL-2.0-or-later), on which
+Kenwouldn't is based.
 
 The power-on logo artwork (`src/arm/boot_logo.png`, set in Fraunces, SIL Open Font License) belongs to this fork. It replaces
 0xD74's own logo (`docs/logo.svg`, set in Source Code Pro, SIL Open Font License).

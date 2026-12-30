@@ -191,7 +191,7 @@ WANT = {"new": od74patch.apply(install.PATCH, stock), "stock": {n: stock[n] for 
 serial.Serial = Port
 list_ports.comports = lambda: [] if R.state == "off" else [Info]
 GOOD = ["off", "prog", "off", "prog", "off", "normal"]
-DONE = ["running 0xD74 " + od74patch.read(install.PATCH)[0]["version"]]
+DONE = ["running Kenwouldn't " + od74patch.read(install.PATCH)[0]["version"]]
 DENIED = "[Errno 13] could not open port sim: [Errno 13] Permission denied: 'sim'"
 BUSY = "[Errno 16] could not open port sim: [Errno 16] Device or resource busy: 'sim'"
 res = [

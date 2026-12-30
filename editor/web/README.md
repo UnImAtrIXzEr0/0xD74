@@ -1,6 +1,6 @@
-# 0xD74 codeplug editor in the browser
+# Kenwouldn't codeplug editor in the browser
 
-The 0xD74 codeplug editor, as a static page: no Python and no server of its own (it replaced the Python editor,
+The Kenwouldn't codeplug editor, as a static page: no Python and no server of its own (it replaced the Python editor,
 `editor/editor.py`). The page talks to the
 TH-D74 over USB with Web Serial.
 
