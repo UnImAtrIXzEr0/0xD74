@@ -3,7 +3,7 @@
  */
 #include "nxdn_rx.h"
 #include "k5.h"
-#include "nxdn_rrc.h"
+#include "nxdn_shape.h"
 
 #ifdef __TMS320C6X__
 #define NX_COLD __attribute__((section(".ddrtext"), noinline))
@@ -271,18 +271,18 @@ NX_HOT void nxdn_rx_process(nxdn_rx_t *n, const int16_t *x, int cnt)
         if (n->t48 & 3u) continue;
         {
             /* symmetric 161-tap FIR over w[0] = x[t-160] .. w[160] = x[t] */
-            const float *w = &n->xin[xi + 256 - (NXDN_RRC_NTAPS - 1)], *lo = w, *hi = w + NXDN_RRC_NTAPS - 1;
+            const float *w = &n->xin[xi + 256 - (NXDN_SHAPE_NTAPS - 1)], *lo = w, *hi = w + NXDN_SHAPE_NTAPS - 1;
             float a0 = 0, a1 = 0, a2 = 0, a3 = 0, acc;
 #ifdef __TI_COMPILER_VERSION__
 #pragma UNROLL(1)
 #endif
-            for (k = 0; k < (NXDN_RRC_NTAPS - 1) / 2; k += 4) {
-                a0 += nxdn_rrc_taps[k]     * (lo[k]     + hi[-k]);
-                a1 += nxdn_rrc_taps[k + 1] * (lo[k + 1] + hi[-k - 1]);
-                a2 += nxdn_rrc_taps[k + 2] * (lo[k + 2] + hi[-k - 2]);
-                a3 += nxdn_rrc_taps[k + 3] * (lo[k + 3] + hi[-k - 3]);
+            for (k = 0; k < (NXDN_SHAPE_NTAPS - 1) / 2; k += 4) {
+                a0 += nxdn_rx_taps[k]     * (lo[k]     + hi[-k]);
+                a1 += nxdn_rx_taps[k + 1] * (lo[k + 1] + hi[-k - 1]);
+                a2 += nxdn_rx_taps[k + 2] * (lo[k + 2] + hi[-k - 2]);
+                a3 += nxdn_rx_taps[k + 3] * (lo[k + 3] + hi[-k - 3]);
             }
-            acc = (a0 + a1) + (a2 + a3) + nxdn_rrc_taps[(NXDN_RRC_NTAPS - 1) / 2] * w[(NXDN_RRC_NTAPS - 1) / 2];
+            acc = (a0 + a1) + (a2 + a3) + nxdn_rx_taps[(NXDN_SHAPE_NTAPS - 1) / 2] * w[(NXDN_SHAPE_NTAPS - 1) / 2];
             YAT(n, n->t) = acc;
         }
         if (n->t >= 64) {
