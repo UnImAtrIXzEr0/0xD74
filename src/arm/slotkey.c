@@ -12,7 +12,8 @@
  *  - "PA on" is caught (mmdvm.c term_pa_on): the TX value is worked out, but not sent. No RF yet.
  *  - APC does not start. The DACs get the values an ordinary DMR transmission on the same frequency and power had when it
  *    ended (learnt in RAM only; nothing is written to the calibration or to any other flash memory).
- *  - After sk_cfg.pre_ms the clock starts: compare channel 3 of Timer64P2 (23.2 MHz, its stock handler is empty). Its
+ *  - After sk_cfg.pre_ms the clock starts: compare channel 3 of Timer64P2 (92.8 MHz, measured on the radio: V2.15-T1 took 23.2
+ *    and ran four times too fast; its stock handler is empty). Its
  *    interrupt writes the four bytes to the UART itself, so the stock's message queue adds no jitter.
  *  - Limits, each enough alone: the clock's own count of steps; the DSP's clock seen from the interrupt; the DSP itself, which
  *    needs neither this timer nor the UART and ends the key-up through the radio's normal way (sk_kill sets both DACs to 0 first).
@@ -52,16 +53,16 @@
 #endif
 #define SK_STOP()  (TXCFG[15] |= 4u)              /* hook.c sk_stop: end this key-up */
 #define SK_CH      3u
-#define TICKS_MS   23200u
-#define TICKS_US(u) ((uint32_t)(u) * 116u / 5u)
-#define TIM_PERIOD 0x8D9A01u                    /* the counter runs 0 .. 0x8D9A00 */
+#define TICKS_MS   92800u
+#define TICKS_US(u) ((uint32_t)(u) * 464u / 5u)
+#define TIM_PERIOD 0x8D9A01u                    /* the counter runs 0 .. 0x8D9A00: 100 ms. The longest step is 60 ms */
 #define TXCFG_MAGIC 0x54524D44u
 #define D_BANDS    0x38u
 #define D_VTX1     0x40u
 #define SK_MAGIC   0x31594B53u                  /* "SKY1" */
 #define SK_MAXS    8u                           /* the DSP's limit 0.6 s later, the drop within another 0.5 s: under 10 s */
-#define SK_MARGIN  464u                         /* 20 us: the least time ahead a compare value is set */
-#define SK_RETRY   1160u                        /* 50 us: again, when the UART is in use */
+#define SK_MARGIN  1856u                        /* 20 us: the least time ahead a compare value is set */
+#define SK_RETRY   4640u                        /* 50 us: again, when the UART is in use */
 #define SK_LEARN_MS 1000u
 #define SK_FRESH_MS 600000u
 
@@ -74,7 +75,7 @@ struct sk_s {
     uint8_t  arm;                               /* 04 1 = the next DMR key-up is slot-keyed, then 0 again. 0 at power-on */
     uint8_t  variant;                           /* 05 'A' .. 'E' */
     uint8_t  max_s;                             /* 06 longest transmission, 1 .. 8 s */
-    uint8_t  pre_ms;                            /* 07 off after "PA on" until the first burst (C127 charges), 20 .. 100 */
+    uint8_t  pre_ms;                            /* 07 off after "PA on" until the first burst (C127 charges), 20 .. 90 */
     uint16_t on_us, off_us;                     /* 08 0A 5000 .. 60000 */
     uint16_t stag_us;                           /* 0C variant D: driver supply later on / earlier off, 100 .. 2000 */
     uint8_t  run;                               /* 0E the clock runs */
@@ -84,7 +85,7 @@ struct sk_s {
     uint8_t  l_d0, d_on, d_off, d_last;         /* 18 the stock's start value then; 'D' on, off, last one sent */
     uint32_t n_edge;                            /* 1C 'D' commands sent by the clock */
     uint32_t n_defer;                           /* 20 edges that found the UART in use (each 50 us late) */
-    uint32_t lat_max;                           /* 24 longest interrupt delay, ticks of 1/23.2 us */
+    uint32_t lat_max;                           /* 24 longest interrupt delay, ticks of 1/92.8 us */
     uint32_t late_max;                          /* 28 latest edge against its plan, ticks */
     uint32_t n_unlock;                          /* 2C edges at which the PLL did not report lock */
     uint32_t n_keyed;                           /* 30 slot-keyed transmissions */
@@ -119,7 +120,7 @@ int sk_prep(int other)
     sk.arm = 0;                                 /* for this key-up only */
     sk.end = SKE_NONE;
     if (!TXCFG[3]) { sk.end = SKE_NOID; return 2; }
-    if (sk.variant < 'A' || sk.variant > 'E' || !sk.max_s || sk.max_s > SK_MAXS || sk.pre_ms < 20u || sk.pre_ms > 100u
+    if (sk.variant < 'A' || sk.variant > 'E' || !sk.max_s || sk.max_s > SK_MAXS || sk.pre_ms < 20u || sk.pre_ms > 90u
         || sk.on_us < 5000u || sk.on_us > 60000u || sk.off_us < 5000u || sk.off_us > 60000u
         || sk.stag_us < 100u || sk.stag_us > 2000u) { sk.end = SKE_CFG; return 2; }
     if (p != 2u && p != 3u) { sk.end = SKE_POWER; return 2; }     /* L and EL only */
@@ -233,11 +234,11 @@ void sk_isr(void)
         plan = SK_RETRY; sk_late += SK_RETRY;
         if (sk_late > 100u * TICKS_MS) { sk_left = 0; sk.end = SKE_UART; SK_STOP(); }     /* no way through: the DSP ends it, DACs first */
     }
-    dur = plan < lag + SK_MARGIN ? lag + SK_MARGIN : plan;     /* never a compare value already passed: it would fire 400 ms later */
+    dur = plan < lag + SK_MARGIN ? lag + SK_MARGIN : plan;     /* never a compare value already passed: it would fire 100 ms later */
     sk_late += dur - plan;
     TMR_NEXT(dur);
     ahead = TIM; ahead = TMR_DUE >= ahead ? TMR_DUE - ahead : TMR_DUE + TIM_PERIOD - ahead;
-    if (ahead > TIM_PERIOD / 2u) {              /* passed while it was being set: would fire a whole round (407 ms) later */
+    if (!ahead || ahead > TIM_PERIOD / 4u * 3u) {   /* the longest step is 60 ms: passed while it was being set: would fire a whole round (100 ms) later */
         sk.n_slip++; sk_late += TIM_PERIOD - ahead + SK_MARGIN;
         TMR_START(SK_MARGIN);
     }

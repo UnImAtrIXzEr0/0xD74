@@ -13,7 +13,7 @@ This branch (polite transmit on DMR repeaters) shows its version as V2.15-r2, to
 - **DMR, polite transmit:** on a repeater or duplex hotspot, PTT is refused with the deny beep while somebody talks on your timeslot,
   while the repeater holds the slot for a call on another talkgroup, or when it has another color code. The carrier in the other timeslot
   is not changed by this.
-- **For measurements only:** `make SLOTKEY=1` builds a test firmware (V2.15-T1) that switches the transmitter on and off in the DMR slot
+- **For measurements only:** `make SLOTKEY=1` builds a test firmware (V2.15-T2) that switches the transmitter on and off in the DMR slot
   rhythm, without modulation, never on a repeater's channel. The ordinary build is the same byte for byte with and without this code.
 
 ### Changed

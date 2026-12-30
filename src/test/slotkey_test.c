@@ -20,7 +20,7 @@ static void range(const char *what, double v, double lo, double hi)
     if (v < lo || v > hi) { printf("   wanted %.3f .. %.3f\n", lo, hi); bad++; }
 }
 /* ---- the radio ---- */
-static uint64_t now;                             /* ticks, 23.2 MHz */
+static uint64_t now;                             /* ticks, 92.8 MHz */
 #define PER 0x8D9A01u
 static uint8_t txp[32] __attribute__((aligned(4))), dsh[32] __attribute__((aligned(4))), apc_[32], rxtx, uq_busy;
 static uint32_t txcfg_[16], due, lsr = 0x60, lockbit = 1;
@@ -40,7 +40,7 @@ static void thr_w(uint32_t c)
     if (thr_n == 4) {
         if (thr[0] != 'D' || thr[3] != 13) { printf("bad UART bytes\n"); bad++; }
         d_set((uint8_t)((thr[1] - 0x30) | (thr[2] - 0x30) << 4), 1);
-        thr_n = 0; uart_until = now + 4030;      /* 174 us */
+        thr_n = 0; uart_until = now + 16120;      /* 174 us */
     }
 }
 static const uint8_t dtab[3][8] = { { 0x4b, 0x4b, 0x53, 0x63, 4 }, { 0x49, 0x49, 0x51, 0x61, 4 }, { 1, 2, 1, 1, 1 } };
@@ -74,10 +74,10 @@ static int inside, stretch;                      /* ticks lost inside the interr
 #define LOCK(f) (*(f) = 1, locked++)
 #define UNLOCK(f) ((void)(f), locked--)
 #define TXCFG txcfg_
-#define DSP_MS ((uint32_t)(now / 23200u))
+#define DSP_MS ((uint32_t)(now / 92800u))
 #include "../arm/slotkey.c"
 static void q_run(void) { int i; for (i = 0; i < nq; i++) d_set(queue[i], 0); nq = 0; }
-static uint32_t jit(void) { return (uint32_t)rand() % 700u; }          /* interrupt latency, up to 30 us */
+static uint32_t jit(void) { return (uint32_t)rand() % 2800u; }          /* interrupt latency, up to 30 us */
 static int busy_p;                               /* per mille: the stock's queue is sending when the interrupt comes */
 static void run_to(uint64_t end)                 /* the timer and its interrupt */
 {
@@ -91,7 +91,7 @@ static void run_to(uint64_t end)                 /* the timer and its interrupt 
     }
     if (now < end) now = end;
 }
-#define MS(n) ((uint64_t)(n) * 23200u)
+#define MS(n) ((uint64_t)(n) * 92800u)
 /* one key-up as mmdvm.c and the stock run it. Returns sk_prep's answer */
 static int want;                                 /* armed anew before every key-up: arming is good for one */
 static int old;                                  /* leave the learnt value's age alone */
@@ -140,12 +140,12 @@ static double worst_ms(int on, double *mean, int skip)          /* longest devia
     for (i = skip; i + 1 < nlg; i++) {
         if (!lg[i].isr) continue;
         if (on && rf(lg[i].v) && lg[i + 1].isr && !rf(lg[i + 1].v)) {
-            double d = (double)(lg[i + 1].t - lg[i].t) / 23.2; s += d; n++;
+            double d = (double)(lg[i + 1].t - lg[i].t) / 92.8; s += d; n++;
             w = d - 30000 > w ? d - 30000 : 30000 - d > w ? 30000 - d : w;
         }
         if (!on && rf(lg[i].v) && !(i && rf(lg[i - 1].v))) {
-            if (last >= 0) { double d = (double)lg[i].t / 23.2 - last; s += d; n++; w = d - 60000 > w ? d - 60000 : 60000 - d > w ? 60000 - d : w; }
-            last = (double)lg[i].t / 23.2;
+            if (last >= 0) { double d = (double)lg[i].t / 92.8 - last; s += d; n++; w = d - 60000 > w ? d - 60000 : 60000 - d > w ? 60000 - d : w; }
+            last = (double)lg[i].t / 92.8;
         }
     }
     *mean = n ? s / n : 0;
@@ -158,7 +158,7 @@ static long rf_longest_us(void)
         if (rf(lg[i].v)) { if (!on) on = lg[i].t; }
         else if (on) { if (lg[i].t - on > w) w = lg[i].t - on; on = 0; }
     }
-    return (long)((double)w / 23.2);
+    return (long)((double)w / 92.8);
 }
 int main(void)
 {
@@ -177,6 +177,7 @@ int main(void)
     ck("  the clock never ran", isr_n, 0);
     ck("  the stock's key-down ran once", stock_kd, 1);
 
+    ck("one ms is what the stock counts as one (0x16A80, nine times in its code; measured on the radio)", TICKS_MS, 0x16A80);
     puts("-- armed, variant B");
     want = 1; sk.max_s = 8;
     ck("DMR key-up is taken", keyup(0), 1);
@@ -185,20 +186,20 @@ int main(void)
     ck("  and arming is used up", sk.arm, 0);
     t = lg[0].t; run_to(now + MS(3000));
     for (i = 0; i < nlg && !rf(lg[i].v); i++) ;
-    range("  first burst after PA on, ms", (double)(lg[i].t - t) / 23200, 60, 64);
+    range("  first burst after PA on, ms", (double)(lg[i].t - t) / 92800, 60, 64);
     w = worst_ms(1, &m, 0); range("  burst length, mean us", m, 29990, 30010); range("  worst deviation, us (30 us interrupt delay assumed)", w, 0, 31);
     w = worst_ms(0, &m, 0); range("  period, mean us", m, 59995, 60005);
     v = 0; for (i = 1; i < nlg; i++) if (!rf(lg[i].v)) v |= lg[i].v; ck("  gap value: band switch and driver supply off", v, 0x03);
     keydown();
     ck("  ended by key-down", sk.end, SKE_KEYDOWN); ck("  receive value restored", band, 4);
-    range("  measured by the firmware itself: longest interrupt delay, us", sk.lat_max / 23.2, 1, 31);
+    range("  measured by the firmware itself: longest interrupt delay, us", sk.lat_max / 92.8, 1, 31);
 
     puts("-- key-down at any moment: nothing after it switches on");
     for (v = 'A', k = 0; v <= 'E'; v++) for (i = 0; i < 4000; i++) {
         uint64_t kd;
         sk.variant = (uint8_t)v; busy_p = i & 1 ? 300 : 0;
         if (keyup(0) != 1) { k = 1000000; break; }
-        run_to(now + (uint64_t)(rand() % 200000) * 23u);
+        run_to(now + (uint64_t)(rand() % 200000) * 93u);
         kd = now + 1; now++; keydown();
         k += last_rf_after(kd) + (band != 4) + (tmr_armed != 0) + (sk.run != 0);
     }
@@ -211,7 +212,7 @@ int main(void)
         sk.variant = (uint8_t)v; keyup(0); t = now; run_to(now + MS(30000));
         for (i = nlg - 1; i > 0 && !rf(lg[i].v) && !(lg[i].v & D_VTX1); i--) ;
         snprintf(s, sizeof s, "PTT held for 30 s, variant %c: last RF or driver value switched off after, s", v);
-        range(s, (double)(lg[i + 1].t - t) / 23.2e6, 7.9, 8.1);
+        range(s, (double)(lg[i + 1].t - t) / 92.8e6, 7.9, 8.1);
         ck("  reported as the time limit", sk.end, SKE_LIMIT); ck("  timer released", tmr_armed, 0); ck("  the DSP is asked to end the key-up", txcfg_[15] & 4u, 4);
         keydown(); ck("  and still off after key-down", band, 4);
     }
@@ -255,14 +256,14 @@ int main(void)
     run_to(now + MS(1000)); ck("  nothing comes back", last_rf_after(now - MS(1000)), 0); keydown();
     sk.arm = 1; sk_prep(0); sk_kill(); nlg = 0; txp[0x15] = 8; sk_pa(); q_run(); txp[0x15] = 9; dac1 = dac2 = -1; sk_apc_start(); txp[0x15] = 10; sk_live(); run_to(now + MS(1000));
     ck("the end asked for before 'live': no RF, no power, no clock", last_rf_after(0) + (dac1 != -1) + sk.run, 0); keydown();
-    inside = 2000; keyup(0); t = now; run_to(now + MS(3000)); ck("86 us lost inside every interrupt with a step due sooner: RF never longer than 31 ms", rf_longest_us() < 31000, 1);
+    inside = 8000; keyup(0); t = now; run_to(now + MS(3000)); ck("86 us lost inside every interrupt with a step due sooner: RF never longer than 31 ms", rf_longest_us() < 31000, 1);
     sk.variant = 'D'; sk.stag_us = 100; keydown(); keyup(0); run_to(now + MS(3000)); ck("  variant D, driver 100 us apart: the same", rf_longest_us() < 31000, 1);
-    inside = 2400; keydown(); keyup(0); run_to(now + MS(3000)); ck("  103 us lost: passed values are set again", sk.n_slip > 0, 1); ck("  and RF never longer than 32 ms", rf_longest_us() < 32000, 1); keydown(); inside = 0; sk.stag_us = 1000; 
+    inside = 9600; keydown(); keyup(0); run_to(now + MS(3000)); ck("  103 us lost: passed values are set again", sk.n_slip > 0, 1); ck("  and RF never longer than 32 ms", rf_longest_us() < 32000, 1); keydown(); inside = 0; sk.stag_us = 1000; 
     sk.variant = 'B'; keyup(0); stretch = 1; run_to(now + MS(20000)); stretch = 0; range("every step 1.5 times too long: ended by the DSP's clock after, s", sk.live_ms / 1000., 8.1, 8.4); ck("  off", rf(band), 0); keydown();
     sk.variant = 'D'; keyup(0); run_to(now + MS(1000));
     for (i = 1; i + 4 < nlg && lg[i].v != 0x23; i++) ;
     ck("variant D: band switch first", lg[i].v, 0x23); ck("  then the driver", lg[i + 1].v, 0x63); ck("  driver off", lg[i + 2].v, 0x23); ck("  band switch off", lg[i + 3].v, 0x03);
-    range("  driver later by, us", (double)(lg[i + 1].t - lg[i].t) / 23.2, 960, 1040); keydown();
+    range("  driver later by, us", (double)(lg[i + 1].t - lg[i].t) / 92.8, 960, 1040); keydown();
     ck("interrupt locks balanced", locked, 0);
     printf("%d checks, %d wrong\n", checks, bad);
     return bad != 0;

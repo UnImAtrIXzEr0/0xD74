@@ -33,13 +33,13 @@ PWR = ['H', 'M', 'L', 'EL']
 def decode(raw):
     d = dict(zip(NAMES, struct.unpack(FMT, raw)))
     if d['magic'] != 0x31594B53:
-        sys.exit('this is not the slot rhythm test firmware (991 Version must show V2.15-T1)')
+        sys.exit('this is not the slot rhythm test firmware (991 Version must show V2.15-T2)')
     return d
 
 
 def settings(variant, on, off, pre, stag, max_s):
     """bytes for ADDR + 5 .. + 0x0D; the same limits as sk_prep"""
-    for v, lo, hi, n in ((on, 5000, 60000, 'on'), (off, 5000, 60000, 'off'), (pre, 20, 100, 'pre'),
+    for v, lo, hi, n in ((on, 5000, 60000, 'on'), (off, 5000, 60000, 'off'), (pre, 20, 90, 'pre'),
                          (stag, 100, 2000, 'stag'), (max_s, 1, 8, 'max')):
         if not lo <= v <= hi:
             sys.exit(f'--{n}: {lo} .. {hi}')
@@ -55,7 +55,7 @@ def show(d):
         print('learnt: nothing yet (send an ordinary DMR transmission of 2 s first)')
     print(f"last: {'running' if d['run'] else END[d['end']] if d['end'] < len(END) else d['end']}; {d['n_edge']} commands, "
           f"{d['n_defer']} waits of 50 us, 'D' on {d['d_on']:02X} off {d['d_off']:02X} last {d['d_last']:02X}")
-    print(f"longest interrupt delay {d['lat_max'] / 23.2:.1f} us, latest command {d['late_max'] / 23.2:.1f} us behind plan, "
+    print(f"longest interrupt delay {d['lat_max'] / 92.8:.1f} us, latest command {d['late_max'] / 92.8:.1f} us behind plan, "
           f"PLL without lock at {d['n_unlock']} commands, {d['n_keyed']} test transmissions since power-on, {d['n_slip']} steps set again, {d['live_ms'] / 1000:.2f} s live")
 
 

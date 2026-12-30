@@ -47,12 +47,12 @@ endif
 # which the codeplug editor and the installer use. Also a log of the last steps and a memory read that works while the UI
 # hangs (tools/hangdump.py); if a task hangs, both go to CRASH.LOG by themselves (walk.c hang_check).
 # SLOTKEY=1: TEST FIRMWARE that switches the transmitter in the DMR slot rhythm, unmodulated, for measurements into a dummy
-# load (src/arm/slotkey.c; controlled with tools/slotkey.py). Shows itself as V2.15-T1, keeps the stock
+# load (src/arm/slotkey.c; controlled with tools/slotkey.py). Shows itself as V2.15-T2, keeps the stock
 # power-on logo (that is where the room comes from) and has the development CAT commands. Never a release
 ifeq ($(SLOTKEY),1)
 DSP_DBG   += -DSLOTKEY
 LOGO      :=
-ARM_SK    := SLOTKEY=1 VERSION=V2.15-T1
+ARM_SK    := SLOTKEY=1 VERSION=V2.15-T2
 endif
 ARM_CAT := $(if $(filter 1,$(DEBUG) $(SMSLOG) $(SLOTKEY)),1,0)
 ifeq ($(DEBUG),1)
