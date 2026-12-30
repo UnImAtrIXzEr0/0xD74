@@ -115,6 +115,8 @@ src/test/dmr_data_test
 src/test/dmr_sms_test
 src/test/tsc_test
 src/test/hs_end_test
+src/test/hs_race_test
+src/test/hs_arm_race.inc
 src/test/voc_rest_test
 src/test/hs_arm.inc
 src/test/hs_dsp.inc

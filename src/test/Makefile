@@ -61,12 +61,17 @@ hs_arm.inc: $(ARMF)
 	sed -n '/^#define HS_CALL/p; /^static uint8_t hs_quiet/p; /^static uint8_t hs_nhdr/,/^static uint16_t fifo_end/p; /^static void term_header/,/^}/p; /^static unsigned fifo_used/p; /^static void term_frame/,/^}/p' $< > $@
 	sed -n '/^static void hs_service(const volatile uint8_t \*d);/p; /^static void hs_next_go(void);/p; /^#define TERM_QUIET/p; /^uint8_t mmdvm_dsp_stat/p; /^void mmdvm_dsp_req/,/^}/p' $< >> $@
 	sed -n '/^void mmdvm_term_update(uint32_t set)$$/,/^}/p; /^enum { HSS_IDLE/,/^static volatile uint8_t hs_keying/p' $< >> $@
-	sed -n '/^uint32_t hs_cnt\[8\]/,/aborts, silence ends/p; /^static uint8_t hs_pgwait/,/^static int hs_busy/p; /^static void hs_abort/,/^}/p' $< >> $@
-	sed -n '/^void mmdvm_hs_poll(void)$$/,/^}/p; /^static void hs_begin/,/^}/p; /^static void hs_next_go(void)$$/,/^}/p; /^static void hs_header(const uint8_t \*h)$$/,/^}/p; /^static void hs_service(const volatile uint8_t \*d)$$/,/^}/p' $< >> $@
+	sed -n '/^uint32_t hs_cnt\[8\]/,/aborts, silence ends/p; /^static uint8_t hs_pgwait/,/^static int hs_busy/p; /^static void hs_over/,/^}/p; /^static void hs_abort/,/^}/p' $< >> $@
+	sed -n '/^void mmdvm_hs_poll(void)$$/,/^}/p; /^int mmdvm_hs_live/p; /^static void hs_begin/,/^}/p; /^static void hs_next_go(void)$$/,/^}/p; /^static void hs_header(const uint8_t \*h)$$/,/^}/p; /^static void hs_service(const volatile uint8_t \*d)$$/,/^}/p' $< >> $@
 hs_dsp.inc: ../dsp/hook.c
 	sed -n '/^COLD static void hs_deliver/,/^}/p; /^COLD static int hs_req/,/^}/p; /^COLD static void ht_pull/,/^}/p; /^COLD static void hs_tick(void)$$/,/^}/p' $< > $@
 hs_end_test: hs_end_test.c hs_arm.inc hs_dsp.inc
 	$(CC) -O1 -w -fsanitize=undefined -I. -o $@ $<
+# the same code, every access to what the tasks share a point where another one can cut in: ./hs_race_test
+hs_arm_race.inc: hs_arm.inc
+	sed 's/__asm__ volatile("" ::: "memory")/pp()/; /^static volatile uint8_t hs_next;/d; s/^static uint8_t hs_hdr\[41\], hs_state, /static uint8_t hs_hdr[41], /' $< > $@
+hs_race_test: hs_race_test.c hs_arm_race.inc hs_dsp.inc
+	$(CC) -O1 -w -I. -o $@ $<
 # DMR polarity proof with a weak signal (src/dmr_rx.c): ./pol_test
 pol_test: pol_test.c ../dmr_rx.c ../dmr_rx.h
 	$(CC) $(CFLAGS) -I.. -o $@ pol_test.c -lm
@@ -149,7 +154,7 @@ ambe_file: ambe_file.c xombe_host.o
 clean:
 	rm -rf hook_sim pgst_gen pgst_test voc_compare dmr_test ambe_file ambe_params dmr_tx_test dmr_lc_test mmdvm_check stub ysf_tx_test ysf_mmdvm_check \
 	    p25_test p25_tx_test imbe_enc_test xe_test mmdvm_com_test mmdvm_com.inc \
-	    hs_end_test hs_arm.inc hs_dsp.inc tsc_test voc_rest_test page_csv_test page_csv.inc mq_test mq.inc
+	    hs_end_test hs_race_test hs_arm.inc hs_arm_race.inc hs_dsp.inc tsc_test voc_rest_test page_csv_test page_csv.inc mq_test mq.inc
 .PHONY: all clean
 # direct AMBE+2 encoder (vocoder/xe.c, xombe enc/stepped.c): stepped == xombe_enc_frame_bits, block-paced run:
 #   ./xe_test in8k.pcm [out8k.pcm]

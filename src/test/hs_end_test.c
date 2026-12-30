@@ -64,7 +64,7 @@ static void step(int n)                                   /* n x 4 ms */
         clk += 4; hs_poll |= 7u; hs_tick();
         hq_r = hq_w;                                      /* the frames go on the air */
         if (term_call == 2 && (int32_t)(clk - t_end_ms) >= 0) term_call = 0;       /* term_dec */
-        if (dsp_tick) { dsp_tick = 0; mmdvm_hs_poll(); }  /* the DSP calls the DSP-control task */
+        if (dsp_tick) { mmdvm_hs_poll(); dsp_tick = 0; if (mmdvm_hs_live()) dsp_tick = 1; }   /* pager_poll, tick_ask */
     }
 }
 static void talk(int frames) { uint8_t f[12] = { 1, 2, 3 }; while (frames--) { term_frame(f); step(5); } }
