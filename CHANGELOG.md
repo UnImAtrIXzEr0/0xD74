@@ -14,7 +14,7 @@ This branch (polite transmit on DMR repeaters) shows its version as V2.15-r2, to
   while the repeater holds the slot for a call on another talkgroup, or when it has another color code. The carrier in the other timeslot
   is not changed by this.
 - **For measurements only:** `make SLOTKEY=1` builds a test firmware (V2.15-T1) that switches the transmitter on and off in the DMR slot
-  rhythm, without modulation, into a dummy load. The ordinary build is the same byte for byte with and without this code.
+  rhythm, without modulation, never on a repeater's channel. The ordinary build is the same byte for byte with and without this code.
 
 ### Changed
 - **DMR:** the README now warns against transmitting on a shared two-slot repeater: the carrier stays on during the other timeslot, as it

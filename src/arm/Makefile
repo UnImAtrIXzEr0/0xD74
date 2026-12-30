@@ -38,7 +38,7 @@ callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c walk.c dualdv.c m
 	$(CC) $(CFLAGS) '-DD74_VERSION="$(VERSION)"' -c version.c -o version.o
 	$(CC) $(CFLAGS) $(SK_DEF) '-DMENU_SRC="$(BASE_FW)"' -c trim.c -o trim.o
 	$(if $(SK_ON),$(CC) $(CFLAGS) $(SK_DEF) -c slotkey.c -o slotkey.o)
-	$(CC) $(CFLAGS) -c walk.c -o walk.o
+	$(CC) $(CFLAGS) $(SK_DEF) -c walk.c -o walk.o
 	$(CC) $(CFLAGS) -c dualdv.c -o dualdv.o
 	$(CC) $(CFLAGS) $(SK_DEF) -c mmdvm.c -o mmdvm.o
 	$(CC) $(CFLAGS) -c digi.c -o digi.o

@@ -4602,7 +4602,24 @@ COLD static void dv_eot_now(volatile uint8_t *rel)
 }
 #endif
 #ifdef SLOTKEY
-static int sk_tx;                                /* test firmware (src/arm/slotkey.c): this key-up is a plain carrier, switched by the ARM */
+/* test firmware (src/arm/slotkey.c): this key-up is a plain carrier, switched by the ARM. TXCFG word 15 = 2 | ms << 8, and the ARM
+   sets bit 2 when it wants the transmission ended. sk_max: the DSP's own limit, blocks of 0.5 ms. It needs neither the ARM's
+   timer nor its UART: past it, or asked to, the key-up ends the way a refused one does (WOP_DROP until it is off) */
+static int sk_tx, sk_mark;
+static uint32_t sk_max;
+COLD static int sk_stop(void)
+{
+#ifndef HOST
+    volatile uint32_t *l1dibar = (volatile uint32_t *)0x01844048u, *l1diwc = (volatile uint32_t *)0x0184404Cu;
+    int w;
+    *l1dibar = TXCFG_ADDR; *l1diwc = 16;
+    for (w = 0; w < 10000 && *l1diwc; w++) ;
+    return (int)(((const volatile uint32_t *)TXCFG_ADDR)[15] & 4u);
+#else
+    extern uint32_t sim_txcfg[16];
+    return (int)(sim_txcfg[15] & 4u);
+#endif
+}
 #endif
 COLD static void tx_common(int16_t *out, int dv)
 {
@@ -4695,7 +4712,9 @@ COLD static void tx_common(int16_t *out, int dv)
             if (tx_kind == 1 && !src) tx_on = 0;                   /* no DMR ID set (menu 993): stay D-STAR */
 #if WALK
 #ifdef SLOTKEY
-            sk_tx = tx_on && dv && tx_kind == 1 && txcfg.magic == TXCFG_MAGIC && txcfg.deny == 2;
+            sk_mark = dv && txcfg_read() && (txcfg.deny & 2u);
+            sk_tx = tx_on && sk_mark && tx_kind == 1;      /* marked, but not DMR any more or no ID: refused below, silent */
+            sk_max = (txcfg.deny >> 8) * 2u;
             if (sk_tx) walk_st = W_OFF;
             else
 #endif
@@ -4789,6 +4808,10 @@ COLD static void tx_common(int16_t *out, int dv)
     if (px_on && !dv) { px_block(out); dump_capture(out); return; }
 #if WALK && !defined(HOST)
     if (walk_st == W_DENY && dv) dv_eot_now((volatile uint8_t *)0x118280CE);
+#endif
+#ifdef SLOTKEY
+    if (sk_tx && walk_st != W_DENY && (tx_blocks > sk_max || (!(tx_blocks & 7u) && sk_stop()))) { walk_st = W_DENY; walk_req = 0; }
+    if (sk_mark && !tx_on) for (i = 0; i < 24; i++) out[i] = 0;
 #endif
     if (!tx_on) { dump_capture(out); return; }
     if (dv && tx_kind == 4) m17_tx_block();

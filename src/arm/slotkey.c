@@ -3,7 +3,7 @@
  *
  * Question it answers: does the sub-MPU switch the band switch (144TS / 220TS / 430TS) fast and evenly enough for DMR slots?
  * The clock runs from the ARM alone and the carrier is unmodulated (hook.c sk_tx). It is not aligned to any repeater:
- * dummy load only.
+ * never on a repeater's channel.
  *
  * What the stock does: 'D' + two nibbles + CR over UART0 to the sub-MPU sets, among others, bits 3 / 4 / 5 = band 144 / 220 /
  * 430 and bit 6 = supply of the driver stage (inferred). It is sent once at key-up (c00ac9f0) and in three steps at
@@ -14,7 +14,11 @@
  *    ended (learnt in RAM only; nothing is written to the calibration or to any other flash memory).
  *  - After sk_cfg.pre_ms the clock starts: compare channel 3 of Timer64P2 (23.2 MHz, its stock handler is empty). Its
  *    interrupt writes the four bytes to the UART itself, so the stock's message queue adds no jitter.
- *  - Key-down, the 10 s limit, or any TX state other than "live": the clock stops, "off" is the last value sent, and the
+ *  - Limits, each enough alone: the clock's own count of steps; the DSP's clock seen from the interrupt; the DSP itself, which
+ *    needs neither this timer nor the UART and ends the key-up through the radio's normal way (sk_kill sets both DACs to 0 first).
+ *    After any of them the radio goes back to receive, also while PTT or a CAT TX is still held.
+ *  - "Armed" is for one key-up. The learnt value expires after 10 minutes.
+ *  - Key-down, a limit, or any TX state other than "live": the clock stops, "off" is the last value sent, and the
  *    stored value is the "off" one, so the stock's key-down (which only adds and removes bits) cannot switch it on again.
  * Everything else (FM, D-STAR, YSF, NXDN, P25, M17, hotspot, data jobs, DMR with the test not armed) takes the stock way.
  *
@@ -46,6 +50,7 @@
 #define TXCFG      ((volatile uint32_t *)0x80001F80u)
 #define DSP_MS     (*(volatile uint32_t *)0x80001EC4u)
 #endif
+#define SK_STOP()  (TXCFG[15] |= 4u)              /* hook.c sk_stop: end this key-up */
 #define SK_CH      3u
 #define TICKS_MS   23200u
 #define TICKS_US(u) ((uint32_t)(u) * 116u / 5u)
@@ -54,20 +59,21 @@
 #define D_BANDS    0x38u
 #define D_VTX1     0x40u
 #define SK_MAGIC   0x31594B53u                  /* "SKY1" */
-#define SK_MAXS    10u
+#define SK_MAXS    8u                           /* the DSP's limit 0.6 s later, the drop within another 0.5 s: under 10 s */
 #define SK_MARGIN  464u                         /* 20 us: the least time ahead a compare value is set */
 #define SK_RETRY   1160u                        /* 50 us: again, when the UART is in use */
 #define SK_LEARN_MS 1000u
+#define SK_FRESH_MS 600000u
 
 /* results of a refused / ended test, sk.end */
-enum { SKE_NONE, SKE_KEYDOWN, SKE_LIMIT, SKE_STATE, SKE_UART, SKE_POWER, SKE_NOVALUE, SKE_CFG, SKE_TABLE };
+enum { SKE_NONE, SKE_KEYDOWN, SKE_LIMIT, SKE_STATE, SKE_UART, SKE_POWER, SKE_NOVALUE, SKE_CFG, SKE_TABLE, SKE_DSP, SKE_NOID, SKE_HIGH, SKE_OLD };
 
 /* at a fixed address (Makefile, SLOTKEY), read and written by tools/slotkey.py: keep the layout in step with it */
 struct sk_s {
     uint32_t magic;                             /* 00 */
-    uint8_t  arm;                               /* 04 1 = the next DMR key-ups are slot-keyed. 0 at power-on */
+    uint8_t  arm;                               /* 04 1 = the next DMR key-up is slot-keyed, then 0 again. 0 at power-on */
     uint8_t  variant;                           /* 05 'A' .. 'E' */
-    uint8_t  max_s;                             /* 06 longest transmission, 1 .. 10 s */
+    uint8_t  max_s;                             /* 06 longest transmission, 1 .. 8 s */
     uint8_t  pre_ms;                            /* 07 off after "PA on" until the first burst (C127 charges), 20 .. 100 */
     uint16_t on_us, off_us;                     /* 08 0A 5000 .. 60000 */
     uint16_t stag_us;                           /* 0C variant D: driver supply later on / earlier off, 100 .. 2000 */
@@ -82,15 +88,19 @@ struct sk_s {
     uint32_t late_max;                          /* 28 latest edge against its plan, ticks */
     uint32_t n_unlock;                          /* 2C edges at which the PLL did not report lock */
     uint32_t n_keyed;                           /* 30 slot-keyed transmissions */
+    uint32_t n_slip;                            /* 34 compare values that were set too late and set again */
+    uint32_t live_ms;                           /* 38 the DSP's clock from live to the last command (50 ms steps) */
 } __attribute__((aligned(4)));
 #ifndef SK_HOST
 __attribute__((section(".sk"), used))
 #endif
-struct sk_s sk = { SK_MAGIC, 0, 'B', 10, 40, 30000, 30000, 1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+struct sk_s sk = { .magic = SK_MAGIC, .variant = 'B', .max_s = 2, .pre_ms = 40, .on_us = 30000, .off_us = 30000, .stag_us = 1000 };
 
 uint8_t sk_on;                                  /* this key-up is a test (term_tx_prep .. tx_off) */
 static uint8_t sk_dmr;                          /* an ordinary DMR key-up: learn from it */
 static uint32_t sk_t0;                          /* DSP_MS when it went live */
+static uint32_t sk_lms;                         /* DSP_MS when the value was learnt */
+static uint8_t sk_dead;                         /* sk_kill has run: nothing starts any more in this key-up */
 static struct { uint8_t val; uint32_t dur; } sk_step[4];
 static uint8_t sk_n, sk_i;
 static uint32_t sk_late, sk_left;               /* ticks behind plan; edges left */
@@ -102,18 +112,25 @@ static int target_dmr(void) { return TXCFG[0] == TXCFG_MAGIC && (TXCFG[1] & 0xFF
 int sk_prep(int other)
 {
     uint8_t p = TXP[6];
-    sk_on = 0; sk_dmr = 0; sk.run = 0;
+    if (sk.run) { sk.run = 0; TMR_STOP(); D_SEND(sk.d_off); }     /* a key-up without a key-down before it: the stock's states rule it out */
+    sk_on = 0; sk_dmr = 0; sk_dead = 0; sk_n = 0;
     if (other || TXP[5] != 2u || !target_dmr()) return 0;
-    if (!sk.arm) { sk_dmr = 1; sk_t0 = DSP_MS; return 0; }
+    if (!sk.arm) { sk_dmr = TXCFG[3] != 0; sk_t0 = DSP_MS; return 0; }     /* no DMR ID: it is a D-STAR key-up (hook.c) */
+    sk.arm = 0;                                 /* for this key-up only */
     sk.end = SKE_NONE;
+    if (!TXCFG[3]) { sk.end = SKE_NOID; return 2; }
     if (sk.variant < 'A' || sk.variant > 'E' || !sk.max_s || sk.max_s > SK_MAXS || sk.pre_ms < 20u || sk.pre_ms > 100u
         || sk.on_us < 5000u || sk.on_us > 60000u || sk.off_us < 5000u || sk.off_us > 60000u
         || sk.stag_us < 100u || sk.stag_us > 2000u) { sk.end = SKE_CFG; return 2; }
     if (p != 2u && p != 3u) { sk.end = SKE_POWER; return 2; }     /* L and EL only */
     if (!sk.l_ok || sk.l_hz != *(volatile uint32_t *)TXP || sk.l_pwr != p) { sk.end = SKE_NOVALUE; return 2; }
+    if (DSP_MS - sk_lms > SK_FRESH_MS) { sk.end = SKE_OLD; return 2; }
+    if ((uint32_t)sk.l_d1 * 2u > (uint32_t)sk.l_d0 * 3u) { sk.end = SKE_HIGH; return 2; }      /* the loop had to push: bad load or battery */
     sk_on = 1;
     return 1;
 }
+/* TXCFG word 15 of that key-up: the DSP's own limit, ms from key-up (about 0.2 s before "live") */
+uint32_t sk_mark(void) { return 2u | ((uint32_t)sk.max_s * 1000u + 600u) << 8; }
 
 /* instead of the stock's "PA on": its value, not sent (c00ac9f0) */
 void sk_pa(void)
@@ -154,19 +171,22 @@ void sk_pa(void)
 /* instead of the stock's APC start (sub-state 9): fixed DAC values, no loop */
 void sk_apc_start(void)
 {
-    if (sk_n) { DAC1(sk.l_d1); DAC2(sk.l_d2); }
+    if (sk_n && !sk_dead) { DAC1(sk.l_d1); DAC2(sk.l_d2); }
 }
 
 /* the transmission is "live" (sub-state 10 done): start the clock */
 void sk_live(void)
 {
-    if (!sk_n) return;
+    uint32_t f = 0;
+    if (!sk_n || sk_dead) return;
     sk_i = 0; sk_late = 0;
-    sk.n_edge = sk.n_defer = sk.lat_max = sk.late_max = sk.n_unlock = 0;
+    sk.n_edge = sk.n_defer = sk.lat_max = sk.late_max = sk.n_unlock = sk.n_slip = sk.live_ms = 0;
+    sk_t0 = DSP_MS;
     sk.n_keyed++;
+    LOCK(&f);
     sk.run = 1;
-    __asm__ volatile("" ::: "memory");
     TMR_START((uint32_t)sk.pre_ms * TICKS_MS);
+    UNLOCK(f);
 }
 
 static int uart_free(void) { return !UQ_BUSY && (UART_LSR & 0x20u); }
@@ -182,11 +202,15 @@ static void uart_d(uint8_t v)                   /* interrupts of this level are 
 /* interrupt 0x4D, compare channel 3 of Timer64P2 (vector in the image: stock handler c015d717 = bx lr) */
 void sk_isr(void)
 {
-    uint32_t lag, plan, dur;
+    uint32_t lag, plan, dur, ahead;
     if (!sk.run) return;
     lag = TIM; lag = lag >= TMR_DUE ? lag - TMR_DUE : lag + TIM_PERIOD - TMR_DUE;
+    if (lag > TIM_PERIOD / 2u) return;          /* fired by a value set again below: the real one is still ahead */
     if (lag > sk.lat_max) sk.lat_max = lag;
+    sk.live_ms = DSP_MS - sk_t0;
+    if (sk.live_ms > (uint32_t)sk.max_s * 1000u + 200u) sk_left = 0;     /* a second clock: steps that took too long */
     if (TXP[0x15] != 10u || RXTX != 2u || !sk_left) {        /* not transmitting any more, or time is up: off, and no more */
+        SK_STOP();                              /* also when the UART is in use just now */
         if (uart_free()) {
             sk.run = 0;
             if (sk.end != SKE_UART) sk.end = sk_left ? SKE_STATE : SKE_LIMIT;
@@ -207,11 +231,32 @@ void sk_isr(void)
     } else {
         sk.n_defer++;
         plan = SK_RETRY; sk_late += SK_RETRY;
-        if (sk_late > 100u * TICKS_MS) { sk_left = 0; sk.end = SKE_UART; }       /* no way through: end it */
+        if (sk_late > 100u * TICKS_MS) { sk_left = 0; sk.end = SKE_UART; SK_STOP(); }     /* no way through: the DSP ends it, DACs first */
     }
     dur = plan < lag + SK_MARGIN ? lag + SK_MARGIN : plan;     /* never a compare value already passed: it would fire 400 ms later */
     sk_late += dur - plan;
     TMR_NEXT(dur);
+    ahead = TIM; ahead = TMR_DUE >= ahead ? TMR_DUE - ahead : TMR_DUE + TIM_PERIOD - ahead;
+    if (ahead > TIM_PERIOD / 2u) {              /* passed while it was being set: would fire a whole round (407 ms) later */
+        sk.n_slip++; sk_late += TIM_PERIOD - ahead + SK_MARGIN;
+        TMR_START(SK_MARGIN);
+    }
+}
+
+/* the DSP asks for the transmission to end (walk.c, WOP_DROP, every 20 ms until it has): its limit, or SK_STOP. The DSP-control
+   task, as every key-down. The DACs do not go through the UART */
+void sk_kill(void)
+{
+    uint32_t f = 0;
+    if (!sk_on || sk_dead) return;
+    sk_dead = 1;
+    LOCK(&f);
+    if (sk.run) { sk.run = 0; TMR_STOP(); if (sk.end == SKE_NONE) sk.end = SKE_DSP; }
+    UNLOCK(f);
+    if (sk_n) {
+        DAC1(0); DAC2(0);
+        DSH[0x1C] = sk.d_off; D_SEND(sk.d_off); sk.d_last = sk.d_off;
+    }
 }
 
 /* instead of the stock's start of the APC loop in TX state 10 */
@@ -237,6 +282,7 @@ void sk_keydown(void)
         if (DSP_MS - sk_t0 >= SK_LEARN_MS && (p == 2u || p == 3u) && d1) {
             sk.l_ok = 0;
             sk.l_hz = *(volatile uint32_t *)TXP; sk.l_pwr = p; sk.l_d1 = d1; sk.l_d2 = APC[2]; sk.l_d0 = APC[0];
+            sk_lms = DSP_MS;
             sk.l_ok = 1;
         }
     }

@@ -67,7 +67,8 @@ static uint32_t lsr_now(void) { return now < uart_until ? 0 : lsr; }
 static uint32_t tim(void) { return (uint32_t)(now % PER); }
 #define TIM tim()
 #define TMR_START(t) (due = (uint32_t)((now + (t)) % PER), tmr_armed = 1)
-#define TMR_NEXT(t) (due = (uint32_t)(((uint64_t)due + (t)) % PER), tmr_armed = 1)
+static int inside, stretch;                      /* ticks lost inside the interrupt, before the next value is set */
+#define TMR_NEXT(t) (now += (uint64_t)inside, due = (uint32_t)(((uint64_t)due + (t) + (stretch ? (t) / 2u : 0u)) % PER), tmr_armed = 1)
 #define TMR_STOP() (tmr_armed = 0)
 #define TMR_DUE due
 #define LOCK(f) (*(f) = 1, locked++)
@@ -92,9 +93,15 @@ static void run_to(uint64_t end)                 /* the timer and its interrupt 
 }
 #define MS(n) ((uint64_t)(n) * 23200u)
 /* one key-up as mmdvm.c and the stock run it. Returns sk_prep's answer */
+static int want;                                 /* armed anew before every key-up: arming is good for one */
+static int old;                                  /* leave the learnt value's age alone */
 static int keyup(int other)
 {
-    int r = sk_prep(other);
+    int r;
+    if (want) { sk.arm = 1; if (!old) sk_lms = DSP_MS; }
+    txcfg_[15] = 0;
+    r = sk_prep(other);
+    if (r == 1) txcfg_[15] = sk_mark();
     dac1 = dac2 = -1; stock_apc = stock_kd = 0; nlg = 0; rxtx = 2; txp[0x15] = 8;
     if (r == 2) return r;
     now += MS(110);
@@ -125,7 +132,7 @@ static void keydown(void)
     run_to(now + MS(900));
 }
 static int rf(uint8_t v) { return (v & D_BANDS) != 0; }
-static void dmr(void) { txcfg_[0] = TXCFG_MAGIC; txcfg_[1] = 1; txp[5] = 2; txp[6] = 3; *(uint32_t *)txp = 433550000u; dsh[0x19] = 0; dsh[0x0e] = 3; }
+static void dmr(void) { txcfg_[0] = TXCFG_MAGIC; txcfg_[1] = 1; txcfg_[3] = 1234567; txp[5] = 2; txp[6] = 3; *(uint32_t *)txp = 433550000u; dsh[0x19] = 0; dsh[0x0e] = 3; }
 static int last_rf_after(uint64_t t) { int i, n = 0; for (i = 0; i < nlg; i++) if (lg[i].t >= t && rf(lg[i].v)) n++; return n; }
 static double worst_ms(int on, double *mean, int skip)          /* longest deviation of on -> off (or period) from its plan, us */
 {
@@ -144,10 +151,20 @@ static double worst_ms(int on, double *mean, int skip)          /* longest devia
     *mean = n ? s / n : 0;
     return w;
 }
+static long rf_longest_us(void)
+{
+    int i; uint64_t on = 0, w = 0;
+    for (i = 0; i < nlg; i++) {
+        if (rf(lg[i].v)) { if (!on) on = lg[i].t; }
+        else if (on) { if (lg[i].t - on > w) w = lg[i].t - on; on = 0; }
+    }
+    return (long)((double)w / 23.2);
+}
 int main(void)
 {
     double m, w; uint64_t t; int i, v, k;
     srand(7);
+    ck("size of the block tools/slotkey.py reads", sizeof sk, 60);
     now = MS(5000); dmr();
     puts("-- not armed: the stock way, and the power value is learnt");
     ck("DMR, not armed: stock way", keyup(0), 0);
@@ -161,10 +178,11 @@ int main(void)
     ck("  the stock's key-down ran once", stock_kd, 1);
 
     puts("-- armed, variant B");
-    sk.arm = 1;
+    want = 1; sk.max_s = 8;
     ck("DMR key-up is taken", keyup(0), 1);
     ck("  fixed DAC value", dac1, 80); ck("  APC loop does not start", stock_apc, 0);
     ck("  up to here no RF", last_rf_after(0), 0);
+    ck("  and arming is used up", sk.arm, 0);
     t = lg[0].t; run_to(now + MS(3000));
     for (i = 0; i < nlg && !rf(lg[i].v); i++) ;
     range("  first burst after PA on, ms", (double)(lg[i].t - t) / 23200, 60, 64);
@@ -193,8 +211,8 @@ int main(void)
         sk.variant = (uint8_t)v; keyup(0); t = now; run_to(now + MS(30000));
         for (i = nlg - 1; i > 0 && !rf(lg[i].v) && !(lg[i].v & D_VTX1); i--) ;
         snprintf(s, sizeof s, "PTT held for 30 s, variant %c: last RF or driver value switched off after, s", v);
-        range(s, (double)(lg[i + 1].t - t) / 23.2e6, 9.9, 10.1);
-        ck("  reported as the time limit", sk.end, SKE_LIMIT); ck("  timer released", tmr_armed, 0);
+        range(s, (double)(lg[i + 1].t - t) / 23.2e6, 7.9, 8.1);
+        ck("  reported as the time limit", sk.end, SKE_LIMIT); ck("  timer released", tmr_armed, 0); ck("  the DSP is asked to end the key-up", txcfg_[15] & 4u, 4);
         keydown(); ck("  and still off after key-down", band, 4);
     }
     sk.variant = 'B';
@@ -202,7 +220,12 @@ int main(void)
     txp[6] = 1; ck("power M refused", keyup(0), 2);
     txp[6] = 2; ck("power L without a value of its own refused", keyup(0), 2); ck("  reason", sk.end, SKE_NOVALUE);
     txp[6] = 3; *(uint32_t *)txp = 433562500u; ck("another frequency refused", keyup(0), 2); dmr();
-    sk.max_s = 11; ck("limit above 10 s refused", keyup(0), 2); ck("  reason", sk.end, SKE_CFG); sk.max_s = 10;
+    sk.max_s = 9; ck("limit above 8 s refused", keyup(0), 2); ck("  reason", sk.end, SKE_CFG); sk.max_s = 8;
+    txcfg_[3] = 0; ck("no DMR ID: refused", keyup(0), 2); ck("  reason", sk.end, SKE_NOID); dmr();
+    sk.l_d1 = 136; ck("learnt value more than 1.5 times the start value (90) refused", keyup(0), 2); ck("  reason", sk.end, SKE_HIGH); sk.l_d1 = 80;
+    want = 0; sk.arm = 0; txcfg_[3] = 0; sk.l_ok = 0; keyup(0); run_to(now + MS(2000)); keydown(); ck("a key-up without DMR ID (D-STAR) teaches nothing", sk.l_ok, 0); dmr(); sk.l_ok = 1; want = 1;
+    keydown(); old = 1; now += MS(700000); ck("learnt value older than 10 minutes refused", keyup(0), 2); ck("  reason", sk.end, SKE_OLD);
+    want = 0; keyup(0); run_to(now + MS(2000)); keydown(); want = 1; ck("  learnt again: taken", keyup(0), 1); keydown(); old = 0;
     sk.variant = 'F'; ck("unknown variant refused", keyup(0), 2); sk.variant = 'B';
     sk.on_us = 65000; ck("burst length out of range refused", keyup(0), 2); sk.on_us = 30000;
     dsh[0x19] = 2; ck("unknown stock table row: taken", keyup(0), 1); run_to(now + MS(500)); ck("  but never RF", last_rf_after(0), 0); keydown(); dsh[0x19] = 0;
@@ -223,6 +246,19 @@ int main(void)
     busy_p = 200; keyup(0); run_to(now + MS(9000)); w = worst_ms(0, &m, 0); keydown(); busy_p = 0;
     range("every fifth edge meets a message of the stock: mean period stays, us", m, 59990, 60010); range("  edges that had to wait", sk.n_defer, 20, 200);
     printf("  (worst period deviation then: %.0f us)\n", w);
+    keyup(0); run_to(now + MS(400)); while (!rf(band)) run_to(now + MS(1)); busy_p = 1000; run_to(now + MS(140));
+    ck("UART stuck for good, RF on: the DSP is asked to end it within 0.14 s", txcfg_[15] & 4u, 4);
+    sk_kill(); ck("  its first request sets both DACs to 0, without the UART", dac1 | dac2, 0); ck("  clock stopped", sk.run | tmr_armed, 0);
+    nq = 0; sk_kill(); ck("  further requests add nothing to the stock's queue", nq, 0); busy_p = 0; keydown(); ck("  reason", sk.end, SKE_UART);
+    keyup(0); run_to(now + MS(400)); while (!rf(band)) run_to(now + MS(1)); tmr_armed = 0; sk_kill(); q_run();
+    ck("timer dead while RF is on, the DSP's own limit asks for the end: off", rf(band), 0); ck("  DACs 0", dac1 | dac2, 0); ck("  reason", sk.end, SKE_DSP);
+    run_to(now + MS(1000)); ck("  nothing comes back", last_rf_after(now - MS(1000)), 0); keydown();
+    sk.arm = 1; sk_prep(0); sk_kill(); nlg = 0; txp[0x15] = 8; sk_pa(); q_run(); txp[0x15] = 9; dac1 = dac2 = -1; sk_apc_start(); txp[0x15] = 10; sk_live(); run_to(now + MS(1000));
+    ck("the end asked for before 'live': no RF, no power, no clock", last_rf_after(0) + (dac1 != -1) + sk.run, 0); keydown();
+    inside = 2000; keyup(0); t = now; run_to(now + MS(3000)); ck("86 us lost inside every interrupt with a step due sooner: RF never longer than 31 ms", rf_longest_us() < 31000, 1);
+    sk.variant = 'D'; sk.stag_us = 100; keydown(); keyup(0); run_to(now + MS(3000)); ck("  variant D, driver 100 us apart: the same", rf_longest_us() < 31000, 1);
+    inside = 2400; keydown(); keyup(0); run_to(now + MS(3000)); ck("  103 us lost: passed values are set again", sk.n_slip > 0, 1); ck("  and RF never longer than 32 ms", rf_longest_us() < 32000, 1); keydown(); inside = 0; sk.stag_us = 1000; 
+    sk.variant = 'B'; keyup(0); stretch = 1; run_to(now + MS(20000)); stretch = 0; range("every step 1.5 times too long: ended by the DSP's clock after, s", sk.live_ms / 1000., 8.1, 8.4); ck("  off", rf(band), 0); keydown();
     sk.variant = 'D'; keyup(0); run_to(now + MS(1000));
     for (i = 1; i + 4 < nlg && lg[i].v != 0x23; i++) ;
     ck("variant D: band switch first", lg[i].v, 0x23); ck("  then the driver", lg[i + 1].v, 0x63); ck("  driver off", lg[i + 2].v, 0x23); ck("  band switch off", lg[i + 3].v, 0x03);

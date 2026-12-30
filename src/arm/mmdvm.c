@@ -663,6 +663,7 @@ int sk_prep(int other);
 void sk_pa(void);
 void sk_apc_start(void);
 void sk_live(void);
+uint32_t sk_mark(void);
 extern uint8_t sk_on;
 #endif
 void term_tx_prep(void)                         /* replaces bl c00c55de in handler 17 (every slot-1 TX request) */
@@ -679,7 +680,7 @@ void term_tx_prep(void)                         /* replaces bl c00c55de in handl
         TX_DENY = rf_inhibit = 1;               /* as in terminal mode: the radio "transmits", but nothing goes on the air */
 #ifdef SLOTKEY
     switch (sk_prep(rf_inhibit || hs_this_tx || pager_dmr_keyed())) {
-    case 1: TX_DENY = 2; break;                 /* hook.c: carrier without modulation, no walk */
+    case 1: TX_DENY = sk_mark(); break;         /* hook.c: carrier without modulation, no walk, and its own time limit */
     case 2: TX_DENY = rf_inhibit = 1; break;
     }
 #endif
