@@ -140,6 +140,11 @@ int main(void)
     hs_header(h); talk(50);
     ck("  the next call goes on the air", keyed, 1);
     term_eot_pending = 1; step(20); ht_done = 1; step(20);
+    hs_header(h); HS[4]--; step(100);                 /* two tasks started a call at once: the older number stayed */
+    ck("hotspot: the block has an older call's number: given up", hs_state == HSS_ABORT && !keyed, 1);
+    hs_header(h); talk(50);
+    ck("  the next call goes on the air", keyed, 1);
+    term_eot_pending = 1; step(20); ht_done = 1; step(20);
     ck("  the host's end: released", keyed, 0);
     hs_header(h); talk(20); inject_ptt(0); step(10); ht_done = 1;      /* time-out timer in the last frame: the DSP's "last frame
                                                                           on air" comes after the ARM dropped the call */

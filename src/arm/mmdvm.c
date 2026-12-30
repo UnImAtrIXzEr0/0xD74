@@ -764,13 +764,15 @@ static void hs_abort(void)
 /* DSP-control task, every other DSP message (pghot_poll), during a call at least every 50 ms (mmdvm_hs_live): a call that is
    not active any more (HS[5]: the hotspot mode was switched off, even if it is back on by now). The DSP no longer asks for
    it then, so nobody would release our PTT (a carrier until the TOT), and the next header would find a call still running
-   and be ignored. The state is read first: a new call's flag is on before its state (hs_begin) */
+   and be ignored. Nor can a call go on whose number in the block is not ours: a header while the DSP-control task starts the
+   waiting call (hs_next_go) can leave the older one there, and the DSP's requests would be refused for good. The state is
+   read first: a new call's number and flag are there before its state (hs_begin) */
 void mmdvm_hs_poll(void)
 {
     uint8_t st = hs_state;
     __asm__ volatile("" ::: "memory");
     if (st == HSS_IDLE || st == HSS_ABORT) return;
-    if (!mmdvm_hot || !HS[5]) { hs_next = 0; hs_abort(); }
+    if (!mmdvm_hot || !HS[5] || HS[4] != hs_seq) { hs_next = 0; hs_abort(); }
 }
 /* pager_tx.c tick_ask: a call is waiting or on the air */
 int mmdvm_hs_live(void) { return hs_state != HSS_IDLE && hs_state != HSS_ABORT; }
