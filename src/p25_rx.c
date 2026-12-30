@@ -197,6 +197,9 @@ P25_COLD static void decode_nid(p25_rx_t *p)
         }
         if (best > NID_MAXD) bduid = -1;
     }
+    /* silence reads as an all-zero NID, an HDU: while bridging it would start a new call and the bridging over again
+       without end */
+    if (p->fly && bduid == P25_HDU && (!bnac || bnac != p->call_nac)) bduid = -1;
     p->nid_done = 1;
     if (bduid < 0 && p->in_call && (p->last_duid == P25_LDU1 || p->last_duid == P25_LDU2 || p->last_duid == P25_HDU)) {
         /* in a voice call: the next DU is the other LDU (as MMDVMHost guesses) */

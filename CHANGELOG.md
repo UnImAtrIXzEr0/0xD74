@@ -18,6 +18,8 @@ This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f4. Not tested on a r
 - **DMR:** with a TG filter on a repeater with both timeslots busy, the wanted call could stay silent for its first bursts when the
   other slot fell quiet.
 - **DMR:** after an M17 call on the other band, old bursts were decoded from samples long overwritten: noise, or an old call's data.
+- **P25:** after a call that broke off without its end, a quiet channel no longer reads as new calls without end, and the next
+  call's start is no longer lost.
 - **YSF:** a damaged frame early in a VW call no longer costs 60 ms of voice.
 - **Text messages over DMR:** ETSI short data sent in confirmed blocks was neither shown nor acknowledged. Texts from BrandMeister and
   Motorola radios come in another form and always worked.
