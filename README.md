@@ -642,12 +642,21 @@ or put the card into the computer. Choose the card or drag its icon onto the pag
 the links and choose them.
 
 **What it does to your radio.** It writes through the radio's own PC programming mode. Before writing it saves a backup
-of what it read: the browser keeps the last 10 (button **Backups**, where each can be downloaded or deleted). It writes only the bytes you changed, and only if the radio still holds what was read there.
+of what it read: the browser keeps the last 10 (button **Backups**, where each can be restored, downloaded or deleted). It writes only the bytes you changed, and only if the radio still holds what was read there.
 Channels and the two D-STAR lists must be exactly as read, or nothing is written: read again, and the editor keeps your
-edits. After writing it reads everything back.
+edits, of every kind. If the radio changed the same thing meanwhile, or an edit no longer fits, it says so. After writing it reads everything back.
 
-The repeater and callsign lists are linked lists; the radio empties the repeater list, or erases the callsign list, if
-their links are broken. The editor checks both before every write and refuses to write lists the radio would reject.
+The repeater and callsign lists are linked lists; the radio shows no repeaters, or erases the callsign list, if their
+links run in a loop or out of the list. The editor checks both before every write and refuses to write lists the radio would reject.
+It writes them in an order that keeps them readable after every block. If a write breaks off (cable, battery), at most the
+entry being moved is missing for the time being: with the page still open, read again, and write again to finish. Otherwise
+restore the backup.
+
+**Restoring a backup.** Read the radio, then choose **Backups** and **Restore**, or **Restore from a file** for a codeplug you
+saved. The differences become changes like your own: look through them, undo what you don't want, and write. Channels,
+groups, lists and settings come back. The editor names what it does not take over, such as a frequency
+out of range or an interval in menu 654. The learned part of the TX trim and everything the editor does not edit stay as they are.
+
 It never writes the calibration, the factory data, Bluetooth pairings or the radio's logs.
 
 Lengths, characters and choices are the firmware's own, read from its editors and run in an emulator.
@@ -660,8 +669,8 @@ repeater or a duplex hotspot ignores a direct call; Pi-Star then logs "non repea
   secret access code, the time zone and group link.
 - The weather channels are shown only. The repeater list has no CSV import or export yet.
 - It opens its own files only, not MCP-D74's `.d74` files, and it writes only changes to what it has just read from the
-  radio. It can't put a whole old backup back yet, so keep a copy of your radio's data made with MCP-D74 or the SD card
-  export too.
+  radio. A restored backup covers what the editor can edit, not the position memories, Bluetooth pairings and the like: keep
+  a copy of your radio's data made with MCP-D74 or the SD card export too.
 - It is tested in Chrome on macOS. Edge, and Linux and Windows, should work.
 
 Everything stays in the page: the codeplug is not sent anywhere. Codeplug files and backups contain your callsign and

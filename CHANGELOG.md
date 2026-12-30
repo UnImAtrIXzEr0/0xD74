@@ -5,7 +5,17 @@ you update: see [Flash](README.md#flash).
 
 ## Unreleased
 
+### Added
+- **Codeplug editor:** a backup can be put back, from the browser's list or from a file. It becomes a list of changes to look through before
+  writing. Calibration, factory data and pairings are not touched.
+
 ### Fixed
+- **Codeplug editor:** a change to the pager rubrics (670 to 679) could not be written ("changes ... which the editor does not write").
+- **Codeplug editor:** *Read radio* with unsaved changes kept only those to channels; settings, group names, lists and repeater names were lost
+  without a word. All are kept now, and it names what the radio had changed too and what no longer fits.
+- **Codeplug editor:** a write that broke off could leave a repeater or callsign list cut short on the radio, which the editor then refused to edit.
+  The blocks now go out in an order that keeps both lists whole, and writing again finishes the job. Before writing a changed list the editor
+  reads all of it (it used to look at the changed blocks only).
 - **Text messages over DMR:** a received text of more than 160 characters lost its end without a sign; now it ends in `...`. Two long
   texts that differ only behind the cut are no longer taken for a repeat, so the second one is shown too.
 

@@ -213,8 +213,9 @@ test('write', async () => {
   const nw = cp.edit(cp.edit(base, 3, null), 500, { mode: 'DMR', name: 'PARROT', target: 9990, private: true, cc: 1, freq: '438.725', shift: '-', offset: '5' });
   let [f, err] = await write(base, nw, base);
   const w = f.log.filter(x => x[0] === 'W').map(x => x[1]);
-  assert.ok(!err && eq(f.mem, nw)); assert.deepEqual(w, cp.blocks(base, nw));
-  assert.ok(Math.max(...w.slice(0, -2)) >= 0x4000 && w.at(-1) < 0x3000 && f.log.at(-1) === 'E', JSON.stringify(f.log));
+  assert.ok(!err && eq(f.mem, nw)); assert.deepEqual([...w].sort(), cp.blocks(base, nw).sort());
+  // the deleted channel is taken out of use first, the new one put into use last
+  assert.ok(w[0] === cp.FLAGS && w.at(-1) === 0x2700 && w.slice(1, -1).every(a => a >= 0x4000) && f.log.at(-1) === 'E', JSON.stringify(f.log));
   const other = Uint8Array.from(base); other[cp.NAMES + 16 * 500] = 65;              // someone edited the radio meanwhile
   [f, err] = await write(base, nw, other);
   assert.ok(err.includes('Nothing was written') && eq(f.mem, other) && !f.log.some(x => x[0] === 'W') && f.log.at(-1) === 'E');
@@ -511,8 +512,8 @@ test('read and write through the page', async () => {
   st.openLink = async () => radioFor(other);
   st.post('/api/read', JSON.stringify({ keep: true }));
   await st.running;
-  assert.equal(st.job.note, 'Radio read again. Your changes are kept: check them, then write.');
-  assert.deepEqual(cp.changed(st.base, st.img), [500]);
+  assert.equal(st.job.note, 'Radio read again. Your changes are kept: check them, then write. Also changed on the radio meanwhile, yours replaces it: channel 500.');
+  assert.deepEqual(cp.changed(st.base, st.img), [500]); assert.equal(cp.group_name(st.img, 2), 'Mine');
   const w = radioFor(other);
   st.openLink = async () => w;
   st.post('/api/write', '{}');

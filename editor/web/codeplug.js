@@ -877,7 +877,7 @@ export function menu_text(img, m) {
 export function menu_ranges(m) {
   const t = m.type, a = m.addr ?? null;
   if (t === 'aprscall') return [[0x1200, 0x1209]];
-  if (t === 'od74') return m.id === '996' || m.id === '997' ? [[0x10EC, 0x10EE]] : [[a, a + 8]];
+  if (t === 'od74') return m.id === '996' || m.id === '997' ? [[0x10EC, 0x10EE]] : [[a, a + (RUBRIC_IDS.includes(m.id) ? 12 : 8)]];
   return [[a, a + m.size]];
 }
 
