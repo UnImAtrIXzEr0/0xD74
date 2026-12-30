@@ -130,6 +130,15 @@ int main(void)
     ck("hotspot: menu 997 off during a call: released", keyed, 0);
     inject_ptt(0); mmdvm_term_update(2); step(5); hs_header(h); talk(50);
     ck("  on again: the next call goes on the air", keyed, 1);
+    mmdvm_term_update(0); mmdvm_term_update(2); step(100);
+    ck("hotspot: menu 997 off and on again at once during a call: released", keyed, 0);
+    hs_header(h); talk(50);
+    ck("  the next call goes on the air", keyed, 1);
+    mmdvm_term_update(0); mmdvm_term_update(2); step(100);
+    hs_header(h); mmdvm_term_update(0); mmdvm_term_update(2); step(100);      /* ... right behind a header */
+    ck("  the same right behind a header: not on the air, not waiting", keyed == 0 && hs_state == HSS_ABORT, 1);
+    hs_header(h); talk(50);
+    ck("  the next call goes on the air", keyed, 1);
     term_eot_pending = 1; step(20); ht_done = 1; step(20);
     ck("  the host's end: released", keyed, 0);
     hs_header(h); talk(20); inject_ptt(0); step(10); ht_done = 1;      /* time-out timer in the last frame: the DSP's "last frame

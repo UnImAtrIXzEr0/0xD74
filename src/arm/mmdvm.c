@@ -749,10 +749,11 @@ static void hs_abort(void)
 
 /* DSP-control task, every other DSP message (pghot_poll): the hotspot mode was switched off during a host call. The DSP
    no longer asks for it then, so nobody would release our PTT (a carrier until the TOT), and the next header would
-   find a call still running and be ignored until the radio is restarted */
+   find a call still running and be ignored until the radio is restarted. The same when 997 is back on by now: a call that
+   is not active any more (HS[5]) is not asked for either */
 void mmdvm_hs_poll(void)
 {
-    if (!mmdvm_hot && hs_state != HSS_IDLE && hs_state != HSS_ABORT) { hs_next = 0; hs_abort(); }
+    if ((!mmdvm_hot || !HS[5]) && hs_state != HSS_IDLE && hs_state != HSS_ABORT) { hs_next = 0; hs_abort(); }
 }
 
 static void hs_begin(const uint8_t *h, unsigned at, unsigned eot)   /* at: its first frame's place in the queue */
@@ -768,9 +769,12 @@ static void hs_begin(const uint8_t *h, unsigned at, unsigned eot)   /* at: its f
     hs_wr = 0; hs_ws = 0;
     pghot_mode0();                              /* a host that changes over without SET_MODE */
     *(volatile uint32_t *)HS = HS_MAGIC;
-    hs_state = HSS_REQ;
     __asm__ volatile("" ::: "memory");
     HS_CALL(hs_seq);                            /* the DSP polls (0x61) at once: hs_service keys up */
+    __asm__ volatile("" ::: "memory");
+    hs_state = HSS_REQ;                         /* last: a call that waits, but is not active, is one cut off (mmdvm_hs_poll) */
+    __asm__ volatile("" ::: "memory");
+    if (!mmdvm_hot || !HS[5]) DSP_TICK = 1;     /* menu 997 changed meanwhile: its poll may have been too early */
 }
 /* DSP-control task after each poll of a call, Com task from hs_header: the last call is over, start the waiting one */
 static void hs_next_go(void)

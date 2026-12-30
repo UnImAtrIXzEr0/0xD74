@@ -36,6 +36,7 @@ This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f4. Not tested on a r
   time-out timer, and later calls were ignored.
 - **MMDVM hotspot mode (997):** after a call that was cut off right at its end (time-out timer, PTT, menu 997), the next call could leave
   the transmitter on until the time-out timer.
+- **MMDVM hotspot mode (997):** turning 997 off and on again quickly during a call left the transmitter on until the time-out timer.
 - **MMDVM hotspot mode (997):** when a call from the program was refused or cut off and the program went on sending for more than 5 seconds,
   the radio reported its queue as full from then on, and MMDVMHost sent no further call until the radio was restarted.
 - **MMDVM hotspot mode (997):** a call that had to wait more than 2 seconds for a pager burst was cut off after the program's end mark.
