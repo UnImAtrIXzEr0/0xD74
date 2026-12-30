@@ -6,7 +6,7 @@ import { CodeplugError } from './codeplug.js';
 const u16 = (b, a) => b[a] | b[a + 1] << 8;
 const put = (out, src, a, n) => out.set(src.subarray(a, a + n), a);
 const blockOf = a => a - a % 256;
-const LIST_NAME = { rpt: 'repeater list', csl: 'callsign list' };
+export const LIST_NAME = { rpt: 'repeater list', csl: 'callsign list' };
 /** the 256-byte blocks a D-STAR list lives in, its head and tail included */
 export function list_blocks(kind) {
   const [addr, n, , ht] = cp.KINDS[kind], out = new Set([blockOf(ht)]);
@@ -125,14 +125,15 @@ function sound(img, n) {
   return !c || (ok(c.freq) && ok(c.tx) && (n >= cp.CHANNELS || img[f + 2] < cp.GROUPS) && c.step !== '?' && /^[ -~]*$/.test(c.name));
 }
 
-/** the edits that led from base to mine, put on top of cur. Returns {img, over, lost, unsure}: over names what cur had changed
- * too (the edit replaces it), lost what could not be carried over. cut: {base, img} of a write that broke off before cur was
- * read, and base and mine are its two ends. check: mine is a file from elsewhere, so its data must keep the editor's rules (restore: carry(radio,
+/** the edits that led from base to mine, put on top of cur. Returns {img, over, lost}: over names what cur had changed
+ * too (the edit replaces it), lost what could not be carried over. whole: the D-STAR lists that
+ * differ are not merged, mine replaces cur's (after a write that broke off, cur's are half written).
+ * check: mine is a file from elsewhere, so its data must keep the editor's rules (restore: carry(radio,
  * backup, radio)); what only differs in bytes nobody sees stays as it is.
  * Only what the editor can edit is touched: never calibration, factory data, pairings, logs, or bits of a setting's
  * bytes that are not the setting's. */
-export function carry(base, mine, cur, { cut = null, check = false } = {}) {
-  const over = [], lost = [], unsure = [];
+export function carry(base, mine, cur, { whole = false, check = false } = {}) {
+  const over = [], lost = [];
   let img = Uint8Array.from(cur);
   const same = (a, b, ranges) => ranges.every(([p, k]) => cp.sameBytes(a, b, p, p, k));
   const bytes = (ranges, label) => {
@@ -201,73 +202,22 @@ export function carry(base, mine, cur, { cut = null, check = false } = {}) {
       });
     }
   }
-  for (const kind of Object.keys(cp.KINDS)) img = carry_list(base, mine, cur, img, kind, lost, over, unsure, cut, check);
-  return { img, over, lost, unsure };
-}
-
-/** whether the radio shows the same list for both: the same entries in the same order. What it does in its memory with
- * entries that are not linked in, and with the links back, does not count. */
-function same_walk(a, b, kind) {
-  const [addr, n, size, ht] = cp.KINDS[kind];
-  let i = u16(a, ht), j = u16(b, ht);
-  for (let k = 0; k <= n; k++) {
-    if (i !== j) return false;
-    if (i >= n) return true;
-    if (!cp.sameBytes(a, b, addr(i), addr(i), size - 4)) return false;
-    i = u16(a, addr(i) + size - 2); j = u16(b, addr(j) + size - 2);
+  for (const kind of Object.keys(cp.KINDS)) {
+    if (!list_differs(base, mine, kind)) continue;
+    if (whole) list_copy(img, mine, kind); else img = carry_list(base, mine, cur, img, kind, lost, check);
   }
-  return true;                                                  // the same loop
-}
-
-/** where the write from cut.base to cut.img stopped, as cur's list kind has it: [the list then, sure]. sure: cur has just
- * that list. Otherwise it was changed on the radio since, and this is the state it is closest to. */
-function stopped(cut, cur, kind) {
-  const [addr, n, size, ht] = cp.KINDS[kind], work = Uint8Array.from(cut.base), all = steps(cut.base, cut.img);
-  if (same_walk(work, cur, kind)) return [work, true];
-  // counted in entries and links, not bytes: a changed name says as much as a new entry
-  const differ = (a, k) => cp.sameBytes(work, cur, a, a, k) ? 0 : 1;
-  const off = i => i < 0 ? differ(ht, 2) + differ(ht + 2, 2) : differ(addr(i), size - 4) + differ(addr(i) + size - 4, 2) + differ(addr(i) + size - 2, 2);
-  const far = Array.from({ length: n + 1 }, (_, i) => off(i - 1));                // [0]: head and tail
-  const there = new Map([[blockOf(ht), [-1]]]);                                    // the entries in each block
-  for (let i = 0; i < n; i++) { const b = blockOf(addr(i)); if (there.has(b)) there.get(b).push(i); else there.set(b, [i]); }
-  const old = new Map();                                        // block: what it has held so far
-  let sum = far.reduce((a, b) => a + b, 0), best = sum, at = 0;
-  for (const [k, [b, d]] of all.entries()) {
-    const seen = old.get(b) || [work.slice(b, b + 256)], now = cur.subarray(b, b + 256);
-    const proof = cp.sameBytes(now, d, 0, 0, 256) && !seen.some(x => cp.sameBytes(now, x, 0, 0, 256));     // this block was stored, so all before it were
-    old.set(b, [...seen, d]); work.set(d, b);
-    if (there.has(b) && same_walk(work, cur, kind)) return [work, true];
-    for (const i of there.get(b) || []) { const o = off(i); sum += o - far[i + 1]; far[i + 1] = o; }
-    if (proof || sum < best) { best = sum; at = k + 1; }
-  }
-  const out = Uint8Array.from(cut.base);
-  for (const [b, d] of all.slice(0, at)) out.set(d, b);
-  return [out, false];
+  return { img, over, lost };
 }
 
 /** one D-STAR list for carry(); img: cur with the edits so far */
-function carry_list(base, mine, cur, img, kind, lost, over, unsure, cut, check) {
+function carry_list(base, mine, cur, img, kind, lost, check) {
   const [addr, n, size, ht, used, free] = cp.KINDS[kind], name = LIST_NAME[kind], key = kind === 'csl' ? 16 : 32;
-  if (!list_differs(base, mine, kind)) return img;
   const body = size - 4;                                        // an entry without its links
   const at = (x, i) => x.subarray(addr(i), addr(i) + size);
   const label = (x, i) => { const r = at(x, i); return `${name} ${cp.text(r.subarray(key, key + 8)).trim()} ${cp.text(r.subarray(0, 16)).trim()}`.trimEnd(); };
   const call = (x, i) => cp.text(at(x, i).subarray(16, 24)).trimEnd();
   const same = (a, i, b, j) => cp.sameBytes(a, b, addr(i), addr(j), body);
   const out = Uint8Array.from(img);
-  const damaged = (() => { try { cp.chain(cur, kind); return false; } catch (e) { if (e instanceof CodeplugError) return true; throw e; } })();
-  // Where the write broke off is known from the radio's list. If the radio walks it the same way, nobody else changed it
-  let untouched = false;
-  if (cut) {
-    [base, untouched] = stopped(cut, cur, kind);                // what differs from it was changed on the radio
-    if (!untouched) unsure.push(name);
-    if (!damaged && (!list_differs(base, mine, kind) || (untouched && same_walk(cur, mine, kind)))) return img;
-  }
-  // The radio still holds the list as it was read, or as a write of these edits left it (every entry is an old or a new
-  // one, and the links do not fit together): all of mine
-  let whole = !list_differs(cur, base, kind) || !list_differs(cur, mine, kind) || (damaged && !(cut && walk(cur, kind))) || untouched;
-  for (let i = 0; whole && !untouched && i < n; i++) whole = [base, mine, ...cut ? [cut.base, cut.img] : []].some(x => cp.sameBytes(cur, x, addr(i), addr(i), body));
-
   let goal;
   try {
     goal = cp.chain(mine, kind);
@@ -276,56 +226,46 @@ function carry_list(base, mine, cur, img, kind, lost, over, unsure, cut, check) 
     if (far || far === 0) throw new CodeplugError(`The frequency of entry ${far} is out of range.`);
   } catch (e) {
     if (!(e instanceof CodeplugError)) throw e;
-    if (!(cut && whole)) { lost.push(`${name} (${e.message})`); return img; }        // (back to a list that was broken before: see read())
+    lost.push(`${name} (${e.message})`); return img;
   }
-  if (whole) {
-    if (cut && !untouched) over.push(name);
-    list_copy(out, mine, kind);
-    return out;
-  }
+  if (!list_differs(cur, base, kind) || !list_differs(cur, mine, kind)) { list_copy(out, mine, kind); return out; }
 
   // Someone edited the list on the radio meanwhile: entry by entry
-  let order = damaged ? cut && walk(cur, kind) : cp.chain(cur, kind);
-  if (!order) { lost.push(`${name}: all changes (the radio's list is damaged)`); return img; }
-  const adrift = new Set();                                     // entries that write had taken out or not linked in yet: nobody deleted them
-  if (damaged) {
-    order = order.filter(i => used(at(cur, i)));
-    for (let i = 0; i < n; i++) if (!order.includes(i) && used(at(cur, i))) { out.set(free, addr(i)); adrift.add(i); }
+  let order;
+  try { order = cp.chain(cur, kind); } catch (e) {
+    if (!(e instanceof CodeplugError)) throw e;
+    lost.push(`${name}: all changes (the radio's list is damaged)`); return img;
   }
-  const was = (walk(base, kind) || []).filter(i => used(at(base, i)) && !adrift.has(i));
+  const was = (walk(base, kind) || []).filter(i => used(at(base, i)));
   const taken = (i, c) => kind === 'csl' && order.some(j => j !== i && call(out, j) === c);
   const old = new Set(was), now = new Set(goal);
-  // where entry i is now: the radio may have put another one in its place, and it in another
-  const there = order, place = i => same(cur, i, base, i) ? i : there.find(j => !(old.has(j) && same(cur, j, base, j)) && same(cur, j, base, i)) ?? i;
   for (const i of was) {
     if (now.has(i)) continue;
-    const p = place(i);
-    if (!order.includes(p)) continue;                           // deleted there too
-    if (cut && !used(at(cut.base, i)) && !same(cur, p, base, i)) continue;      // not the one that write added
-    if (!same(cur, p, base, i)) { lost.push(`delete ${label(base, i)}`); continue; }
-    out.set(free, addr(p)); order = order.filter(j => j !== p);
+    if (!order.includes(i)) continue;                           // deleted there too
+    if (!same(cur, i, base, i)) { lost.push(`delete ${label(base, i)}`); continue; }
+    out.set(free, addr(i)); order = order.filter(j => j !== i);
   }
   for (const i of goal) {
     if (!old.has(i) || same(base, i, mine, i)) continue;
-    const p = place(i);
-    if (!order.includes(p) || !(same(cur, p, base, i) || same(cur, p, mine, i)) || taken(p, call(mine, i))) { lost.push(`change ${label(mine, i)}`); continue; }
-    out.set(at(mine, i).subarray(0, body), addr(p));
+    if (!order.includes(i) || !(same(cur, i, base, i) || same(cur, i, mine, i)) || taken(i, call(mine, i))) { lost.push(`change ${label(mine, i)}`); continue; }
+    put(out, mine, addr(i), body);
   }
-  const theirs = new Set(was.map(place)), last = goal.findLastIndex(i => old.has(i)), put_at = new Map(was.map(i => [i, place(i)]));
+  const place = new Map(was.map(i => [i, i])), last = goal.findLastIndex(i => old.has(i));     // the entries here: where they are there
   for (const [g, i] of goal.entries()) {
     if (old.has(i)) continue;
-    const twin = order.find(j => !theirs.has(j) && same(out, j, mine, i));
-    if (twin !== undefined) { theirs.add(twin); put_at.set(i, twin); continue; }       // added there too
+    const twin = order.find(j => ![...place.values()].includes(j) && same(out, j, mine, i));
+    if (twin !== undefined) { place.set(i, twin); continue; }       // added there too
     let j = order.includes(i) ? 0 : i;
     while (j < n && order.includes(j)) j++;
     if (j >= n || taken(-1, call(mine, i))) { lost.push(`add ${label(mine, i)}`); continue; }
-    out.set(at(mine, i), addr(j)); theirs.add(j); put_at.set(i, j);
-    // behind the entry it follows here; at the end if it is among the last here
-    const p = g ? order.indexOf(put_at.get(goal[g - 1])) : -1;
-    if (g > last || (g && p < 0)) order.push(j); else order.splice(p + 1, 0, j);
+    out.set(at(mine, i), addr(j)); place.set(i, j);
+    // behind the nearest entry before it here that is still there; at the end if it is among the last here
+    let p = -1;
+    for (let q = g - 1; q >= 0 && p < 0; q--) p = order.indexOf(place.get(goal[q]));
+    if (g > last) order.push(j); else order.splice(p + 1, 0, j);
   }
   const kept = a => a.filter(i => old.has(i) && now.has(i)).join();
-  const here = goal.filter(i => old.has(i)).map(place).filter(i => order.includes(i)), among = new Set(here);
+  const here = goal.filter(i => old.has(i) && order.includes(i)), among = new Set(here);
   if (kept(was) !== kept(goal) && here.join() !== order.filter(i => among.has(i)).join()) lost.push(`${name}: the new order`);
   cp._relink(out, kind, order);
   return out;

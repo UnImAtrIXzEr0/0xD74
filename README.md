@@ -649,7 +649,8 @@ edits, of every kind. If the radio changed the same thing meanwhile, or an edit 
 The repeater and callsign lists are linked lists; the radio shows no repeaters, or erases the callsign list, if their
 links run in a loop or out of the list. The editor checks both before every write and refuses to write lists the radio would reject.
 It writes them in an order that keeps them readable after every block. If a write breaks off (cable, battery), at most the
-entry being moved is missing for the time being: with the page still open, read again, and write again to finish. Otherwise
+entry being moved is missing for the time being: with the page still open, read again, and write again to finish. A list that the write
+touched then counts as it is in the page: what you changed in it on the radio since shows up in the list of changes. Otherwise
 restore the backup.
 
 **Restoring a backup.** Read the radio, then choose **Backups** and **Restore**, or **Restore from a file** for a codeplug you

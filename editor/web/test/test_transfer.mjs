@@ -97,7 +97,7 @@ test('a write cut off after any block leaves lists the radio can read, and is fi
     for (const mem of states(img, want)) {
       const what = `${name}, block ${++k}`; n++;
       safe(mem, img, want, what);
-      const c = carry(img, want, mem, { cut: { base: img, img: want } });
+      const c = carry(img, want, mem, { whole: true });
       assert.deepEqual([c.lost, c.over], [[], []], what); assert.ok(eq(c.img, want), what);
       if (n % 5 === 0 && !eq(mem, want)) for (const m2 of states(mem, want)) safe(m2, mem, want, what + ', finishing');
       if (n % 7 === 0 && !eq(mem, img)) for (const m2 of states(mem, carry(mem, img, mem).img)) safe(m2, mem, img, what + ', going back');
@@ -363,15 +363,15 @@ test('the radio changed a list after a write that broke off', async () => {
   const want = start().st.img, total = steps(img, want).length; assert.ok(total >= 5);
   for (let at = 1; at <= total; at++) for (const [name, op] of Object.entries(ops)) {
     const b = start(), what = `cut before ${at}, ${name}`; b.next = { kind: 'cable before', at }; await b.go('/api/write');
-    b.mem = op(radio(b.mem)); const j = await b.go('/api/read', { keep: true }), got = calls(b.st.img); cp.check(b.st.img);
-    assert.ok(!/yours replaces|Not taken over/.test(j.note) && !!j.warn === /callsign list changed on the radio after/.test(j.note), what + j.note);
-    if (name === 'move') assert.equal(got[0], 'REF002AL', what);
-    assert.ok(got.includes('REF077AL') === (name === 'add') && got.includes('REF099AL') === (name === 'rename') && got.includes('REF010AL') === (name !== 'delete'), what + got);
-    assert.ok(cp.callsign(b.st.img, 7).name === 'seven' && got.includes('DCS001AL') && !got.includes('REF005AL'), what + got);
-    if (b.st.changes().length) assert.equal((await b.go('/api/write')).error, '', what);
-    // the page's edits undone: theirs alone is left
+    b.mem = op(radio(b.mem)); const j = await b.go('/api/read', { keep: true }); cp.check(b.st.img);
+    assert.ok(!j.warn && /The callsign list in the page replaces the radio's/.test(j.note), what + j.note);
+    // the page's list as a whole; what the radio changed is not merged, but in the list of changes
+    assert.ok(!list_differs(b.st.img, want, 'csl'), what);
+    const label = b.st.changes().map(x => x.label + x.was + x.kind).join(); assert.match(label, { move: /callsign list/, add: /REF077AL/, rename: /REF009AL|REF099AL/, delete: /REF010AL/ }[name], what);
+    assert.equal((await b.go('/api/write')).error, '', what); assert.ok(alike(b.mem, want));
+    // the page's edits undone: the list as it was before the write
     const c = start(); c.next = { kind: 'cable before', at }; await c.go('/api/write'); P(c, '/api/revert', {}); c.mem = op(radio(c.mem));
-    await c.go('/api/read', { keep: true }); assert.deepEqual([...calls(c.st.img)].sort(), [...calls(op(img))].sort(), what);
+    await c.go('/api/read', { keep: true }); assert.ok(!list_differs(c.st.img, img, 'csl'), what);
   }
 });
 
@@ -388,10 +388,10 @@ test('edits that break off, whatever the radio does with what is not linked in',
     return out;
   };
   for (const kind of ['csl', 'rpt']) for (const [i, d] of [[13, -1], [13, -9], [0, 1], [0, 9], [6, 3], [12, 1]]) {
-    const want = cp.list_move(img, kind, i, d), cut = { base: img, img: want };
+    const want = cp.list_move(img, kind, i, d);
     for (const mem of states(img, want)) for (const how of [0, 1, 2]) {
-      const cur = power(mem, how), undo = carry(want, img, cur, { cut }), redo = carry(img, want, undo.img), what = `${kind} ${i} ${d} ${how}`;
-      assert.deepEqual([undo.unsure, undo.lost, undo.over, redo.lost, redo.over], [[], [], [], [], []], what);
+      const cur = power(mem, how), undo = carry(want, img, cur, { whole: true }), redo = carry(img, want, undo.img), what = `${kind} ${i} ${d} ${how}`;
+      assert.deepEqual([undo.lost, undo.over, redo.lost, redo.over], [[], [], [], []], what);
       assert.deepEqual([cp.chain(undo.img, kind), cp.chain(redo.img, kind)], [cp.chain(img, kind), cp.chain(want, kind)], what);
     }
   }
@@ -399,34 +399,26 @@ test('edits that break off, whatever the radio does with what is not linked in',
   const walked = (x, kind) => { const [addr, , size] = cp.KINDS[kind]; return cp.chain(x, kind).map(i => hex(x.slice(addr(i), addr(i) + size - 4))); };
   for (const e of [0, 1, 8, 12, 14, 15]) for (const kind of ['csl', 'rpt']) for (const what of e ? ['add', 'delete first', 'delete last'] : ['add']) {
     const img = radioImage(e), add = (x, name) => (kind === 'csl' ? csl : rpt)(x, 99, name);
-    const want = what === 'add' ? add(img, 'new') : cp.list_delete(img, kind, what === 'delete last' ? e - 1 : 0), cut = { base: img, img: want };
+    const want = what === 'add' ? add(img, 'new') : cp.list_delete(img, kind, what === 'delete last' ? e - 1 : 0);
     const goals = what === 'add' ? [img, want, add(img, 'renamed')] : [img, want];
     for (const mem of states(img, want)) for (const how of [0, 1, 2]) for (const goal of goals) {
-      const undo = carry(want, img, power(mem, how), { cut }), c = carry(img, goal, undo.img), t = `${kind} ${e} ${what} ${how}`;
-      assert.deepEqual([undo.unsure, undo.lost, undo.over, c.lost, c.over], [[], [], [], [], []], t); cp.check(c.img);
+      const undo = carry(want, img, power(mem, how), { whole: true }), c = carry(img, goal, undo.img), t = `${kind} ${e} ${what} ${how}`;
+      assert.deepEqual([undo.lost, undo.over, c.lost, c.over], [[], [], [], []], t); cp.check(c.img);
       assert.deepEqual(walked(c.img, kind), walked(goal, kind), t);
     }
-  }
-  // an entry is out of the list for the moment, and another is renamed on the radio: it is not taken for deleted
-  let x = img; for (const i of [1, 2, 3]) x = cp.set_callsign(x, i, { ...cp.callsign(x, i), name: 'page' });
-  for (let k = 0; k < 3; k++) x = cp.list_move(x, 'csl', 7, -1);
-  for (const mem of states(img, x)) for (const how of [0, 1]) {
-    const cur = power(mem, how), a = cp.csl_addr(12); cur.set([88, 88], a);
-    const undo = carry(x, img, cur, { cut: { base: img, img: x } }), c = carry(img, x, undo.img); cp.check(c.img);
-    assert.ok(cp.chain(c.img, 'csl').length === 14 && cp.callsign(c.img, 7) && cp.callsign(c.img, 12).name.startsWith('XX'));
   }
 });
 
 test('an entry added in the middle stays there, and a copy is added', () => {
+  // the entry before it is gone there: behind the next one before that, here the start
+  const four = radioImage(4); let x = cp.set_callsign(cp.list_move(four, 'csl', 1, -1), null, { name: 'x', call: 'DCS001AL', comment: '' });
+  for (let k = 0; k < 3; k++) x = cp.list_move(x, 'csl', 4, -1);
+  assert.deepEqual(cp.chain(x, 'csl'), [1, 4, 0, 2, 3]); const y = carry(four, x, cp.list_delete(four, 'csl', 1)); cp.check(y.img);
+  assert.deepEqual(cp.chain(y.img, 'csl').map(i => cp.callsign(y.img, i).call), ['DCS001AL', 'REF000AL', 'REF002AL', 'REF003AL']); assert.deepEqual(y.lost, []);
   const img = radioImage(), theirs = cp.set_repeater(cp.set_callsign(img, 9, { name: 'theirs', call: 'REF099AL', comment: '' }), 9, { ...cp.repeater(img, 9), freq: '439.4', name: 'theirs' });
   const added = cp.set_callsign(img, null, { name: 'x', call: 'DCS001AL', comment: '' }), mine = cp.list_move(added, 'csl', 14, -6);
   let c = carry(img, mine, theirs); assert.deepEqual(c.lost, []); assert.deepEqual(cp.chain(c.img, 'csl'), cp.chain(mine, 'csl'));
   c = carry(img, cp.set_repeater(img, null, { ...cp.repeater(img, 3), freq: '439.4' }), theirs); assert.deepEqual(c.lost, []); assert.equal(cp.chain(c.img, 'rpt').length, 15);
-});
-
-test('only an entry added, and the radio adds one in the same place', () => {
-  const img = radioImage(), want = cp.set_callsign(img, null, { name: 'x', call: 'DCS001AL', comment: '' }), cut = { base: img, img: want };
-  const theirs = csl(img, 77), undo = carry(want, img, theirs, { cut }); assert.deepEqual([undo.lost, undo.over, undo.unsure], [[], [], ['callsign list']]); assert.ok(eq(undo.img, theirs));
 });
 
 test('a list that was broken before a write that broke off', async () => {

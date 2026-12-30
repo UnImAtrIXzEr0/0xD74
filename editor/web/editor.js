@@ -3,7 +3,7 @@
 import * as cp from './codeplug.js';
 import { CodeplugError } from './codeplug.js';
 import { Programming, Radio, RadioError, SerialLink, Stale, USB_FILTER } from './radio.js';
-import { carry, list_blocks, list_copy, list_differs, other_radio, steps, walk } from './transfer.js';
+import { carry, list_blocks, list_copy, list_differs, LIST_NAME, other_radio, steps, walk } from './transfer.js';
 
 export const MIRROR = 0xC0C00000;
 export const BLOCK = 100;
@@ -283,9 +283,10 @@ export class State {
         this.job.done = len / cp.IMAGE_SIZE;
       }
       const edited = this.img !== null && !cp.sameBytes(this.base, this.img), cut = keep ? this.cut : null;
-      // what a write that broke off left on the radio is taken back first, then the edits as they are now go on top: an
-      // edit that was undone or changed since then does not stay on the radio unseen
-      const undo = cut ? carry(cut.img, cut.base, img, { cut }) : { img, over: [], lost: [], unsure: [] };
+      // What a write that broke off touched is set back to what it was before, then the edits as they are now go on top.
+      // Nobody has to know how far it got: an edit undone or changed since does not stay on the radio unseen, a list it
+      // touched becomes the page's as a whole, and every difference from the radio is in the list of changes.
+      const undo = cut ? carry(cut.img, cut.base, img, { whole: true }) : { img, over: [], lost: [] };
       const c = keep && edited ? carry(this.base, this.img, undo.img) : { img: Uint8Array.from(undo.img), over: [], lost: [] };
       // a write on top of half a write: its lists may have been broken before. Unless the edits mend them they stay as they are
       let broken = false;
@@ -299,10 +300,8 @@ export class State {
         }
       }
       if (cut) {
-        const all = carry(cut.base, cut.img, img, { cut });              // (it may have broken off before the first or after the last block)
-        const known = x => !undo.unsure.some(k => x.startsWith(k));
-        undo.lost = undo.lost.filter(known); undo.over = undo.over.filter(known);        // (named as a whole instead)
-        if (undo.lost.length > 0 || undo.unsure.length > 0 || !cp.sameBytes(undo.img, img)) this.unfinished = all.lost.length > 0 || !cp.sameBytes(all.img, img);       // (else nothing was stored: as it was)
+        const all = carry(cut.base, cut.img, img, { whole: true });              // (it may have broken off before the first or after the last block)
+        if (undo.lost.length > 0 || !cp.sameBytes(undo.img, img)) this.unfinished = all.lost.length > 0 || !cp.sameBytes(all.img, img);       // (else nothing was stored: as it was)
         if (cp.menu_value(c.img, cp.MENU_BY_ID.get('654')) !== 1) undo.lost = undo.lost.filter(x => !x.startsWith('654 '));       // off: no interval to miss
       }
       this.load(img, 'Radio, read ' + stamp('%H:%M'), true);
@@ -310,12 +309,13 @@ export class State {
       this.img = c.img; this.cut = null;
       if (cut || (keep && edited)) {
         const lost = [...new Set([...undo.lost, ...c.lost])], over = [...new Set([...undo.over, ...c.over])], none = cp.sameBytes(c.img, img);
+        const lists = cut ? Object.keys(cp.KINDS).filter(k => list_differs(cut.base, cut.img, k) && list_differs(c.img, img, k)).map(k => LIST_NAME[k]) : [];
         this.job.note = 'Radio read again. ' + (edited
           ? !none ? 'Your changes are kept: check them, then write.' : lost.length ? 'There is nothing to write.' : 'It already holds all your changes.'
-          : none ? lost.length || undo.unsure.length ? 'There is nothing to write.' : 'It holds nothing of the write that broke off.' : 'The changes listed take back what the write that broke off left' + (broken ? '.' : ': write them.')) + told({ over, lost }) +
-          (undo.unsure.length ? ` The ${undo.unsure.join(' and the ')} changed on the radio after the write that broke off: look through ${undo.unsure.length > 1 ? 'them' : 'it'} before you write.` : '') +
+          : none ? lost.length ? 'There is nothing to write.' : 'It holds nothing of the write that broke off.' : 'The changes listed take back what the write that broke off left' + (broken ? '.' : ': write them.')) + told({ over, lost }) +
+          (lists.length && !broken ? ` The ${lists.join(' and the ')} in the page ${lists.length > 1 ? 'replace' : 'replaces'} the radio's: if you changed ${lists.length > 1 ? 'one' : 'it'} on the radio since, see the changes listed.` : '') +
           (broken ? ' Restore a backup to repair the list: nothing in the lists can be written before.' : '');
-        this.job.warn = lost.length > 0 || undo.unsure.length > 0;
+        this.job.warn = lost.length > 0;
       }
     } catch (e) {
       if (known(e)) this.job = { state: 'idle', done: 0, error: e.message };
@@ -389,7 +389,8 @@ export class State {
       for (const i of [...new Set([...old.keys(), ...nw.keys()])].sort((a, b) => a - b)) {
         if (!old.has(i) || !nw.has(i) || !deepEqual(old.get(i), nw.get(i))) {
           const k = !old.has(i) ? 'Add' : !nw.has(i) ? 'Delete' : 'Change';
-          out.push({ section: kind, n: i, kind: k, label: `${title} ${show(nw.get(i) || old.get(i))}`, was: '' });
+          out.push({ section: kind, n: i, kind: k, label: `${title} ${show(nw.get(i) || old.get(i))}`,
+            was: k === 'Change' && show(old.get(i)) !== show(nw.get(i)) ? show(old.get(i)) : '' });
         }
       }
       if (!deepEqual(lo.filter(r => nw.has(r.i)).map(r => r.i), ln.filter(r => old.has(r.i)).map(r => r.i)))
