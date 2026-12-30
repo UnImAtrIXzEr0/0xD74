@@ -43,7 +43,8 @@ This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f5. Not tested on a r
   the adjacent channel gets less of it.
 - **Deviation of DMR, YSF, NXDN, M17 and P25:** it was 3.7 % too high, NXDN 7.8 %. Measured on a radio with Kenwood's firmware, D-STAR has
   its nominal 1200 Hz; our modes are set from it and now computed to their nominal values. In the first 40 ms of a transmission it was
-  about 9 % too low, then it jumped. D-STAR, FM and the radio's adjustment are untouched. Our modes are not measured on the air yet.
+  about 9 % too low, then it jumped. D-STAR, FM and the radio's adjustment are untouched. Measured
+  afterwards on the same radio, one transmission each: DMR, YSF, M17 and P25 2.1 to 2.3 % low, NXDN 1.1 % low.
 - **Dropout after your own digital call:** 15 seconds after it, and at every multiple of that, a digital call being received was
   interrupted for almost half a second.
 - **MMDVM terminal and hotspot mode (997):** when the hotspot program stopped or lost its connection in the middle of a call, band A
