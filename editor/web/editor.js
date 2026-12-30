@@ -285,21 +285,23 @@ export class State {
       const edited = this.img !== null && !cp.sameBytes(this.base, this.img), cut = keep ? this.cut : null;
       // what a write that broke off left on the radio is taken back first, then the edits as they are now go on top: an
       // edit that was undone or changed since then does not stay on the radio unseen
-      const undo = cut ? carry(cut.img, cut.base, img, { cut: true }) : { img, over: [], lost: [] };
-      const c = keep && edited ? carry(this.base, this.img, undo.img) : { img: undo.img, over: [], lost: [] };
+      const undo = cut ? carry(cut.img, cut.base, img, { cut }) : { img, over: [], lost: [] };
+      const c = keep && edited ? carry(this.base, this.img, undo.img) : { img: Uint8Array.from(undo.img), over: [], lost: [] };
       // a write on top of half a write: its lists may have been broken before. Unless the edits mend them they stay as they are
+      let broken = false;
       if (cut) for (const kind of Object.keys(cp.KINDS)) {
         try { cp.chain(c.img, kind); } catch (e) {
           if (!(e instanceof CodeplugError)) throw e;
+          broken = true;
           if (!list_differs(c.img, img, kind)) continue;
           list_copy(c.img, img, kind);
           c.lost.push(e.message.replace(/^The (.*) (links|has) .*$/, '$1') + ' (it was broken before that write)');
         }
       }
       if (cut) {
-        const all = carry(cut.base, cut.img, img, { cut: true });              // (it may have broken off before the first or after the last block)
-        if (undo.lost.length > 0) this.unfinished = true;
-        else if (!cp.sameBytes(undo.img, img)) this.unfinished = !cp.sameBytes(all.img, img);          // (nothing stored: as it was)
+        const all = carry(cut.base, cut.img, img, { cut });              // (it may have broken off before the first or after the last block)
+        if (undo.lost.length > 0 || !cp.sameBytes(undo.img, img)) this.unfinished = all.lost.length > 0 || !cp.sameBytes(all.img, img);       // (else nothing was stored: as it was)
+        if (cp.menu_value(c.img, cp.MENU_BY_ID.get('654')) !== 1) undo.lost = undo.lost.filter(x => !x.startsWith('654 '));       // off: no interval to miss
       }
       this.load(img, 'Radio, read ' + stamp('%H:%M'), true);
       this.job = { state: 'idle', done: 1, error: '', note: '' };
@@ -308,7 +310,8 @@ export class State {
         const lost = [...new Set([...undo.lost, ...c.lost])], over = [...new Set([...undo.over, ...c.over])], none = cp.sameBytes(c.img, img);
         this.job.note = 'Radio read again. ' + (edited
           ? !none ? 'Your changes are kept: check them, then write.' : lost.length ? 'There is nothing to write.' : 'It already holds all your changes.'
-          : none ? 'It holds nothing of the write that broke off.' : 'The changes listed take back what the write that broke off left: write them.') + told({ over, lost });
+          : none ? lost.length ? 'There is nothing to write.' : 'It holds nothing of the write that broke off.' : 'The changes listed take back what the write that broke off left' + (broken ? '.' : ': write them.')) + told({ over, lost }) +
+          (broken ? ' Restore a backup to repair the list: nothing in the lists can be written before.' : '');
         this.job.warn = lost.length > 0;
       }
     } catch (e) {
@@ -322,7 +325,7 @@ export class State {
   /** put a backup's data over what the radio holds, as edits: they are listed, checked and written like any others.
    * Unsaved edits are replaced. */
   restore(bytes) {
-    this.busy();
+    if (this.job.state !== 'idle') this.busy();
     if (!this.from_radio) throw new CodeplugError('Read the radio first. A backup is compared with what the radio holds, and only the differences are written.');
     if (this.cut) throw new CodeplugError('The last write broke off, so the radio no longer holds what was read. Read it again, then restore the backup.');
     cp.decode(bytes);

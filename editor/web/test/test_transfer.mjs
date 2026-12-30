@@ -97,7 +97,7 @@ test('a write cut off after any block leaves lists the radio can read, and is fi
     for (const mem of states(img, want)) {
       const what = `${name}, block ${++k}`; n++;
       safe(mem, img, want, what);
-      const c = carry(img, want, mem, { cut: true });
+      const c = carry(img, want, mem, { cut: { base: img, img: want } });
       assert.deepEqual([c.lost, c.over], [[], []], what); assert.ok(eq(c.img, want), what);
       if (n % 5 === 0 && !eq(mem, want)) for (const m2 of states(mem, want)) safe(m2, mem, want, what + ', finishing');
       if (n % 7 === 0 && !eq(mem, img)) for (const m2 of states(mem, carry(mem, img, mem).img)) safe(m2, mem, img, what + ', going back');
@@ -276,7 +276,7 @@ test('a list edited on the radio meanwhile is noticed, wherever', async () => {
 
 test('restore', async () => {
   const old = radioImage(), b = bench(old), r = rng(3);
-  assert.throws(() => b.st.post('/api/restore', old), /Wait until|Read the radio first/);
+  assert.throws(() => b.st.post('/api/restore', old), /Read the radio first/);
   b.st.post('/api/open', old.slice().buffer); assert.throws(() => b.st.post('/api/restore', old), /Read the radio first/);
   const now = bench(old); await now.go('/api/read'); everything(now.st);
   b.mem = Uint8Array.from(now.st.img);
@@ -350,7 +350,80 @@ for (const part of [0, 1]) test(`a second write that breaks off as well (${part 
   for (let i = 0; i < pairs.length; i += 24) await Promise.all(pairs.slice(i, i + 24).map(p => one(...p)));
 });
 
+test('the radio changed a list after a write that broke off', async () => {
+  const img = radioImage(), P = (b, p, o) => b.st.post(p, JSON.stringify(o)), calls = x => cp.chain(x, 'csl').map(i => cp.callsign(x, i).call);
+  // the list as the radio has it after power-on: what is not linked in is gone
+  const radio = mem => { const out = Uint8Array.from(mem); for (const kind of ['csl', 'rpt']) { const o = boot(mem, kind), [addr, n, , , used, free] = cp.KINDS[kind];
+    for (let i = 0; i < n; i++) if (!o.includes(i) && used(out.subarray(addr(i), addr(i) + 64))) out.set(free, addr(i)); cp._relink(out, kind, o); } return out; };
+  const page = b => { P(b, '/api/callsign', { i: 7, form: { name: 'seven', call: 'REF007AL', comment: '' } });
+    P(b, '/api/callsign', { i: null, form: { name: 'x', call: 'DCS001AL', comment: '' } }); P(b, '/api/dlist', { kind: 'csl', op: 'delete', i: 5 }); };
+  const start = () => { const b = bench(img, true); b.st.load(img, 'Radio', true); page(b); return b; };
+  const ops = { move: x => cp.list_move(cp.list_move(x, 'csl', 2, -1), 'csl', 2, -1), add: x => csl(x, 77),
+    rename: x => cp.set_callsign(x, 9, { name: 'theirs', call: 'REF099AL', comment: '' }), delete: x => cp.list_delete(x, 'csl', 10) };
+  const want = start().st.img, total = steps(img, want).length; assert.ok(total >= 5);
+  for (let at = 1; at <= total; at++) for (const [name, op] of Object.entries(ops)) {
+    const b = start(), what = `cut before ${at}, ${name}`; b.next = { kind: 'cable before', at }; await b.go('/api/write');
+    b.mem = op(radio(b.mem)); const j = await b.go('/api/read', { keep: true }), got = calls(b.st.img); cp.check(b.st.img);
+    assert.ok(!j.warn && !/yours replaces/.test(j.note), what + j.note);
+    if (name === 'move') assert.equal(got[0], 'REF002AL', what);
+    assert.ok(got.includes('REF077AL') === (name === 'add') && got.includes('REF099AL') === (name === 'rename') && got.includes('REF010AL') === (name !== 'delete'), what + got);
+    assert.ok(cp.callsign(b.st.img, 7).name === 'seven' && got.includes('DCS001AL') && !got.includes('REF005AL'), what + got);
+    if (b.st.changes().length) assert.equal((await b.go('/api/write')).error, '', what);
+    // the page's edits undone: theirs alone is left
+    const c = start(); c.next = { kind: 'cable before', at }; await c.go('/api/write'); P(c, '/api/revert', {}); c.mem = op(radio(c.mem));
+    await c.go('/api/read', { keep: true }); assert.deepEqual([...calls(c.st.img)].sort(), [...calls(op(img))].sort(), what);
+  }
+});
+
+test('only an entry added, and the radio adds one in the same place', () => {
+  const img = radioImage(), want = cp.set_callsign(img, null, { name: 'x', call: 'DCS001AL', comment: '' }), cut = { base: img, img: want };
+  const theirs = csl(img, 77), undo = carry(want, img, theirs, { cut }); assert.deepEqual([undo.lost, undo.over], [[], []]); assert.ok(eq(undo.img, theirs));
+});
+
+test('a list that was broken before a write that broke off', async () => {
+  const good = radioImage(), bad = Uint8Array.from(good); bad[cp.csl_addr(5) + 62] = 2; bad[cp.csl_addr(5) + 63] = 0;
+  const total = steps(bad, good).length; assert.ok(total > 3);
+  for (let at = 1; at <= total; at++) {
+    const b = bench(bad, true); b.st.load(bad, 'Radio', true); b.st.post('/api/restore', good);
+    b.next = { kind: 'cable before', at }; await b.go('/api/write'); b.st.post('/api/revert', '{}');
+    const cut = Uint8Array.from(b.mem), j = await b.go('/api/read', { keep: true });
+    assert.equal(b.st.unfinished, !eq(cut, bad), String(at));
+    if (at === 1) { assert.match(j.note, /holds nothing of the write.*Restore a backup to repair/); continue; }
+    if (list_differs(cut, bad, 'csl')) assert.match(j.note, /There is nothing to write\. Not taken over: callsign list \(it was broken.*Restore a backup/);
+    b.st.post('/api/restore', good); assert.equal((await b.go('/api/write')).error, ''); assert.ok(alike(b.mem, good));
+  }
+});
+
+test('the interval of 654 is named only when it is missing', async () => {
+  const img = cp.set_menu(radioImage(), '654', 1); cp._put_pair(img, 0x1780, cp.pair(img, 0x1780) | 3 << 6);
+  assert.equal(cp.menu_value(img, cp.MENU_BY_ID.get('654')), 1);
+  const go = async undo => { const b = bench(img, true); b.st.load(img, 'Radio', true); b.st.post('/api/setting', '{"id": "654", "value": 0}');
+    b.next = { kind: 'cable after', at: 1 }; await b.go('/api/write'); if (undo) b.st.post('/api/revert', '{}'); return [b, await b.go('/api/read', { keep: true })]; };
+  let [b, j] = await go(false); assert.ok(!j.warn && /already holds all/.test(j.note) && !b.st.unfinished, j.note);
+  [b, j] = await go(true); assert.match(j.note, /654 Position TX: its interval/);
+  b = bench(radioImage(), true); b.st.load(radioImage(), 'Radio', true); assert.match(b.st.post('/api/restore', img).note, /654 Position TX: its interval/);
+});
+
+test('callsigns twice, a damaged list, odd channels', () => {
+  const img = radioImage(), call = (x, i, c, name = 'n') => cp.set_callsign(x, i, { name, call: c, comment: '' });
+  let c = carry(img, call(img, 7, 'XRF001AL'), csl(call(img, 9, 'XRF001AL'), 88)); cp.check(c.img); assert.deepEqual(c.lost, ['change callsign list XRF001AL n']);
+  c = carry(img, call(img, null, 'XRF001AL'), call(img, 9, 'XRF001AL', 'other')); cp.check(c.img); assert.deepEqual(c.lost, ['add callsign list XRF001AL n']);
+  const twice = Uint8Array.from(img); twice.set(img.subarray(cp.csl_addr(3) + 16, cp.csl_addr(3) + 24), cp.csl_addr(4) + 16);
+  assert.match(carry(img, twice, img, { check: true }).lost[0], /callsign twice/);
+  const hurt = csl(img, 90); hurt[cp.csl_addr(5) + 62] = 2; hurt[cp.csl_addr(5) + 63] = 0;
+  assert.match(carry(img, call(img, 7, 'XRF001AL'), hurt).lost[0], /all changes \(the radio's list is damaged\)/);
+  const o = cp.RECORDS + 40, name = cp.parts(1).map(x => x[0]).find(p => p !== o && p !== cp.FLAGS + 4);
+  for (const [what, p, v] of [['name', name, 0xE4], ['step', o + 8, 0xF0], ['split', o + 10, 4]]) {      // split: transmits on the offset, 0 Hz or none
+    const odd = Uint8Array.from(img); odd[p] = v;
+    assert.deepEqual(carry(img, odd, img, { check: true }).lost, ['channel 001'], what);
+  }
+  const m = cp.MENU_BY_ID.get('401'), [p] = cp.menu_ranges(m)[0], raw = Uint8Array.from(img); raw[p] = 126;             // the radio's own odd value
+  assert.equal(carry(cp.set_menu(raw, '401', 1), raw, cp.set_menu(raw, '401', 1)).img[p], 126);
+});
+
 test('a renamed callsign is not there twice', () => {
+  const chained = cp.set_callsign(cp.set_callsign(radioImage(), 5, { name: 'a', call: 'XLX999AL', comment: '' }), 0, { name: 'b', call: 'REF005AL', comment: '' });
+  for (const mem of states(radioImage(), chained)) { const c = boot(mem, 'csl').map(i => cp.callsign(mem, i).call); assert.equal(new Set(c).size, c.length); }
   const img = radioImage(), want = cp.set_callsign(cp.set_callsign(img, 3, { name: 'was 3', call: 'XLX999AL', comment: '' }), null, { name: 'new', call: 'REF003AL', comment: '' });
   for (const mem of states(img, want)) { const c = boot(mem, 'csl').map(i => cp.callsign(mem, i).call); assert.equal(new Set(c).size, c.length); }
 });

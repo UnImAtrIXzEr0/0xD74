@@ -13,13 +13,14 @@ export function list_blocks(kind) {
   for (let i = 0; i < n; i++) out.add(blockOf(addr(i)));
   return [...out].sort((a, b) => a - b);
 }
-/** whether kind's entries, or its head and tail, differ */
+/** kind's entries, head and tail, from one codeplug to another */
 export function list_copy(to, from, kind) {
   const [addr, n, size, ht] = cp.KINDS[kind];
   put(to, from, ht, 4);
   for (let i = 0; i < n; i++) put(to, from, addr(i), size);
 }
 
+/** whether kind's entries, or its head and tail, differ */
 export function list_differs(a, b, kind) {
   const [addr, n, size, ht] = cp.KINDS[kind];
   if (!cp.sameBytes(a, b, ht, ht, 4)) return true;
@@ -59,7 +60,7 @@ function staying(chain, goal) {
  * but the one just being moved.
  *
  * In a list, first the links pass over the removed entries, then the entries that remain get their new data (so that no
- * callsign is there twice unless two entries swap theirs). Then each new or moved entry is taken out of the walk,
+ * callsign is there twice unless entries swap theirs). Then each new or moved entry is taken out of the walk,
  * written with its link to the next one, and only then linked in behind its new neighbour. What the walk does not look
  * at comes last: the previous links, the tail, the bytes of removed entries. A block holds three or four entries and
  * is written again when a later step needs another one of them. */
@@ -93,7 +94,12 @@ export function steps(held, want) {
     const wanted = new Set(goal), next = i => u16(work, i === undefined ? ht : addr(i) + size - 2);
     chain = chain.filter(i => wanted.has(i));
     for (let k = -1; k < chain.length; k++) if (next(chain[k]) !== (chain[k + 1] ?? 0xFFFF)) link(chain[k], chain[k + 1]);
-    for (const i of chain) set(addr(i), size - 4);
+    const call = (x, i) => kind === 'csl' ? cp.text(x.subarray(addr(i) + 16, addr(i) + 24)).trimEnd() : i;
+    for (let left = chain.filter(i => !cp.sameBytes(work, want, addr(i), addr(i), size - 4)); left.length;) {
+      const held = new Map(left.map(i => [call(work, i), i]));               // first one whose new callsign no other still has
+      const i = left.find(j => (held.get(call(want, j)) ?? j) === j) ?? left[0];
+      set(addr(i), size - 4); left = left.filter(j => j !== i);
+    }
     const stay = staying(chain, goal);
     goal.forEach((i, g) => {
       if (stay.has(i)) return;
@@ -120,12 +126,12 @@ function sound(img, n) {
 }
 
 /** the edits that led from base to mine, put on top of cur. Returns {img, over, lost}: over names what cur had changed
- * too (the edit replaces it), lost what could not be carried over. cut: cur was read after a write from base to mine, or
- * back, broke off. check: mine is a file from elsewhere, so its data must keep the editor's rules (restore: carry(radio,
+ * too (the edit replaces it), lost what could not be carried over. cut: {base, img} of a write that broke off before cur was
+ * read, and base and mine are its two ends. check: mine is a file from elsewhere, so its data must keep the editor's rules (restore: carry(radio,
  * backup, radio)); what only differs in bytes nobody sees stays as it is.
  * Only what the editor can edit is touched: never calibration, factory data, pairings, logs, or bits of a setting's
  * bytes that are not the setting's. */
-export function carry(base, mine, cur, { cut = false, check = false } = {}) {
+export function carry(base, mine, cur, { cut = null, check = false } = {}) {
   const over = [], lost = [];
   let img = Uint8Array.from(cur);
   const same = (a, b, ranges) => ranges.every(([p, k]) => cp.sameBytes(a, b, p, p, k));
@@ -195,12 +201,32 @@ export function carry(base, mine, cur, { cut = false, check = false } = {}) {
       });
     }
   }
-  for (const kind of Object.keys(cp.KINDS)) img = carry_list(base, mine, cur, img, kind, lost, cut, check);
+  for (const kind of Object.keys(cp.KINDS)) img = carry_list(base, mine, cur, img, kind, lost, over, cut, check);
   return { img, over, lost };
 }
 
+/** the state of the list kind, among those the write from cut.base to cut.img goes through, that cur is closest to */
+function stopped(cut, cur, kind) {
+  const [addr, n, size, ht] = cp.KINDS[kind], work = Uint8Array.from(cut.base), all = steps(cut.base, cut.img);
+  // counted in entries and links, not bytes: a changed name says as much as a new entry
+  const differ = (a, k) => cp.sameBytes(work, cur, a, a, k) ? 0 : 1;
+  const off = i => i < 0 ? differ(ht, 2) + differ(ht + 2, 2) : differ(addr(i), size - 4) + differ(addr(i) + size - 4, 2) + differ(addr(i) + size - 2, 2);
+  const far = Array.from({ length: n + 1 }, (_, i) => off(i - 1));                // [0]: head and tail
+  const there = new Map([[blockOf(ht), [-1]]]);                                    // the entries in each block
+  for (let i = 0; i < n; i++) { const b = blockOf(addr(i)); if (there.has(b)) there.get(b).push(i); else there.set(b, [i]); }
+  let sum = far.reduce((a, b) => a + b, 0), best = sum, at = 0;
+  all.forEach(([b, d], k) => {
+    work.set(d, b);
+    for (const i of there.get(b) || []) { const o = off(i); sum += o - far[i + 1]; far[i + 1] = o; }
+    if (sum < best) { best = sum; at = k + 1; }
+  });
+  const out = Uint8Array.from(cut.base);
+  for (const [b, d] of all.slice(0, at)) out.set(d, b);
+  return out;
+}
+
 /** one D-STAR list for carry(); img: cur with the edits so far */
-function carry_list(base, mine, cur, img, kind, lost, cut, check) {
+function carry_list(base, mine, cur, img, kind, lost, over, cut, check) {
   const [addr, n, size, ht, used, free] = cp.KINDS[kind], name = LIST_NAME[kind], key = kind === 'csl' ? 16 : 32;
   if (!list_differs(base, mine, kind)) return img;
   const body = size - 4;                                        // an entry without its links
@@ -209,11 +235,20 @@ function carry_list(base, mine, cur, img, kind, lost, cut, check) {
   const call = (x, i) => cp.text(at(x, i).subarray(16, 24)).trimEnd();
   const same = (a, i, b, j) => cp.sameBytes(a, b, addr(i), addr(j), body);
   const out = Uint8Array.from(img);
-  // The radio still holds the list as it was read, or a write of these edits was cut off (every entry is an old or a
-  // new one, and that is known, or the links do not fit together): all of mine
+  // Where the write broke off is known from the radio's list. If the radio walks it the same way, nobody else changed it
+  let untouched = false;
+  if (cut) {
+    const was = stopped(cut, cur, kind);
+    untouched = String(walk(was, kind)) === String(walk(cur, kind));
+    for (let i = 0; untouched && i < n; i++) untouched = same(was, i, cur, i);
+    base = was;                                                 // what differs from it was changed on the radio
+    if (!list_differs(base, mine, kind)) return img;
+  }
+  // The radio still holds the list as it was read, or as a write of these edits left it (every entry is an old or a new
+  // one, and the links do not fit together): all of mine
   const damaged = (() => { try { cp.chain(cur, kind); return false; } catch (e) { if (e instanceof CodeplugError) return true; throw e; } })();
-  let whole = !list_differs(cur, base, kind) || !list_differs(cur, mine, kind) || damaged || cut;
-  for (let i = 0; whole && i < n; i++) whole = [base, mine].some(x => cp.sameBytes(cur, x, addr(i), addr(i), body));
+  let whole = !list_differs(cur, base, kind) || !list_differs(cur, mine, kind) || damaged || untouched;
+  for (let i = 0; whole && i < n; i++) whole = [base, mine, ...cut ? [cut.base, cut.img] : []].some(x => cp.sameBytes(cur, x, addr(i), addr(i), body));
 
   let goal;
   try {
@@ -226,26 +261,36 @@ function carry_list(base, mine, cur, img, kind, lost, cut, check) {
     if (!(cut && whole)) { lost.push(`${name} (${e.message})`); return img; }        // (back to a list that was broken before: see read())
   }
   if (whole) {
+    if (cut && !untouched) over.push(name);
     list_copy(out, mine, kind);
     return out;
   }
 
   // Someone edited the list on the radio meanwhile: entry by entry
-  if (damaged) { lost.push(`${name}: all changes (the radio's list is damaged)`); return img; }
-  let order = cp.chain(cur, kind);
+  let order = damaged ? cut && walk(cur, kind) : cp.chain(cur, kind);
+  if (!order) { lost.push(`${name}: all changes (the radio's list is damaged)`); return img; }
+  if (damaged) {                                                // entries that write had not linked in yet: the radio does not show them
+    order = order.filter(i => used(at(cur, i)));
+    for (let i = 0; i < n; i++) if (!order.includes(i) && used(at(cur, i))) out.set(free, addr(i));
+  }
   const was = (walk(base, kind) || []).filter(i => used(at(base, i)));
   const taken = (i, c) => kind === 'csl' && order.some(j => j !== i && call(out, j) === c);
   const old = new Set(was), now = new Set(goal);
+  // where entry i is now: the radio may have put another one in its place, and it in another
+  const there = order, place = i => same(cur, i, base, i) ? i : there.find(j => !(old.has(j) && same(cur, j, base, j)) && same(cur, j, base, i)) ?? i;
   for (const i of was) {
     if (now.has(i)) continue;
-    if (!order.includes(i)) continue;                           // deleted there too
-    if (!same(cur, i, base, i)) { lost.push(`delete ${label(base, i)}`); continue; }
-    out.set(free, addr(i)); order = order.filter(j => j !== i);
+    const p = place(i);
+    if (!order.includes(p)) continue;                           // deleted there too
+    if (cut && !used(at(cut.base, i)) && !same(cur, p, base, i)) continue;      // not the one that write added
+    if (!same(cur, p, base, i)) { lost.push(`delete ${label(base, i)}`); continue; }
+    out.set(free, addr(p)); order = order.filter(j => j !== p);
   }
   for (const i of goal) {
     if (!old.has(i) || same(base, i, mine, i)) continue;
-    if (!order.includes(i) || !(same(cur, i, base, i) || same(cur, i, mine, i)) || taken(i, call(mine, i))) { lost.push(`change ${label(mine, i)}`); continue; }
-    put(out, mine, addr(i), body);
+    const p = place(i);
+    if (!order.includes(p) || !(same(cur, p, base, i) || same(cur, p, mine, i)) || taken(p, call(mine, i))) { lost.push(`change ${label(mine, i)}`); continue; }
+    out.set(at(mine, i).subarray(0, body), addr(p));
   }
   for (const i of goal) {
     if (old.has(i) || order.some(j => same(out, j, mine, i))) continue;       // (added there too)
