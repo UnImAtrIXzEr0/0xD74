@@ -41,7 +41,7 @@ developed as a project of its own.
 
 | Mode | Receive | Transmit | Voice codec |
 |---|---|---|---|
-| DMR (Tier II) | yes, caller ID + talkgroup names | yes (group / private call, TS1/TS2, color code) | AMBE+2 |
+| DMR (Tier II) | yes, caller ID + talkgroup names | hotspot and direct calls; [not on shared repeaters](#transmit-put-the-band-in-dv-mode-and-set-the-ur-call) (group / private call, TS1/TS2, color code) | AMBE+2 |
 | YSF / System Fusion (DN = V/D mode 2, VW = voice FR) | yes | yes (DG-ID; DN or VW, menu 653) | AMBE+2 (DN), IMBE (VW) |
 | NXDN48 | yes | yes (talk group / unit call, RAN) | AMBE+2 |
 | M17 | yes | yes | Codec2 3200 |
@@ -514,6 +514,11 @@ hotspot, and the call ends with the deny beep.
 menu **915 Beep Volume** high enough to hear (level 1 is easy to miss). With Beep off the walk still works, but
 silently: wait for the TX indicator before you talk. The display stays lit for the whole digital transmission.
 
+> **Do not transmit DMR on a shared two-slot repeater.** The D74 keeps its carrier on for the whole transmission, also during the
+> other timeslot, where a DMR radio has to switch its transmitter off (ETSI TS 102 361-1, 10.2.3.1.1). It can block whoever talks
+> there. The timing inside our own slot has only been set against a hotspot. Your own hotspot, as long as nobody else transmits
+> to it, and direct calls between radios are fine. So is listening to a repeater.
+
 For testing, use parrots (DMR 9990 private call, YSF parrot, NXDN TG 10, M17 echo, P25 TG 10) rather than live talkgroups.
 
 **P25.** Set UR to `P25` plus a talkgroup number, such as `P2510`, or name an FM memory channel `P25…` (receive only).
@@ -723,7 +728,7 @@ Tested with a duplex and a simplex MMDVM hotspot.
   talkgroup 10. Tested: BER 0.4% into an MMDVM duplex hotspot.
 - **POCSAG:** pages come from DAPNET through the hotspot, usually on 439.9875 MHz.
 - **Bit errors only while the charger is connected:** in a test on one radio, DMR calls sent with the charger connected had short blocks of bit errors, and
-  the display flickered at high power; on the battery alone both were gone. DMR switches the transmitter on and off about 17 times a second. If
+  the display flickered at high power; on the battery alone both were gone. If
   a hotspot shows a high BER, try it without the charger first.
 
 ## Install
