@@ -5,7 +5,7 @@ you update: see [Flash](README.md#flash).
 
 ## Unreleased
 
-This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f3. Not tested on a radio.
+This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f4. Not tested on a radio.
 
 ### Fixed
 - **A stray `0xE0` byte on the USB or Bluetooth port** no longer swallows CAT commands while menu 997 is Off.
@@ -15,6 +15,9 @@ This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f3. Not tested on a r
 - **M17:** encrypted calls and data are no longer played as noise. The display shows `M17 ENC` or `M17 DATA`.
 - **M17:** when the end of one call and the start of the next were both lost, the second one was shown under the first one's name.
 - **DMR:** caller and talkgroup are now read with bit errors too. With a TG filter, calls with a weak signal stayed silent.
+- **DMR:** with a TG filter on a repeater with both timeslots busy, the wanted call could stay silent for its first bursts when the
+  other slot fell quiet.
+- **DMR:** after an M17 call on the other band, old bursts were decoded from samples long overwritten: noise, or an old call's data.
 - **Text messages over DMR:** a received text of more than 160 characters lost its end without a sign; now it ends in `...`. Two long
   texts that differ only behind the cut are no longer taken for a repeat, so the second one is shown too.
 

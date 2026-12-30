@@ -1127,6 +1127,7 @@ COLD static int slot_other(int band, uint32_t t)    /* 1: t lies on the other sl
 /* DMR talkgroup filter (menu 651 "TG Filter", the band's UR call a group call "TGnnn"; 0 = monitor: all calls):
    each slot's last LC (header, embedded or terminator), kept while that slot is active; a voice burst plays only when
    its slot carries a group call to that TG (a late entry stays muted until the embedded LC, <= 720 ms) */
+#define SLOT_LC_BLOCKS (HOLD_BLOCKS + 60)   /* the embedded LC comes every 360 ms, give or take the wait for a free block: half a burst more */
 typedef struct { uint32_t t, blk, dst, src; int flco, so; } slot_lc_t;
 static slot_lc_t slot_lc[2][2];
 
@@ -1135,7 +1136,7 @@ COLD static slot_lc_t *slot_lc_find(int band, uint32_t t)
     int i;
     for (i = 0; i < 2; i++) {
         slot_lc_t *r = &slot_lc[band][i];
-        if (r->blk && blocks - r->blk <= HOLD_BLOCKS && same_slot(t, r->t)) return r;
+        if (r->blk && blocks - r->blk <= SLOT_LC_BLOCKS && same_slot(t, r->t)) return r;
     }
     return 0;
 }
