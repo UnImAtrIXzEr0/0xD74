@@ -8,7 +8,8 @@
  *         returns to receive, and band A hears the hotspot's downlink.
  *   KEY   the downlink answered (or another wake-up is due) and PTT is still held: inject a PTT *press*. The button's
  *         own release later passes the key flow's de-duplication, since its last state is our injected press.
- *   FAIL  no answer after the tries: release, if still transmitting.
+ *   FAIL  no answer after the tries, or the repeater is busy or has another colour code: release, if still transmitting.
+ *         A key-up that was refused at once (mmdvm.c term_tx_prep) comes here too, by way of DROP.
  *   TALK  our re-keyed call is on air (polled): after our drop the UI counts PTT as released, so it may not send the
  *         release when the user lets go; if the button is up for 200 ms and the radio still transmits, release.
  *

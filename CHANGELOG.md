@@ -10,6 +10,9 @@ This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f4. Not tested on a r
 ### Added
 - **Codeplug editor:** a backup can be put back, from the browser's list or from a file. It becomes a list of changes to look through before
   writing. Calibration, factory data and pairings are not touched.
+- **DMR, polite transmit:** on a repeater or duplex hotspot, PTT is refused with the deny beep while somebody talks on your timeslot,
+  while the repeater holds the slot for a call on another talkgroup, or when it has another color code. The carrier in the other timeslot
+  is not changed by this.
 
 ### Fixed
 - **A stray `0xE0` byte on the USB or Bluetooth port** no longer swallows CAT commands while menu 997 is Off.

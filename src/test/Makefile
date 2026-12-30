@@ -31,6 +31,10 @@ hook_sim: hook_sim.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../golay2
 chan_test: chan_test.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../golay24.c ../ysf_tx.c ../nxdn_rx.c ../nxdn_tx.c ../k5.c \
           ../pocsag_rx.c ../pocsag_tx.c ../m17_rx.c ../m17_tx.c ../m17.c ../p25_rx.c ../p25_tx.c ../arm/pos.c $(VOC) c2host.stamp
 	$(CC) $(CFLAGS) -DHOST -DPOS_HOST_TEST -I../codec2 -o $@ $(filter-out ../dsp/hook.c,$(filter %.c %.o,$^)) c2host/*.o -lm -Wl,-dead_strip
+# polite transmit on a DMR repeater (src/dsp/hook.c po_state and the walk): ./polite_test
+polite_test: polite_test.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../golay24.c ../ysf_tx.c ../nxdn_rx.c ../nxdn_tx.c ../k5.c \
+          ../pocsag_rx.c ../pocsag_tx.c ../m17_rx.c ../m17_tx.c ../m17.c ../p25_rx.c ../p25_tx.c ../arm/pos.c $(VOC) c2host.stamp
+	$(CC) $(CFLAGS) -DHOST -DWALK=1 -DPOS_HOST_TEST -I../codec2 -o $@ $(filter-out ../dsp/hook.c,$(filter %.c %.o,$^)) c2host/*.o -lm -Wl,-dead_strip
 # 15.4 s after our own transmission, when the DSP's counter comes round, a received call must go on (src/dsp/hook.c): ./tsc_test
 tsc_test: tsc_test.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../golay24.c ../ysf_tx.c ../nxdn_rx.c ../nxdn_tx.c ../k5.c \
           ../pocsag_rx.c ../pocsag_tx.c ../m17_rx.c ../m17_tx.c ../m17.c ../p25_rx.c ../p25_tx.c ../arm/pos.c $(VOC) c2host.stamp

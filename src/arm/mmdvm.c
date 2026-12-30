@@ -648,6 +648,10 @@ static uint8_t term_live;
 void pos_keyup(void);                           /* pos.c */
 void pager_dmr_txreq(void);                     /* pager_tx.c */
 void walk_txreq(void);                          /* walk.c */
+int pager_dmr_keyed(void);                      /* pager_tx.c */
+#define TX_DENY    (*(volatile uint32_t *)0x80001FBCu)  /* TXCFG word 15 (hook.c txcfg_t) */
+#define PO_DENY    (*(volatile uint32_t *)0x80001EC8u & 0x300u)   /* hook.c ch_state: the PTT band's DMR repeater is busy or has
+                                                   another colour code (po_state), 50 ms old at most. 0 for any other target */
 
 void term_tx_prep(void)                         /* replaces bl c00c55de in handler 17 (every slot-1 TX request) */
 {
@@ -658,6 +662,9 @@ void term_tx_prep(void)                         /* replaces bl c00c55de in handl
     mmdvm_term_update(term_setting());          /* the menu setting itself decides, not a cached copy (trim.c tx_freq
                                                    reads settings in this task the same way) */
     rf_inhibit = (mmdvm_term && TXP[5] == 2u) ? 1u : 0u;   /* DV/DR key-ups only (FM transmits) */
+    TX_DENY = 0;                                /* before the DSP starts: 1 = it ends the key-up and asks for the deny beep */
+    if (PO_DENY && !rf_inhibit && TXP[5] == 2u && !hs_this_tx && !pager_dmr_keyed())     /* a data job waits by itself */
+        TX_DENY = rf_inhibit = 1;               /* as in terminal mode: the radio "transmits", but nothing goes on the air */
     hs_tx = (mmdvm_hot && hs_this_tx && TXP[5] == 2u) ? 1u : 0u;   /* hotspot: this key-up carries a host call */
     HS[63] = hs_tx;                             /* the DSP feeds the host frames to the DV generator (hook.c) */
     if (!rf_inhibit) { TX_PREP(); return; }

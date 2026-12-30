@@ -122,3 +122,4 @@ src/test/page_csv_test
 src/test/page_csv.inc
 src/test/mq_test
 src/test/mq.inc
+src/test/polite_test

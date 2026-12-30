@@ -510,6 +510,16 @@ therefore simplex: the D74 sends one long blind wake-up and the call in a single
 A simplex hotspot must receive and send on the same frequency; with two different ones the D74 takes it for a duplex
 hotspot, and the call ends with the deny beep.
 
+**The radio does not talk over others on your timeslot.** When you press PTT on a DMR channel whose repeater or duplex hotspot is on the
+air, it first looks at the downlink. It stays off the air and gives the **deny beep** when
+- somebody is talking on your timeslot, also on your own talkgroup;
+- the repeater keeps your timeslot reserved for a call on another talkgroup (its busy flag, during the hang time);
+- the repeater has another color code than the channel.
+
+You can answer right after the end of a call on your own talkgroup. The same check runs again when a repeater answers the wake-up.
+Without a downlink, and with a simplex hotspot or another radio, nothing is refused. This does not make the D74 fit for a shared
+repeater: see the warning below.
+
 **To hear the talk-permit and deny beeps, turn the radio's beeps on:** menu **914 Beep** = On, and set
 menu **915 Beep Volume** high enough to hear (level 1 is easy to miss). With Beep off the walk still works, but
 silently: wait for the TX indicator before you talk. The display stays lit for the whole digital transmission.

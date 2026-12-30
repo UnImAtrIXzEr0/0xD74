@@ -350,6 +350,61 @@ COLD static void walk_tick(void);                /* walk the repeater (below) */
 COLD static void hs_tick(void);                  /* MMDVM terminal: host D-STAR frames (below) */
 COLD static void term_tx_tap(int dv);             /* MMDVM terminal: our D-STAR TX frames -> host (below) */
 
+/* ---- polite transmit on a repeater (TS 102 361-1, 5.2.1.6: polite to the own colour code) ----
+ * What the PTT band's repeater does on our timeslot, for the ARM, which asks at every key-up (src/arm/mmdvm.c term_tx_prep),
+ * and for the walk. Only with a downlink that has a CACH: a simplex hotspot, another radio or a silent repeater is
+ * never refused. Refused: the repeater has another colour code; somebody talks on our slot; or the repeater calls the
+ * slot busy (AT bit) with a call that isn't ours, i.e. in its hang time. The AT bit counts only where it was seen idle
+ * since the channel was selected: a hotspot that never clears it must not lock us out. */
+#ifndef DMR_POLITE
+#define DMR_POLITE 1
+#endif
+#define PO_LIVE_MS   1000u                  /* downlink heard within this */
+#define PO_TALK      720u                   /* blocks (360 ms, a superframe): voice this recent = somebody talks */
+#define PO_AT        1600u                  /* blocks (0.8 s): how old an AT reading may be */
+#define PO_CALL      60000u                 /* blocks (30 s): the busy slot still belongs to the last call heard on it */
+#define PO_BUSY      1u
+#define PO_CC        2u
+static uint32_t po_mode DDRBSS, po_dst DDRBSS, po_src DDRBSS;              /* the PTT band's target: TXCFG words 1..3 (rxmode_read) */
+static uint32_t po_talk[2][3] DDRBSS, po_at_blk[2][3] DDRBSS;              /* per band and slot (1, 2) */
+static uint8_t  po_at[2][3] DDRBSS, po_at_idle[2] DDRBSS;                  /* busy readings in a row; seen idle on this channel */
+static struct { uint32_t blk, dst, src; int flco; } po_lc[2][3] DDRBSS;    /* the last call on the slot, ours too */
+static uint32_t blocks;                     /* below */
+COLD static void po_reset(int b)
+{
+    int s;
+    po_at_idle[b] = 0;
+    for (s = 0; s < 3; s++) { po_talk[b][s] = po_at_blk[b][s] = po_lc[b][s].blk = 0; po_at[b][s] = 0; }
+}
+COLD static void po_call(int b, int s, int flco, uint32_t dst, uint32_t src)
+{
+    po_lc[b][s].blk = blocks | 1u; po_lc[b][s].flco = flco; po_lc[b][s].dst = dst; po_lc[b][s].src = src;
+}
+COLD static void po_cach(int b, int ts, int at)
+{
+    if (!at) { po_at_idle[b] = 1; po_at[b][ts] = 0; } else if (po_at[b][ts] < 2) po_at[b][ts]++;
+    po_at_blk[b][ts] = blocks | 1u;
+}
+#define PO_WITHIN(t, n) ((t) && blocks - (t) + 1u <= (n))
+/* 0 = go ahead, else PO_ bits */
+COLD static uint32_t po_state(void)
+{
+#if DMR_POLITE
+    int b = (int)(po_mode >> 30 & 1u), s = (po_mode >> 16 & 0xFFu) == 1u ? 1 : 2, flco = (int)(po_mode >> 8 & 0xFFu);
+    const dmr_rx_t *r = rxs[b];
+    if ((po_mode & 0xFFu) != 1u || !(po_mode >> 29 & 1u)) return 0;
+    if (!dl_ok[b] || clk_ms - dl_last_ms[b] > PO_LIVE_MS) return 0;
+    if (r->cc_want >= 0 && r->cc_rx >= 0 && r->cc_rx != r->cc_want && r->t - r->cc_t <= 48000u) return PO_CC;
+    if (PO_WITHIN(po_talk[b][s], PO_TALK) && !(po_lc[b][s].blk && po_lc[b][s].src == po_src)) return PO_BUSY;     /* not the repeater's echo of our own call */
+    if (po_at_idle[b] && po_at[b][s] >= 2 && PO_WITHIN(po_at_blk[b][s], PO_AT)) {
+        if (PO_WITHIN(po_lc[b][s].blk, PO_CALL) && po_lc[b][s].flco == flco
+            && (po_lc[b][s].dst == po_dst || (flco == 3 && po_lc[b][s].src == po_dst && po_lc[b][s].dst == po_src))) return 0;
+        return PO_BUSY;
+    }
+#endif
+    return 0;
+}
+
 COLD static void rxmode_read(void)
 {
     uint8_t nm[2];
@@ -374,6 +429,7 @@ COLD static void rxmode_read(void)
         *l1dibar = 0x80001F80u; *l1diwc = 16;
         for (w = 0; w < 10000 && *l1diwc; w++) ;
         rx_own_id = t[0] == 0x54524D44u ? t[14] & 0xFFFFFFu : 0;
+        po_mode = t[0] == 0x54524D44u ? t[1] : 0; po_dst = t[2]; po_src = t[3];
         for (b = 0; b < 2; b++) hz[b] = t[0] == 0x54524D44u ? t[12 + b] : 0;      /* txcfg_t hz */
     }
     {   /* [3]: DMR colour code per band (0xCC01 << 16 | B << 8 | A); older ARM firmware: none, any is received */
@@ -398,14 +454,14 @@ COLD static void rxmode_read(void)
         if (agc_on) agc_level(atoi(getenv("SIM_AGC")) - 1);  /* SIM_AGC 1 Low, 2 Normal, 3 High */
         nm[0] = (uint8_t)(a >= 0 && a < RXM_N ? a : 0); nm[1] = (uint8_t)(c >= 0 && c < RXM_N ? c : 0);
     }
-    { extern uint32_t sim_txcfg[16]; for (b = 0; b < 2; b++) hz[b] = sim_txcfg[12 + b]; }
+    { extern uint32_t sim_txcfg[16]; for (b = 0; b < 2; b++) hz[b] = sim_txcfg[12 + b]; po_mode = sim_txcfg[1]; po_dst = sim_txcfg[2]; po_src = sim_txcfg[3]; }
 #endif
     /* another channel, maybe with the same mode: another repeater, so its downlink timing and proven polarity are void
        (tx_align compares the channel itself: a key-up can come before we get here) */
     for (b = 0; b < 2; b++) {
         if (!hz[b] || hz[b] == ch_hz[b]) continue;
         if (ch_hz[b]) {
-            dl_ok[b] = 0;
+            dl_ok[b] = 0; po_reset(b);
             if (nm[b] == rxm[b] && rxm[b] == RXM_DMR && !(b == 0 && trm_on)) band_restart(b);
         }
         ch_hz[b] = hz[b];
@@ -1195,7 +1251,7 @@ COLD static void on_event(void *ctx, int kind, uint32_t t, float a, float g, flo
 {
     int band = (int)(intptr_t)ctx;
     (void)a; (void)g;
-    if (kind == DMR_EV_VOICE_BURST) { burst_ok[band] = err < BURST_OK_ERR; vb_t[band] = t; vb_new[band] = 1; if (burst_ok[band]) vc_blk[band & 1][ts_of(band, t)] = blocks | 1u; }
+    if (kind == DMR_EV_VOICE_BURST) { burst_ok[band] = err < BURST_OK_ERR; vb_t[band] = t; vb_new[band] = 1; if (burst_ok[band]) vc_blk[band & 1][ts_of(band, t)] = po_talk[band & 1][ts_of(band, t)] = blocks | 1u; }
 }
 
 COLD static void on_lc(void *ctx, int dt, int flco, int fid, uint32_t dst, uint32_t src)
@@ -1206,6 +1262,11 @@ COLD static void on_lc(void *ctx, int dt, int flco, int fid, uint32_t dst, uint3
                                   src, dst, rxs[band & 1]->lc_ts, slot_other(band, rxs[band & 1]->lc_ts) ? " (other slot)" : "");
 #endif
     slot_lc_put(band, rxs[band & 1]->lc_ts, flco, dst, src, rxs[band & 1]->lc_so);
+    {
+        int ts = ts_of(band, rxs[band & 1]->lc_ts);
+        po_call(band & 1, ts, flco, dst, src);
+        po_talk[band & 1][ts] = dt == 2 ? 0 : blocks | 1u;             /* a terminator: the answer may come at once */
+    }
     if (slot_other(band, rxs[band & 1]->lc_ts)) return;
     if (!lc_wanted(band, flco, dst, src, rxs[band & 1]->lc_so)) return;  /* another TG: neither played nor shown */
     if (!ts_pass(band, rxs[band & 1]->lc_ts)) return;                  /* the other timeslot: the same */
@@ -1575,6 +1636,7 @@ COLD static void init_all(void)
     int i;
     for (i = 0; i < STACK_WORDS - 256; i++) d74_stack[i] = STACK_FILL;
     start_tsc();
+    po_reset(0); po_reset(1); po_mode = 0;
     dl_ok[0] = dl_ok[1] = 0; dl_heard_ms[0] = dl_heard_ms[1] = 0; clk_tsc = 0; clk_acc = 0; clk_ms = 0;
     beep_reset();
     own_ts2_tsc = 0; own_end_ms = 0; own_ok = 0; own_hz = 0; ch_hz[0] = ch_hz[1] = 0;
@@ -2076,6 +2138,7 @@ int16_t *d74_process(void *ring, int16_t *src)
                 uint32_t ts = t0 - (uint32_t)((float)(r->t - r->cach_ts) * TSC_PER_SAMPLE);
                 r->cach_new = 0;
                 dl_last_tsc[b] = ts; dl_last_ms[b] = now_ms(); dl_ts2_tsc[b] = r->cach_tc ? ts : ts + TSC_PER_60MS / 2u; dl_ok[b] = 1;
+                po_cach(b, r->cach_tc ? 2 : 1, r->cach_at);
             }
             tn = read_tsc(); cp_blk[0] += tn - tc; tc = tn;
             if (WANT_YSF(b)) {
@@ -2266,12 +2329,13 @@ static int tx_slot = TX_SLOT;
    key-up stays stock D-STAR. No block (older ARM firmware) -> the compile-time TX_DST / TX_FLCO / TX_SLOT. */
 #define TXCFG_ADDR  0x80001F80u
 #define TXCFG_MAGIC 0x54524D44u           /* "DMRT" */
-typedef struct { uint32_t magic, mode, dst, src, seq; char call[12]; uint32_t hz[2]; } txcfg_t;   /* mode bits 29, 30 (DMR): the band is
+typedef struct { uint32_t magic, mode, dst, src, seq; char call[12]; uint32_t hz[2], own_id, deny; } txcfg_t;   /* mode bits 29, 30 (DMR): the band is
                                              known, band B; bit 31: channel
                                              without a transmit shift = simplex (no walk) */
                                           /* mode: kind | flco << 8 | slot << 16 | cc << 24; kind 0 D-STAR, 1 DMR,
                                              2 YSF (dst = DG-ID); call = MY callsign (8, space padded); hz (words 12, 13 of
-                                             the block): the bands' receive frequency */
+                                             the block): the bands' receive frequency; deny (word 15): the ARM
+                                             refused this key-up, no RF (mmdvm.c term_tx_prep) */
 static txcfg_t txcfg;
 COLD static int txcfg_read(void)
 {
@@ -2283,14 +2347,14 @@ COLD static int txcfg_read(void)
     for (w = 0; w < 10000 && *l1diwc; w++) ;
     txcfg.magic = m[0]; txcfg.mode = m[1]; txcfg.dst = m[2]; txcfg.src = m[3]; txcfg.seq = m[4];
     for (w = 0; w < 12; w++) txcfg.call[w] = ((const volatile char *)(m + 5))[w];
-    txcfg.hz[0] = m[12]; txcfg.hz[1] = m[13];
+    txcfg.hz[0] = m[12]; txcfg.hz[1] = m[13]; txcfg.deny = m[15];
 #else
     {   /* host simulation: hook_sim fills sim_txcfg (SIM_TXCFG) */
         extern uint32_t sim_txcfg[16];
         int w;
         txcfg.magic = sim_txcfg[0]; txcfg.mode = sim_txcfg[1]; txcfg.dst = sim_txcfg[2]; txcfg.src = sim_txcfg[3]; txcfg.seq = sim_txcfg[4];
         for (w = 0; w < 12; w++) txcfg.call[w] = ((const char *)(sim_txcfg + 5))[w];
-        txcfg.hz[0] = sim_txcfg[12]; txcfg.hz[1] = sim_txcfg[13];
+        txcfg.hz[0] = sim_txcfg[12]; txcfg.hz[1] = sim_txcfg[13]; txcfg.deny = sim_txcfg[15];
     }
 #endif
     return txcfg.magic == TXCFG_MAGIC;
@@ -2569,7 +2633,7 @@ static const int wk_tab[4] = { 40, 8, 40, 16 };
 #define WALK_KEY_MS  1500                 /* re-key not seen by then: give up */
 #define WALK_ADDR    0x80001FF0u          /* ARM status: magic, rel | dv_sub << 8 | ptt << 16 | sm1 << 24, ... */
 #define WALK_MAGIC   0x4B4C4157u
-enum { W_OFF, W_WAKE, W_DROP, W_LISTEN, W_PERMIT, W_KEY, W_REWAKE, W_FAIL, W_TALK };
+enum { W_OFF, W_WAKE, W_DROP, W_LISTEN, W_PERMIT, W_KEY, W_REWAKE, W_FAIL, W_TALK, W_DENY };
 #ifndef WALK_BEEP_MS
 #define WALK_BEEP_MS 200                  /* talk-permit beep (request -> amp on ~30 ms -> 50 ms tone) before the
                                              re-key: TX on cancels it */
@@ -2659,6 +2723,7 @@ COLD static void tx_align(void)
            conversion would be undefined below 0 */
         own_ts2_tsc = now + (uint32_t)((float)((int32_t)(syms % 288u) - ofs + 576) * TSC_PER_SYM);
         own_end_ms = ms; own_ok = 1; own_hz = hz;
+        po_call((int)(txcfg.mode >> 30 & 1u), tx_slot, (int)(txcfg.mode >> 8 & 0xFFu), txcfg.dst, txcfg.src);     /* the hang time after it is ours */
     }
 }
 uint32_t d74_txstack[4096] HISTACK  /* 16 KB: the TX hook and xombe's encoder steps run here */
@@ -2678,6 +2743,13 @@ typedef void (*fm_chain_t)(void *obj, int16_t *out, void *in, int flag);
 
 #if WALK
 static uint32_t walk_arm[4] DDRBSS;
+static volatile int px_on;                  /* a data job sends (below): it waited for a free slot by itself */
+#ifdef HOST                                      /* src/test/polite_test.c plays the ARM */
+uint32_t sim_walk_arm[4];
+int sim_walk_op(int op);
+static void walk_read(void) { int w; for (w = 0; w < 4; w++) walk_arm[w] = sim_walk_arm[w]; }
+static int walk_send(int op) { walk_n[op]++; return sim_walk_op(op); }
+#else
 COLD static void walk_read(void)
 {
     volatile uint32_t *l1dibar = (volatile uint32_t *)0x01844048u, *l1diwc = (volatile uint32_t *)0x0184404Cu;
@@ -2695,6 +2767,7 @@ COLD static int walk_send(int op)
     walk_n[op]++;
     return 1;
 }
+#endif
 /* the user has let go of PTT: the ARM's flag */
 COLD static int walk_released(void)
 {
@@ -2716,7 +2789,7 @@ COLD static void walk_tick(void)
     if (read_tsc() - tx_last_tsc < TX_GAP_CYC) {                 /* transmitting */
         /* wake-up sent (flagged by tx_common): ask the ARM to drop to receive. Sent from here, not from the TX
            callback (the mailbox is not used from there) */
-        if (walk_st == W_DROP && !tx_rel && ms - walk_req >= WALK_REQ_MS) { walk_req = ms; walk_send(WOP_DROP); }
+        if (((walk_st == W_DROP && !tx_rel) || walk_st == W_DENY) && ms - walk_req >= WALK_REQ_MS) { walk_req = ms; walk_send(WOP_DROP); }
         if (walk_st == W_TALK && !tx_rel && ms - walk_req >= 50u) { walk_req = ms; walk_send(WOP_TALK); }
         return;
     }
@@ -2725,20 +2798,22 @@ COLD static void walk_tick(void)
     walk_req = ms;
     walk_read();
     if (walk_released()) { walk_st = W_OFF; return; }
+    if (walk_st == W_DENY) { if (walk_send(WOP_FAIL)) walk_st = W_OFF; return; }      /* refused, and back in receive: deny beep */
     if (walk_st == W_DROP) {                                     /* transmitter is off: listen */
         walk_st = W_LISTEN; walk_t0 = ms;
     } else if (walk_st == W_LISTEN) {
         int b;
         for (b = 0; b < 2; b++)
             if (dl_ok[b] && tx_band_ok(b) && (int32_t)(dl_last_ms[b] - walk_t0) > 0) { walk_b = b; break; }
-        if (b < 2) { walk_st = W_PERMIT; walk_t0 = ms; walk_send(WOP_PERMIT); }   /* ARM: talk-permit beep */
+        if (b < 2 && !px_on && po_state()) walk_st = W_FAIL;     /* it is there, but not for us now: deny beep */
+        else if (b < 2) { walk_st = W_PERMIT; walk_t0 = ms; walk_send(WOP_PERMIT); }   /* ARM: talk-permit beep */
         else if (ms - walk_t0 > (walk_heard(walk_t0) ? WALK_HEARD_MS : WALK_LISTEN_MS)) {
             walk_t0 = ms;
             if (walk_try < WALK_TRIES) walk_st = W_REWAKE;
             else walk_st = W_FAIL;                               /* ARM: deny beep */
         }
     } else if (walk_st == W_PERMIT) {
-        if (ms - walk_t0 >= WALK_BEEP_MS) { walk_st = W_KEY; walk_t0 = ms; }
+        if (ms - walk_t0 >= WALK_BEEP_MS) { walk_st = !px_on && po_state() ? W_FAIL : W_KEY; walk_t0 = ms; }
     } else if (walk_st == W_KEY || walk_st == W_REWAKE) {        /* tx_align takes it from here */
         if (ms - walk_t0 > WALK_KEY_MS) walk_st = W_OFF;
         else walk_send(WOP_KEY);
@@ -4333,7 +4408,8 @@ PGTEXT static void tick_poll(void)              /* every 50 ms */
 
 #ifndef HOST
 /* who is on the channels, for what the radio sends by itself (src/arm/pager_tx.c DSP_CH), 4 bits a band: voice within 2 s on
-   an unknown slot, TS1, TS2 (a call that fades must not look like a free slot); bit 3 = a repeater's downlink (its CACH) within 1 s */
+   an unknown slot, TS1, TS2 (a call that fades must not look like a free slot); bit 3 = a repeater's downlink (its CACH) within 1 s;
+   bits 8, 9: a DMR key-up on the PTT band has to be refused (PO_BUSY, PO_CC; mmdvm.c PO_DENY) */
 PGTEXT static uint32_t ch_state(void)
 {
     static uint32_t n_cach[2], cach_blk[2];
@@ -4344,7 +4420,7 @@ PGTEXT static uint32_t ch_state(void)
         for (s = 0; s < 3; s++) if (vc_blk[b][s] && blocks - vc_blk[b][s] + 1u < 4001u) m |= 1u << (4 * b + s);
         if (cach_blk[b] && blocks - cach_blk[b] + 1u < 2001u) m |= 8u << (4 * b);
     }
-    return m;
+    return m | po_state() << 8;
 }
 #endif
 
@@ -4508,6 +4584,14 @@ COLD static void tx_pos_poll(void)
 #ifdef HOST
 int sim_pos_state(void) { return ytx.has_pos | ytx.phase << 4 | (mtx.lsf.type[1] & M17_TYPE_GNSS ? 2 : 0) | mtx.phase << 8; }
 #endif
+#ifndef HOST
+/* the stock DV generator was told to end (rel = its end flag): no wait for its slow data (see the end of tx_common) */
+COLD static void dv_eot_now(volatile uint8_t *rel)
+{
+    uint8_t gs = *(volatile uint8_t *)0x1182777C;
+    if (*rel == 1 && gs >= 1 && gs <= 6) { rel[1] = 0; rel[2] = 0; }
+}
+#endif
 COLD static void tx_common(int16_t *out, int dv)
 {
     uint32_t now = read_tsc();
@@ -4597,6 +4681,10 @@ COLD static void tx_common(int16_t *out, int dv)
                 }
             }
             if (tx_kind == 1 && !src) tx_on = 0;                   /* no DMR ID set (menu 993): stay D-STAR */
+#if WALK
+            if (dv && txcfg.magic == TXCFG_MAGIC && txcfg.deny) { tx_on = 0; walk_st = W_DENY; walk_req = 0; }     /* no RF: end it, then the deny beep */
+            else if (walk_st == W_DENY) walk_st = W_OFF;
+#endif
             tx_setting = tx_on ? (int)((tx_n - 1) % 8) : 0xFF;
             if (tx_on) {
                 for (i = 0; i < (int)sizeof dtx; i++) ((char *)&dtx)[i] = 0;
@@ -4682,6 +4770,9 @@ COLD static void tx_common(int16_t *out, int dv)
         if ((uint32_t)v > tx_peak) tx_peak = (uint32_t)v;
     }
     if (px_on && !dv) { px_block(out); dump_capture(out); return; }
+#if WALK && !defined(HOST)
+    if (walk_st == W_DENY && dv) dv_eot_now((volatile uint8_t *)0x118280CE);
+#endif
     if (!tx_on) { dump_capture(out); return; }
     if (dv && tx_kind == 4) m17_tx_block();
 #ifdef DMR_XCODE
@@ -4720,6 +4811,7 @@ COLD static void tx_common(int16_t *out, int dv)
         if (tx_kind == 1 && own_ok) {                         /* keep the reference within reach of TSCL wraps; mark our TX end */
             while ((int32_t)(now - own_ts2_tsc) > (int32_t)(TSC_PER_60MS * 16u)) own_ts2_tsc += TSC_PER_60MS * 16u;
             own_end_ms = clk_ms;
+            po_lc[txcfg.mode >> 30 & 1u][tx_slot].blk = blocks | 1u;     /* 30 s from its end */
         }
         dtx.amp = tx_dv_k[tx_setting] * (float)tx_peak;
         ytx.amp = dtx.amp * TX_YSF_DEV;
@@ -4793,10 +4885,7 @@ COLD static void tx_common(int16_t *out, int dv)
                superframe), which held a walk drop 0.44 s after key-up until ~1.7 s. Our renderer is on air, not
                its slow data: clear both every block (each superframe wrap sets CF again) while the generator
                (state byte 0x1182777C) is still in 1..6, so EOT follows the next voice frame. */
-            if (tx_rel_back && *rel == 1) {
-                uint8_t gs = *(volatile uint8_t *)0x1182777C;
-                if (gs >= 1 && gs <= 6) { rel[1] = 0; rel[2] = 0; }
-            }
+            if (tx_rel_back) dv_eot_now(rel);
         }
 #else
         if (!tx_rel && sim_release) { tx_rel = tx_blocks; tx_rel_units = dtx.n_units; tx_rel_bursts = dtx.n_bursts; tx_stop_cur(); }
