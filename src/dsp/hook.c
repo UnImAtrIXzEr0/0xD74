@@ -2514,8 +2514,9 @@ static ysf_tx_t ytx DDRBSS;
 #endif
 #ifndef TX_NXDN_DEV
 #define TX_NXDN_DEV (1050.0f / 1944.0f / 1.14f)   /* NXDN48 outer +-1050 Hz (inner +-350) vs DMR +-1944 Hz. 1.14: with half
-                                          of the sinc (nxdn_shape.h) a receiver reads this much more than the steady level,
-                                          the specification's as well as a plain FM one (computed, src/test/shape_test.py) */
+                                          of the sinc (nxdn_shape.h) a receiver of the specification reads this much more than the
+                                          steady level (computed, src/test/shape_test.py). A plain FM receiver, a hotspot's, then
+                                          reads what it reads from a transmitter of the specification */
 #endif
 static nxdn_tx_t ntx DDRBSS;
 

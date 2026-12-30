@@ -23,6 +23,10 @@ This branch (polite transmit on DMR repeaters) shows its version as V2.15-r2, to
 ### Fixed
 - **A stray `0xE0` byte on the USB or Bluetooth port** no longer swallows CAT commands while menu 997 is Off.
 - **Installer:** it no longer reports success when the radio did not confirm the last step of a flash.
+- **Installer on Linux:** it no longer stops with "You may not use /dev/ttyACM..." when the radio changes to programming mode and the
+  system has not released the new port yet. It tries again for 6 seconds.
+- **Installer:** if the port cannot be used before part 2, it waits for you and goes on with part 2. It used to stop, and part 1 had to be
+  written again.
 - **M17:** joining a call in progress, or getting back into it after a fade, could fail to the end of the call when the sender changes its
   extra data (position, text) all the time.
 - **M17:** encrypted calls and data are no longer played as noise. The display shows `M17 ENC` or `M17 DATA`.
@@ -44,7 +48,8 @@ This branch (polite transmit on DMR repeaters) shows its version as V2.15-r2, to
   the adjacent channel gets less of it.
 - **Deviation of DMR, YSF, NXDN, M17 and P25:** it was 3.7 % too high, NXDN 7.8 %. Measured on a radio with Kenwood's firmware, D-STAR has
   its nominal 1200 Hz; our modes are set from it and now computed to their nominal values. In the first 40 ms of a transmission it was
-  about 9 % too low, then it jumped. D-STAR, FM and the radio's adjustment are untouched. Our modes are not measured on the air yet.
+  about 9 % too low, then it jumped. D-STAR, FM and the radio's adjustment are untouched. Measured
+  afterwards on the same radio, one transmission each: DMR, YSF, M17 and P25 2.1 to 2.3 % low, NXDN 1.1 % low.
 - **Dropout after your own digital call:** 15 seconds after it, and at every multiple of that, a digital call being received was
   interrupted for almost half a second.
 - **MMDVM terminal and hotspot mode (997):** when the hotspot program stopped or lost its connection in the middle of a call, band A
