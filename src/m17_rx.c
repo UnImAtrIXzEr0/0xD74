@@ -131,8 +131,18 @@ M17_COLD static void set_call(m17_rx_t *m, int kind)
     m17_call_decode(m->lsf.dst, m->dst);
     m->in_call = 1;
     m->mute = m17_type_mute(type);
+    m->lich_mask = 0;                               /* chunks of an earlier call: not into this one's LSF */
     if (kind == 1) m->n_late++;
     if (m->call_cb) m->call_cb(m->ctx, kind, m->src, m->dst, type);
+}
+
+/* the running call's frames carry another LSF: its end and the next one's LSF were lost, or the pause was too short for
+   the time limits. The same call stays as its LSF said, with one exception: muted, but voice after all */
+M17_COLD static int other_call(const m17_rx_t *m, const m17_lsf_t *l)
+{
+    int i;
+    for (i = 0; i < 6; i++) if (l->src[i] != m->lsf.src[i] || l->dst[i] != m->lsf.dst[i]) return 1;
+    return m->mute && !m17_type_mute((unsigned)(l->type[0] << 8 | l->type[1]));
 }
 
 /* stage 0: frame type, soft bits, derandomize, deinterleave, LICH */
@@ -176,12 +186,15 @@ M17_COLD static void service_frame(m17_rx_t *m)
         /* collect the chunk even when doubtful: the rebuilt LSF must still pass its CRC-16 */
         for (k = 0; k < 5; k++) m->lich_buf[cnt * 5 + k] = l6[k];
         m->lich_mask |= 1 << cnt;
-        if (m->lich_mask == 0x3F && !m->in_call) {
-            m17_lsf_t *l = (m17_lsf_t *)m->lich_buf;
+        if (m->lich_mask == 0x3F) {
             /* a bad CRC keeps the chunks: the next one replaces its old version, so the last six are tried at every
                frame. Emptied, the buffer filled at the same phase each time, and with META changing every superframe
                (position, text) every try mixed two LSFs: silence until the end of the call */
-            if (m17_lsf_crc_ok(l)) { m->lsf = *l; m->pol = m->fg > 0 ? -1 : 1; set_call(m, 1); m->lich_mask = 0; }
+            m17_lsf_t *l = (m17_lsf_t *)m->lich_buf;
+            if (m17_lsf_crc_ok(l)) {
+                m->lich_mask = 0;
+                if (!m->in_call || other_call(m, l)) { m->lsf = *l; m->pol = m->fg > 0 ? -1 : 1; set_call(m, 1); }
+            }
         }
         if (!m->in_call && errs > 2) { m->stage = 0; m->n_drop++; return; }   /* random words pass 4 Golay checks
                                                                                 ~9% of the time: no Viterbi/polarity */
@@ -250,6 +263,7 @@ int m17_rx_service(m17_rx_t *m)
 M17_COLD void m17_rx_restart(m17_rx_t *m)
 {
     m->active = 0; m->ready = 0; m->stage = 0; m->fly_ok = 0; m->fly_run = 0;
+    m->in_call = 0; m->lich_mask = 0;               /* no time passed in fe->t: what comes now may be another call */
 }
 
 M17_COLD int m17_rx_init(m17_rx_t *m, dmr_rx_t *fe, m17_voice_cb vcb, m17_call_cb ccb, void *ctx)
