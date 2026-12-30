@@ -95,7 +95,8 @@ independent decoder ([sdrpp-air-interface-analyzer](https://github.com/UnImAtrIX
 recordings of a Yaesu FTM-400D.
 
 **Not tested on a radio yet:** those corrections in everyday use, the codeplug editor with a real radio, battery life, and the new power-on
-logo (V2.15-f5 was flashed with the old one).
+logo and name: the V2.15-f5 that was flashed still had the old ones, and no firmware has been built with the new ones yet. Both would show
+the same version on the radio.
 
 **Taken over from 0xD74:** where this README says *0xD74's tests*, and in the figures under [Known issues](#known-issues), the results are
 those of 0xD74 or OpenD74 with their versions. This fork has not repeated them.
@@ -157,6 +158,10 @@ Also included:
 > **Status:** hobby modifications. Expect rough edges, and read [What has been tested](#what-has-been-tested) and
 > [Known issues](#known-issues) first. 0xD74's tests were on a TH-D74E (and a TH-D74A for the OpenD74 base) against an MMDVM duplex hotspot:
 > parrots and echoes for every mode, and BrandMeister for DMR.
+>
+> **This is the current source, not a tested release.** The new name and the power-on screen have not been built into a firmware yet, let
+> alone been seen on a radio, and most of this fork's corrections have been tested on the computer only. There is no finished firmware to
+> download.
 
 ## Screenshots
 
