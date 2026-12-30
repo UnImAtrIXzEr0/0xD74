@@ -31,7 +31,7 @@ static void make(call_t *c, uint32_t dst, uint32_t src, int flco)
 }
 /* 1 = this call's LC, 0 = none, -1 = another one */
 static int res(const call_t *c) { return !got.n ? 0 : got.dst == c->dst && got.src == c->src && got.flco == c->flco ? 1 : -1; }
-static int hdr(const call_t *c, const uint8_t *b) { got.n = 0; decode_lc(&rx, b, 1); return res(c); }
+static int hdr(const call_t *c, const uint8_t *b) { got.n = 0; lc_load(&rx, b, 1); lc_run(&rx); return res(c); }
 static int emb(const call_t *c, const uint8_t *e) { got.n = 0; memcpy(rx.emb[0], e, 128); emb_lc(&rx, 0, 0); return res(c); }
 
 int main(void)
