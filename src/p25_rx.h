@@ -45,6 +45,7 @@ typedef struct {
     uint8_t  dib[P25_MAX_BODY];      /* sliced dibits after the sync (status symbols included) */
     float    bs_y, bs_sy, bs_ss, bs_s1;   /* level refit sums over the current 36-symbol block */
     float    tm_e, tm_q;             /* symbol timing: early/late error over the block, normaliser */
+    float    eq, eq0, eq_e, eq_q;    /* equaliser: the neighbours' share (0 at a call's start), as the DU began, sums over the block */
     int      bs_n;
     /* decode progress of this DU */
     int      duid, nac, nid_dist, nid_done;

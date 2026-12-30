@@ -25,6 +25,8 @@ This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f4. Not tested on a r
   Motorola radios come in another form and always worked.
 - **Text messages over DMR:** a received text of more than 160 characters lost its end without a sign; now it ends in `...`. Two long
   texts that differ only behind the cut are no longer taken for a repeat, so the second one is shown too.
+- **P25:** the transmitter now uses the standard's filter, so other radios read our signal with less error. The receiver
+  adapts to the sender's filter, a standard radio's or a hotspot's.
 
 ## V2.15 (2026-12-27)
 

@@ -17,6 +17,12 @@
 #define NID_MAXD   8                /* BCH(63,16) d = 23: accept up to 8 differing bits */
 #define FLY_MAX    3                /* LDUs bridged without a detected sync */
 #define NID_SYMS   33               /* symbols after the sync holding the NID (incl. one status symbol) */
+/* the front end's filter is the root-raised cosine of the other 4800 sym/s modes. P25 has none (transmitter: a full raised
+   cosine and an inverse sinc, receiver: integrate and dump, TIA-102.BAAA 9.3 to 9.6): behind ours each symbol leaves
+   about -6 % of itself on its neighbours, 10 % error in all; behind a hotspot's raised cosine (ADF7021) it is +6 %.
+   So eq times the two neighbours is added, and eq follows what is left there (raw symbols against the decisions) */
+#define EQ_MAX     0.12f
+#define EQ_RATE    0.125f           /* share of a 36-symbol block's result taken over */
 #define TM_D       2                /* early/late sample offset for timing tracking (0.2 symbol) */
 #define TM_THR     0.08f            /* normalised error for a 1-sample (0.1 symbol) step: ~0.6 sample off */
 
@@ -145,6 +151,7 @@ P25_COLD static int start_du(p25_rx_t *p, uint32_t t, int search, float min_c2)
 P25_COLD static void start_fly(p25_rx_t *p, uint32_t t)
 {
     p->ts = t; p->start_c2 = 0.0f;
+    p->eq = p->eq0;                     /* what the DU before learned may be the noise the signal went under in */
     du_reset(p);
     p->fly = 1;
 }
@@ -152,7 +159,7 @@ P25_COLD static void start_fly(p25_rx_t *p, uint32_t t)
 P25_COLD static void du_reset(p25_rx_t *p)
 {
     p->nsym = 0; p->want = 0; p->active = 1; p->fly = 0;
-    p->bs_y = p->bs_sy = p->bs_ss = p->bs_s1 = 0; p->bs_n = 0; p->tm_e = p->tm_q = 0;
+    p->bs_y = p->bs_sy = p->bs_ss = p->bs_s1 = 0; p->bs_n = 0; p->tm_e = p->tm_q = 0; p->eq_e = p->eq_q = 0; p->eq0 = p->eq;
     p->nid_done = 0; p->duid = -1; p->next_imbe = 0; p->lc_done = 0; p->es_done = 0;
 }
 
@@ -161,7 +168,7 @@ P25_COLD static void du_reset(p25_rx_t *p)
 P25_COLD static void call_end(p25_rx_t *p)
 {
     if (p->in_call && p->call_cb) p->call_cb(p->ctx, 2, p->lc_lcf, p->lc_src, p->lc_dst, p->call_nac);
-    p->in_call = 0; p->expect = 0; p->fly_run = 0; p->lc_seen = 0; p->encrypted = 0; p->enc_vote = 0;
+    p->in_call = 0; p->expect = 0; p->fly_run = 0; p->lc_seen = 0; p->encrypted = 0; p->enc_vote = 0; p->eq = 0;
 }
 
 static int du_body(int duid)                       /* symbols after the sync */
@@ -311,6 +318,7 @@ P25_COLD static void du_close(p25_rx_t *p)
         p->expect = p->ts + (uint32_t)(p->want + P25_SYNC_SYMS) * DMR_SPS;
         if (!p->fly) p->fly_run = 0;
     } else p->expect = 0;
+    if (!p->in_call) p->eq = 0;         /* the next call starts as the old receiver */
 }
 
 P25_COLD static void finish_du(p25_rx_t *p)
@@ -343,12 +351,17 @@ void p25_rx_block(p25_rx_t *p)
             uint32_t tt = p->ts + (uint32_t)(p->nsym + 1) * DMR_SPS;
             float v, s;
             int dib;
-            if ((int32_t)(fe->t - 1 - (tt + TM_D)) < 0) break;
-            v = DMR_YAT(fe, tt);
+            if ((int32_t)(fe->t - 1 - (tt + DMR_SPS)) < 0) break;
+            v = DMR_YAT(fe, tt) + p->eq * (DMR_YAT(fe, tt - DMR_SPS) + DMR_YAT(fe, tt + DMR_SPS) - 2.0f * p->c);
             dib = slice((v - p->c) / p->g);
             p->dib[p->nsym++] = (uint8_t)dib;
             /* decision-directed level refit and early/late timing per 36-symbol status block */
             s = (float)level_of(dib);
+            if (p->nsym > 2) {
+                float nb = s + (float)level_of(p->dib[p->nsym - 3]);
+                p->eq_e += nb * (DMR_YAT(fe, tt - DMR_SPS) - p->c - p->g * (float)level_of(p->dib[p->nsym - 2]));
+                p->eq_q += nb * nb;
+            }
             p->bs_y += v; p->bs_sy += s * v; p->bs_ss += s * s; p->bs_s1 += s;
             p->tm_e += s * (DMR_YAT(fe, tt + TM_D) - DMR_YAT(fe, tt - TM_D)); p->tm_q += s * s;
             if (++p->bs_n == 36) {
@@ -360,11 +373,15 @@ void p25_rx_block(p25_rx_t *p)
                 if (den > 1.0f) {
                     float g = (n * p->bs_sy - p->bs_s1 * p->bs_y) / den, r = g / p->g;
                     if (r > 0.7f && r < 1.4f) {
+                        if (p->eq_q > 0.0f && !p->fly) {      /* on noise decisions and eq would feed each other */
+                            p->eq -= EQ_RATE * (p->eq_e / (p->g * p->eq_q) + p->eq);
+                            p->eq = p->eq > EQ_MAX ? EQ_MAX : p->eq < -EQ_MAX ? -EQ_MAX : p->eq;
+                        }
                         p->g = 0.5f * (p->g + g);
                         p->c = 0.5f * (p->c + (p->bs_y - g * p->bs_s1) / n);
                     }
                 }
-                p->bs_y = p->bs_sy = p->bs_ss = p->bs_s1 = 0; p->bs_n = 0;
+                p->bs_y = p->bs_sy = p->bs_ss = p->bs_s1 = 0; p->bs_n = 0; p->eq_e = p->eq_q = 0;
             }
         }
     } else if (p->in_call && p->expect && (int32_t)(fe->t - 1 - (p->expect + 12)) >= 0) {
@@ -391,7 +408,7 @@ int p25_rx_service(p25_rx_t *p)
 
 P25_COLD void p25_rx_restart(p25_rx_t *p)
 {
-    p->active = 0; p->in_call = 0; p->expect = 0; p->fly_run = 0; p->lc_seen = 0; p->encrypted = 0;
+    p->active = 0; p->in_call = 0; p->expect = 0; p->fly_run = 0; p->lc_seen = 0; p->encrypted = 0; p->eq = 0;
     p->last_duid = -1;
 }
 

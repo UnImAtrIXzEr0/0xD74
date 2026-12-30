@@ -19,6 +19,8 @@
 
 #define P25_TX_NAC_DEFAULT 0x293     /* MMDVMHost default; a hotspot accepts only its own NAC */
 
+#define P25_TX_HIST 13
+
 enum { P25_TX_IDLE = 0, P25_TX_PRE, P25_TX_HDU, P25_TX_LDU, P25_TX_TERM, P25_TX_DONE };
 
 /* fills d[88] (imbe_d order, one bit per char) with the next 20 ms IMBE frame */
@@ -41,7 +43,7 @@ typedef struct {
     int      nsym, sym, slot;
     uint8_t  D[210];         /* data bits of the current DU (sync, NID, body; no status symbols), MSB first */
     /* modulator */
-    float    hist[9];
+    float    hist[P25_TX_HIST];      /* the symbols the pulse still covers (p25_shape.h: 12 symbols long) */
     int      sub;
     /* stats */
     uint32_t n_frames, n_vframes;
