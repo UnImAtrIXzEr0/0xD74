@@ -18,6 +18,8 @@ This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f4. Not tested on a r
 - **DMR:** with a TG filter on a repeater with both timeslots busy, the wanted call could stay silent for its first bursts when the
   other slot fell quiet.
 - **DMR:** after an M17 call on the other band, old bursts were decoded from samples long overwritten: noise, or an old call's data.
+- **Text messages over DMR:** ETSI short data sent in confirmed blocks was neither shown nor acknowledged. Texts from BrandMeister and
+  Motorola radios come in another form and always worked.
 - **Text messages over DMR:** a received text of more than 160 characters lost its end without a sign; now it ends in `...`. Two long
   texts that differ only behind the cut are no longer taken for a repeat, so the second one is shown too.
 

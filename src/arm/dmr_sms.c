@@ -387,15 +387,45 @@ static void short_data(uint32_t now, uint32_t src, const uint8_t *p, int bits)  
 }
 
 static void respond(uint32_t now, uint32_t dst, int code) { if (!rx.ans) return; rsp.on = 1; rsp.sap = rx.sap; rsp.code = (uint8_t)code; rsp.dst = dst; rsp.t = now; }
+static int crc9_ok(const uint8_t *h, int per)     /* a confirmed block: number (7 bits), CRC-9, data */
+{
+    return (ds_crc9(h + 2, per - 2, h[0] >> 1) ^ (per == 18 ? MASK34 : MASK12)) == ((uint32_t)(h[0] & 1) << 8 | h[1]);
+}
+static int crc32_ok(int body)
+{
+    uint32_t v = dd_crc_packet(rx.d, body);
+    int i, ok = 1;
+    for (i = 0; i < 4; i++) ok &= rx.d[body + i] == (uint8_t)(v >> (8 * i));
+    return ok;
+}
+/* Short data with an answer wanted: its header does not say how the blocks are made. The standard makes them confirmed ones
+   (-3, 6.1.1), others plain ones. They are kept as they came; when they are no good packet as plain ones and one has the
+   number and CRC of a confirmed one, they are read as such: numbers and CRCs taken out, in place */
+static void rx_reread(void)
+{
+    int per = rx.rate == 8 ? 18 : 12, n = rx.got < rx.total ? rx.got : rx.total, i, j, seen = 0, all = rx.got >= rx.total;
+    for (i = 0; i < n; i++) {
+        const uint8_t *b = rx.d + i * per;
+        int ok = crc9_ok(b, per);
+        seen |= ok && (b[0] >> 1) >= i && (b[0] >> 1) < rx.total;
+        all &= ok && (b[0] >> 1) == i;
+    }
+    if (!seen) return;
+    rx.conf = 1;
+    if (!all) { rx.have[0] = 0; return; }       /* not complete: asked for again */
+    for (i = 0; i < n; i++) for (j = 2; j < per; j++) rx.d[i * (per - 2) + j - 2] = rx.d[i * per + j];
+}
 static void rx_end(uint32_t now)
 {
-    int per = rx.conf ? (rx.rate == 8 ? 16 : 10) : rx.rate == 8 ? 18 : 12, body = rx.total * per - 4, i, ok, again;
+    int per = rx.rate == 8 ? 18 : 12, body = rx.total * per - 4, i, ok, again;
     uint32_t c;
     rx.on = 0;
+    if (rx.full && !rx.conf && rx.rate && (rx.got < rx.total || !crc32_ok(body))) rx_reread();
+    if (rx.conf) { per -= 2; body = rx.total * per - 4; }
     for (ok = 1, i = 0; i < rx.total; i++) ok &= rx.have[i >> 3] >> (i & 7) & 1;
     ok &= rx.rate != 0 && body + 4 <= RX_MAX;
     c = ok ? rd24(rx.d + body + 1) : 0;         /* only as a mark for repeats */
-    if (ok) { uint32_t v = dd_crc_packet(rx.d, body); for (i = 0; i < 4; i++) ok &= rx.d[body + i] == (uint8_t)(v >> (8 * i)); }
+    if (ok) ok = crc32_ok(body);
     if (!ok) { if (rx.conf) respond(now, rx.src, 1 << 6 | 1 << 3); return; }     /* not received: the whole packet again */
     again = last_pkt.on && last_pkt.src == rx.src && last_pkt.crc == c && now - last_pkt.t < 20000u;
     last_pkt.on = 1; last_pkt.src = rx.src; last_pkt.crc = c; last_pkt.t = now;
@@ -448,7 +478,7 @@ void ds_rx(uint32_t now, uint32_t me, int ch, int ans, int dt, const uint8_t b[2
         rx.src = src; rx.t = now; rx.got = 0; rx.rate = 0;
         rx.conf = k == 3; rx.sap = h[1] >> 4; rx.full = 0;
         if (k == 13) {
-            rx.total = (uint8_t)((h[0] & 0x30) | (h[1] & 15)); rx.pad = h[9]; rx.sdd = h[8] >> 2; rx.full = h[0] >> 6 & 1;
+            rx.total = (uint8_t)((h[0] & 0x30) | (h[1] & 15)); rx.pad = h[9]; rx.sdd = h[8] >> 2; rx.full = h[0] >> 6 & 1; rx.ns = 0;
         } else {
             rx.total = h[8] & 0x7F; rx.pad = (uint8_t)((h[0] & 0x10) | (h[1] & 15)); rx.ns = h[9] >> 4 & 7;
             /* h[9] bit 7 (resynchronize N(S)) is set in all of BrandMeister's packets, h[8] bit 7 (first try) not in repeats: neither
@@ -469,9 +499,8 @@ void ds_rx(uint32_t now, uint32_t me, int ch, int ans, int dt, const uint8_t b[2
     if (dt == 8) ds_t34_dec(b, h); else ds_bptc_dec(b, h);
     i = 0;
     if (rx.conf) {
-        uint32_t c = ds_crc9(h + 2, per - 2, h[0] >> 1) ^ (dt == 8 ? MASK34 : MASK12);
         i = 2;
-        if (c == ((uint32_t)(h[0] & 1) << 8 | h[1]) && (h[0] >> 1) < rx.total) {
+        if (crc9_ok(h, per) && (h[0] >> 1) < rx.total) {
             k = h[0] >> 1;                      /* its place, whatever got lost before it */
             rx.have[k >> 3] |= (uint8_t)(1 << (k & 7));
         } else k = -1;
