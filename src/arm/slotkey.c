@@ -51,6 +51,10 @@
 #define TXCFG      ((volatile uint32_t *)0x80001F80u)
 #define DSP_MS     (*(volatile uint32_t *)0x80001EC4u)
 #endif
+#ifndef SK_HOST
+#define SKC_ON     (*(volatile uint32_t *)0x80001C04u) /* hook.c sk_out: when the next burst is switched on, a compare value */
+#endif
+#define SKC_NONE   0xFFFFFFFFu
 #define SK_STOP()  (TXCFG[15] |= 4u)              /* hook.c sk_stop: end this key-up */
 #define SK_CH      3u
 #define TICKS_MS   92800u
@@ -115,6 +119,7 @@ int sk_prep(int other)
     uint8_t p = TXP[6];
     if (sk.run) { sk.run = 0; TMR_STOP(); D_SEND(sk.d_off); }     /* a key-up without a key-down before it: the stock's states rule it out */
     sk_on = 0; sk_dmr = 0; sk_dead = 0; sk_n = 0;
+    SKC_ON = SKC_NONE;
     if (other || TXP[5] != 2u || !target_dmr()) return 0;
     if (!sk.arm) { sk_dmr = TXCFG[3] != 0; sk_t0 = DSP_MS; return 0; }     /* no DMR ID: it is a D-STAR key-up (hook.c) */
     sk.arm = 0;                                 /* for this key-up only */
@@ -187,6 +192,7 @@ void sk_live(void)
     LOCK(&f);
     sk.run = 1;
     TMR_START((uint32_t)sk.pre_ms * TICKS_MS);
+    SKC_ON = TMR_DUE;
     UNLOCK(f);
 }
 
@@ -217,6 +223,7 @@ void sk_isr(void)
             if (sk.end != SKE_UART) sk.end = sk_left ? SKE_STATE : SKE_LIMIT;
             uart_d(sk.d_off);
             TMR_STOP();
+            SKC_ON = SKC_NONE;
             return;
         }
         plan = TICKS_MS;
@@ -239,9 +246,10 @@ void sk_isr(void)
     TMR_NEXT(dur);
     ahead = TIM; ahead = TMR_DUE >= ahead ? TMR_DUE - ahead : TMR_DUE + TIM_PERIOD - ahead;
     if (!ahead || ahead > TIM_PERIOD / 4u * 3u) {   /* the longest step is 60 ms: passed while it was being set: would fire a whole round (100 ms) later */
-        sk.n_slip++; sk_late += TIM_PERIOD - ahead + SK_MARGIN;
+        sk.n_slip++; sk_late += (ahead ? TIM_PERIOD - ahead : 0u) + SK_MARGIN;
         TMR_START(SK_MARGIN);
     }
+    if (!sk_i) SKC_ON = sk_left ? TMR_DUE : SKC_NONE;     /* the gap has begun: the DSP learns the next switch-on in time to be early */
 }
 
 /* the DSP asks for the transmission to end (walk.c, WOP_DROP, every 20 ms until it has): its limit, or SK_STOP. The DSP-control
@@ -252,7 +260,7 @@ void sk_kill(void)
     if (!sk_on || sk_dead) return;
     sk_dead = 1;
     LOCK(&f);
-    if (sk.run) { sk.run = 0; TMR_STOP(); if (sk.end == SKE_NONE) sk.end = SKE_DSP; }
+    if (sk.run) { sk.run = 0; TMR_STOP(); SKC_ON = SKC_NONE; if (sk.end == SKE_NONE) sk.end = SKE_DSP; }
     UNLOCK(f);
     if (sk_n) {
         DAC1(0); DAC2(0);
@@ -275,7 +283,7 @@ void sk_keydown(void)
     if (sk_on) {
         uint32_t f = 0;
         LOCK(&f);
-        if (sk.run) { sk.run = 0; sk.end = SKE_KEYDOWN; TMR_STOP(); }
+        if (sk.run) { sk.run = 0; sk.end = SKE_KEYDOWN; TMR_STOP(); SKC_ON = SKC_NONE; }
         UNLOCK(f);
         if (sk_n) { DSH[0x1C] = sk.d_off; D_SEND(sk.d_off); sk.d_last = sk.d_off; }   /* behind whatever the interrupt still wrote */
     } else if (sk_dmr) {

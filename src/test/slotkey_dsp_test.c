@@ -2,6 +2,7 @@
  * carrier, ends as usual, and leaves nothing behind for the next one.   ./slotkey_dsp_test */
 #include "../dsp/hook.c"
 #include <stdio.h>
+#include <stdlib.h>
 uint32_t sim_txcfg[16];
 void sim_data(int dt, const uint8_t *b) { (void)dt; (void)b; }
 static int drops;
@@ -38,6 +39,34 @@ static void keyup(uint32_t mode, uint32_t deny)
     }
 }
 #define MARK (2u | 8600u << 8)
+/* the curve: blocks of 0.5 ms with a jittering call, the ARM's plan written half a period ahead, as slotkey.c does */
+static double worst_hz, mean_err; static int n_out;
+static void curve_run(int shift_us, int jitter, uint32_t start)
+{
+    double t0 = start, err = 0; int n, i, m = 0;
+    int16_t *tab = (int16_t *)(sim_skc + 16);
+    double T = 92800.0 * 60, on = t0 + 92800.0 * 40;
+    sim_skc[0] = SKC_MAGIC; sim_skc[1] = (uint32_t)((uint64_t)on % SK_ROUND); sim_skc[2] = (uint32_t)shift_us;
+    for (i = 0; i < SKC_N; i++) tab[i] = (int16_t)(i < 15 ? 300 - 20 * i : 0);
+    sk_clk_ok = 0; worst_hz = 0; n_out = 0;
+    for (n = 0; n < 4000; n++) {
+        int16_t o[24]; double t = t0 + n * 46400.0 + 100;
+        if (t > on + T / 2) { on += T; sim_skc[1] = (uint32_t)((uint64_t)on % SK_ROUND); }
+        sim_tim = (uint32_t)((uint64_t)(t + (n && jitter ? rand() % jitter : 0)) % SK_ROUND);
+        for (i = 0; i < 24; i++) o[i] = 3000;
+        sk_out(o);
+        for (i = 0; i < 24; i++) {
+            double x = (t + i * 92800.0 / 48 - on) / 23200.0 - shift_us / 250.0, w = 0, e;
+            if (x < -120) x += T / 23200.0;                 /* the burst before this plan */
+            if (x > 120) x -= T / 23200.0;
+            if (x >= 0 && x < SKC_N - 1) { int k = (int)x; w = tab[k] + (x - k) * (tab[k + 1] - tab[k]); }
+            e = o[i] * 1200.0 / 2453 - w; if (e < 0) e = -e;
+            if (o[i]) n_out++;
+            if (n > 200 && !(x > -0.5 && x < 0.5)) { if (e > worst_hz) worst_hz = e; err += e; m++; }
+        }
+    }
+    mean_err = err / m;
+}
 int main(void)
 {
     uint32_t dmr = 1u | 1u << 24 | 1u << 28 | 1u << 29 | 2u << 16;
@@ -67,6 +96,11 @@ int main(void)
     ck("ordinary refusal (polite check) as before: ended at once", denied_ms, 1);
     keyup(dmr | 1u << 31, 0);
     ck("ordinary DMR after all that: modulated, never ended", peak > 1000 && !drops, 1);
+    curve_run(0, 0, 5000); ck("curve, even calls: worst error away from its step, Hz", (int)(worst_hz + .5) <= 2, 1); ck("  something is sent", n_out > 1000, 1);
+    curve_run(-3000, 0, 9000000); ck("curve 3 ms before the switch-on, timer going round: the same", (int)(worst_hz + .5) <= 2, 1);
+    curve_run(1500, 9280, 700); printf("  worst %.1f Hz, mean %.2f\n", worst_hz, mean_err); ck("calls up to 100 us late at random: within 10 Hz", worst_hz < 10, 1);
+    sim_skc[1] = 0xFFFFFFFFu; { int16_t o[24]; int s = 0; for (int i = 0; i < 24; i++) o[i] = 3000; sk_out(o); for (int i = 0; i < 24; i++) s |= o[i]; ck("clock stopped: silent", s, 0); }
+    sim_skc[0] = 0; sk_clk_ok = 0; sim_skc[1] = sim_tim; { int16_t o[24]; int s = 0; for (int i = 0; i < 24; i++) o[i] = 3000; sk_out(o); for (int i = 0; i < 24; i++) s |= o[i]; ck("no curve loaded: silent", s, 0); }
     printf("%s\n", bad ? "WRONG" : "all ok");
     return bad != 0;
 }

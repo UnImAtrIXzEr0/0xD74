@@ -46,10 +46,13 @@ endif
 # writes, keys, SD card; src/arm/catext.c) and the caller-ID diagnostics. The release has only ZV and ZR (read-only),
 # which the codeplug editor and the installer use. Also a log of the last steps and a memory read that works while the UI
 # hangs (tools/hangdump.py); if a task hangs, both go to CRASH.LOG by themselves (walk.c hang_check).
-# SLOTKEY=1: TEST FIRMWARE that switches the transmitter in the DMR slot rhythm, unmodulated, for measurements into a dummy
-# load (src/arm/slotkey.c; controlled with tools/slotkey.py). Shows itself as V2.15-T2, keeps the stock
+# SLOTKEY=1: TEST FIRMWARE that switches the transmitter in the DMR slot rhythm, unmodulated, for measurements, never on a
+# repeater's channel (src/arm/slotkey.c; controlled with tools/slotkey.py). Shows itself as V2.15-T2, keeps the stock
 # power-on logo (that is where the room comes from) and has the development CAT commands. Never a release
 ifeq ($(SLOTKEY),1)
+ifeq ($(CRASHLOG),1)
+$(error SLOTKEY=1 and CRASHLOG=1 use the same memory at 0x80001C00: build one of them)
+endif
 DSP_DBG   += -DSLOTKEY
 LOGO      :=
 ARM_SK    := SLOTKEY=1 VERSION=V2.15-T2

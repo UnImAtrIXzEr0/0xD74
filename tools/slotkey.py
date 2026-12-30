@@ -4,6 +4,11 @@
   slotkey.py --port P status          what is learnt, what the last transmission did
   slotkey.py --port P arm VARIANT     the next DMR key-up (one) is switched on and off, 30 ms each, unmodulated
        [--on US] [--off US] [--pre MS] [--stag US] [--max S]
+  slotkey.py --port P curve HZ,HZ,... [--shift US]
+                                      a frequency curve against the jump after every switch-on: up to 24 points in Hz, 0.25 ms
+                                      apart (missing ones 0), from the moment the ARM sends "on" + shift (negative = earlier).
+                                      It stays until power-off; the sign and the shift are to be found by measuring
+  slotkey.py --port P curve off
   slotkey.py --port P disarm          the next DMR key-up is an ordinary one (also after every power-off)
 
 The radio transmits only when PTT is pressed. NEVER ON A REPEATER'S CHANNEL, power EL or L. The rhythm is not aligned to any repeater.
@@ -37,6 +42,33 @@ def decode(raw):
     return d
 
 
+CURVE = 0x80001C00                               # src/dsp/hook.c sk_out
+CURVE_MAGIC, CURVE_N = 0x31434B53, 24
+
+
+def curve(text, shift):
+    """(shift in us, 24 points) -> bytes for CURVE + 8 and CURVE + 0x40"""
+    try:
+        v = [int(round(float(x))) for x in text.split(',')]
+    except ValueError:
+        sys.exit('curve: numbers in Hz, separated by commas, or off')
+    if len(v) > CURVE_N or any(abs(x) > 1500 for x in v):
+        sys.exit(f'curve: at most {CURVE_N} points, -1500 .. 1500 Hz')
+    if not -20000 <= shift <= 20000:
+        sys.exit('--shift: -20000 .. 20000')
+    return struct.pack('<i', shift), struct.pack(f'<{CURVE_N}h', *(v + [0] * (CURVE_N - len(v))))
+
+
+def show_curve(raw):
+    magic, _, shift = struct.unpack_from('<IIi', raw)
+    if magic != CURVE_MAGIC:
+        print('curve: off')
+        return
+    n, late = struct.unpack_from('<II', raw, 0x80)
+    print(f"curve: shift {shift} us, {','.join(str(x) for x in struct.unpack_from(f'<{CURVE_N}h', raw, 0x40))} Hz; "
+          f"last time {n} samples corrected, DSP block at most {late / 92.8:.0f} us late")
+
+
 def settings(variant, on, off, pre, stag, max_s):
     """bytes for ADDR + 5 .. + 0x0D; the same limits as sk_prep"""
     for v, lo, hi, n in ((on, 5000, 60000, 'on'), (off, 5000, 60000, 'off'), (pre, 20, 90, 'pre'),
@@ -62,35 +94,54 @@ def show(d):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--port')
-    ap.add_argument('op', choices=['status', 'arm', 'disarm'])
-    ap.add_argument('variant', nargs='?', choices=list('ABCDE'))
+    ap.add_argument('op', choices=['status', 'arm', 'disarm', 'curve'])
+    ap.add_argument('variant', nargs='?', help='A .. E, or the curve')
     ap.add_argument('--on', type=int, default=30000)
     ap.add_argument('--off', type=int, default=30000)
     ap.add_argument('--pre', type=int, default=40)
     ap.add_argument('--stag', type=int, default=1000)
     ap.add_argument('--max', type=int, default=2)
-    a = ap.parse_args()
-    if (a.op == 'arm') != bool(a.variant):
-        ap.error('arm needs a variant A .. E, the others none')
+    ap.add_argument('--shift', type=int, default=0)
+    argv = sys.argv[1:]
+    for i, x in enumerate(argv):                 # a curve may begin with a minus sign: not an option
+        if x == 'curve' and i + 1 < len(argv) and argv[i + 1][:1] == '-' and argv[i + 1][1:2].isdigit():
+            argv[i + 1] = ' ' + argv[i + 1]
+    a = ap.parse_args(argv)
+    if (a.op in ('arm', 'curve')) != bool(a.variant) or a.op == 'arm' and a.variant not in list('ABCDE'):
+        ap.error('arm needs a variant A .. E, curve its points or off, the others nothing')
+    cur = curve(a.variant, a.shift) if a.op == 'curve' and a.variant != 'off' else None
     new = settings(a.variant, a.on, a.off, a.pre, a.stag, a.max) if a.op == 'arm' else None
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from thd74dbg import cmd, open_port
     s = open_port(a.port)
 
+    def mem(addr, size):
+        return b''.join(bytes.fromhex(cmd(s, f'ZR {addr + o:08X},{min(16, size - o):X}')[3:]) for o in range(0, size, 16))
+
     def read():
-        return decode(b''.join(bytes.fromhex(cmd(s, f'ZR {ADDR + o:08X},{min(16, struct.calcsize(FMT) - o):X}')[3:])
-                               for o in range(0, struct.calcsize(FMT), 16)))
+        return decode(mem(ADDR, struct.calcsize(FMT)))
 
     d = read()
     if d['run']:
         sys.exit('it is transmitting: release PTT first')
-    if a.op != 'status':
+    if a.op == 'curve':
+        cmd(s, f'ZW {CURVE:08X},00000000')
+        if cur:
+            cmd(s, f'ZW {CURVE + 8:08X},{cur[0].hex().upper()}')
+            for o in range(0, len(cur[1]), 16):
+                cmd(s, f'ZW {CURVE + 0x40 + o:08X},{cur[1][o:o + 16].hex().upper()}')
+            back = mem(CURVE, 0x70)
+            if back[8:12] != cur[0] or back[0x40:0x70] != cur[1]:
+                sys.exit('the curve did not arrive as sent: it stays off')
+            cmd(s, f"ZW {CURVE:08X},{struct.pack('<I', CURVE_MAGIC).hex().upper()}")
+    elif a.op != 'status':
         cmd(s, f'ZW {ADDR + 4:08X},00')
         if new:
             cmd(s, f'ZW {ADDR + 5:08X},{new.hex().upper()}')
             cmd(s, f'ZW {ADDR + 4:08X},01')
         d = read()
     show(d)
+    show_curve(mem(CURVE, 0x88))
 
 
 if __name__ == '__main__':

@@ -74,10 +74,13 @@ static int inside, stretch;                      /* ticks lost inside the interr
 #define LOCK(f) (*(f) = 1, locked++)
 #define UNLOCK(f) ((void)(f), locked--)
 #define TXCFG txcfg_
+static uint32_t skc_on;
+#define SKC_ON skc_on
 #define DSP_MS ((uint32_t)(now / 92800u))
 #include "../arm/slotkey.c"
 static void q_run(void) { int i; for (i = 0; i < nq; i++) d_set(queue[i], 0); nq = 0; }
 static uint32_t jit(void) { return (uint32_t)rand() % 2800u; }          /* interrupt latency, up to 30 us */
+static int pub_n, pub_bad;                        /* switch-ons, and those whose published time (SKC_ON) was missing or wrong */
 static int busy_p;                               /* per mille: the stock's queue is sending when the interrupt comes */
 static void run_to(uint64_t end)                 /* the timer and its interrupt */
 {
@@ -86,7 +89,15 @@ static void run_to(uint64_t end)                 /* the timer and its interrupt 
         if (t > end) break;
         now = t + jit();
         uq_busy = busy_p && rand() % 1000 < busy_p;
-        isr_n++; sk_isr(); thr_flush();
+        isr_n++;
+        {
+            uint32_t pub = skc_on; int was = nlg ? (lg[nlg - 1].v & D_BANDS) != 0 : 0;
+            sk_isr(); thr_flush();
+            if (!busy_p && !inside && !stretch && nlg && !was && (lg[nlg - 1].v & D_BANDS)) {   /* RF comes on: did the DSP know when? */
+                pub_n++;
+                if (pub == SKC_NONE || (now % PER + PER - pub) % PER > 2800u) pub_bad++;
+            }
+        }
         uq_busy = 0;
     }
     if (now < end) now = end;
@@ -193,6 +204,9 @@ int main(void)
     keydown();
     ck("  ended by key-down", sk.end, SKE_KEYDOWN); ck("  receive value restored", band, 4);
     range("  measured by the firmware itself: longest interrupt delay, us", sk.lat_max / 92.8, 1, 31);
+
+    ck("every switch-on was announced to the DSP at its time", pub_n > 40 && !pub_bad, 1);
+    ck("  and nothing is announced after the end", skc_on == SKC_NONE, 1);
 
     puts("-- key-down at any moment: nothing after it switches on");
     for (v = 'A', k = 0; v <= 'E'; v++) for (i = 0; i < 4000; i++) {
