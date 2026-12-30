@@ -120,7 +120,7 @@ uint32_t mmdvm_cnt[12];                         /* debug: frames, cmds, acks, na
  * mmdvm_term = 1 (set by debug poke for now; menu later): host frames are played on band A instead of looped back.
  * ARM FIFO (Com task writes, DSP-control task reads) -> shared ring at 0x80001F40 (ARM writes only):
  *   +0 u32 magic, +4 u8 call seq, +5 u8 active, +6 u8 wr (frames written this call), +7 u8 eot,
- *   +8 6 x 9-byte AMBE slots (slot = wr % 6), MMDVM byte order.
+ *   +8 6 x 9-byte AMBE slots (frame n in slot n % 6; wr counts to 255, then from 0), MMDVM byte order.
  * The DSP keeps its read count to itself and asks for more with class 0 cmd 0x61 {seq, rd} (hook.c). */
 uint8_t mmdvm_term;                             /* terminal mode in effect (menu 997 or mmdvm_term_force) */
 uint8_t mmdvm_hot;                              /* hotspot mode in effect (menu 997 or mmdvm_term_force) */
@@ -134,7 +134,7 @@ uint8_t mmdvm_term_force;                       /* debug/tests: poke 1 (terminal
 static uint8_t fifo[FIFO_N][12];                 /* MMDVM DSTAR_DATA: 9 AMBE + 3 slow data */
 static volatile uint16_t fifo_wr, fifo_rd;     /* wr: Com task, rd: DSP-control task */
 static volatile uint8_t term_eot_pending;
-static uint8_t hs_seq, hs_wr;
+static uint8_t hs_seq, hs_wr, hs_ws;             /* hs_ws: the slot hs_wr goes to (6 do not divide the counter's 256) */
 static uint8_t hs_quiet;                        /* DSP polls since the last host frame */
 
 #define RX_HDR_A ((volatile uint8_t *)0x80000C10u)   /* band A RX header slot (stock DSP RF header, A4 kind 0) */
@@ -144,10 +144,12 @@ static void term_header(const uint8_t *h)
     for (i = 0; i < 41; i++) RX_HDR_A[i] = h[i];   /* the DSP announces it as the received RF header */
     fifo_rd = fifo_wr;                         /* drop leftovers of an earlier call */
     term_eot_pending = 0;
-    hs_wr = 0; hs_quiet = 0;
+    hs_wr = 0; hs_ws = 0; hs_quiet = 0;
     HS[6] = 0; HS[7] = 0;
     *(volatile uint32_t *)HS = HS_MAGIC;
-    HS_CALL(++hs_seq);
+    hs_seq++;
+    __asm__ volatile("" ::: "memory");       /* all of the above before the DSP sees the call */
+    HS_CALL(hs_seq);
 }
 static void term_frame(const uint8_t *p)
 {
@@ -226,9 +228,10 @@ void mmdvm_dsp_req(const volatile uint8_t *d)
     {
         unsigned nslot = mmdvm_hot ? 4u : 6u, size = mmdvm_hot ? 12u : 9u;   /* hotspot slots carry slow data */
         while ((uint8_t)(hs_wr - rd) < nslot && fifo_rd != fifo_wr) {
-            volatile uint8_t *slot = HS + 8 + (hs_wr % nslot) * size;
+            volatile uint8_t *slot = HS + 8 + (hs_ws % nslot) * size;
             for (i = 0; i < size; i++) slot[i] = fifo[fifo_rd % FIFO_N][i];
             fifo_rd++;
+            hs_ws = (uint8_t)((hs_ws + 1u) % nslot);
             HS[6] = ++hs_wr;
             mmdvm_cnt[10]++;
         }
@@ -250,7 +253,8 @@ static void hs_header(const uint8_t *h);
  * 15 bytes}); complete frames go to the host as the MMDVM command. */
 #define MQ_N 24u
 static struct { uint8_t cmd, len; uint8_t d[218]; } mq[MQ_N];
-static volatile uint8_t mq_wr, mq_rd;
+static volatile uint8_t mq_wr, mq_rd;          /* counters; the places in mq[] on their own, as 24 does not divide 256: */
+static uint8_t mq_wi, mq_ri;
 uint32_t mq_cnt[6];                             /* debug: frames in, dropped (full), to DSP, frames out, chunk errors,
                                                    lost markers out */
 static uint8_t mq_space(void)
@@ -270,10 +274,11 @@ static void tq_fill(uint8_t rd)
     unsigned i;
     while ((uint8_t)(tq_wr - rd) < TQ_SLOTS && mq_rd != mq_wr) {
         volatile uint8_t *sl = TQ + 64u + (tq_wr % TQ_SLOTS) * TQ_SLOT;
-        const uint8_t *e = &mq[mq_rd % MQ_N].cmd;
-        unsigned n = mq[mq_rd % MQ_N].len;
+        const uint8_t *e = &mq[mq_ri].cmd;
+        unsigned n = mq[mq_ri].len;
         sl[0] = e[0]; sl[1] = (uint8_t)n;
-        for (i = 0; i < n; i++) sl[2 + i] = mq[mq_rd % MQ_N].d[i];
+        for (i = 0; i < n; i++) sl[2 + i] = mq[mq_ri].d[i];
+        if (++mq_ri >= MQ_N) mq_ri = 0;
         mq_rd++;
         TQ[6] = ++tq_wr;
         mq_cnt[2]++;
@@ -290,9 +295,10 @@ static void mq_put(uint8_t cmd, const uint8_t *p, unsigned n)
     if (n < 2u || n > sizeof mq[0].d) return;
     if ((uint8_t)(mq_wr - mq_rd) >= MQ_N) mq_cnt[1]++;     /* full: dropped; but the call below has to start */
     else {
-        mq[mq_wr % MQ_N].cmd = cmd;
-        mq[mq_wr % MQ_N].len = (uint8_t)n;
-        for (i = 0; i < n; i++) mq[mq_wr % MQ_N].d[i] = p[i];
+        mq[mq_wi].cmd = cmd;
+        mq[mq_wi].len = (uint8_t)n;
+        for (i = 0; i < n; i++) mq[mq_wi].d[i] = p[i];
+        if (++mq_wi >= MQ_N) mq_wi = 0;
         mq_wr++;
         mq_cnt[0]++;
     }
@@ -739,12 +745,14 @@ static void hs_header(const uint8_t *h)
     fifo_rd = fifo_wr;
     term_eot_pending = 0;
     hs_quiet = 0; hs_wait = 0; hs_eotwait = 0; hs_pgwait = 0;
-    hs_wr = 0;
+    hs_wr = 0; hs_ws = 0;
     pghot_mode0();                              /* a host that changes over without SET_MODE */
     HS[6] = 0; HS[7] = 0;
     *(volatile uint32_t *)HS = HS_MAGIC;
     hs_state = HSS_REQ;
-    HS_CALL(++hs_seq);                          /* the DSP polls (0x61) at once: hs_service keys up */
+    hs_seq++;
+    __asm__ volatile("" ::: "memory");
+    HS_CALL(hs_seq);                            /* the DSP polls (0x61) at once: hs_service keys up */
 }
 
 /* task 0xF, every DSP poll of a hotspot call (~20 ms) */

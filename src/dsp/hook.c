@@ -368,12 +368,12 @@ COLD static void rxmode_read(void)
         rx_pc[b] = m[0] == RXCFG_MAGIC && (m[1 + b] >> 5 & 1u);
         rx_ts[b] = m[0] == RXCFG_MAGIC ? (int)(m[1 + b] >> 6 & 3u) : 0;
     }
-    {   /* our DMR ID (TX config [3], 0x80001F80 + 12, written by the ARM): private calls to us pass a private-call
+    {   /* our DMR ID (TX config [14]; [3] is the channel's own: NXDN ID, M17 text; written by the ARM): private calls to us pass a private-call
            filter (the answer to a call can come from another ID: BrandMeister's parrot answers PC 262997 from 9990) */
         volatile uint32_t *t = (volatile uint32_t *)0x80001F80u;
         *l1dibar = 0x80001F80u; *l1diwc = 16;
         for (w = 0; w < 10000 && *l1diwc; w++) ;
-        rx_own_id = t[0] == 0x54524D44u ? t[3] & 0xFFFFFFu : 0;
+        rx_own_id = t[0] == 0x54524D44u ? t[14] & 0xFFFFFFu : 0;
         for (b = 0; b < 2; b++) hz[b] = t[0] == 0x54524D44u ? t[12 + b] : 0;      /* txcfg_t hz */
     }
     {   /* [3]: DMR colour code per band (0xCC01 << 16 | B << 8 | A); older ARM firmware: none, any is received */
@@ -2638,7 +2638,9 @@ COLD static void tx_align(void)
         walk_try++;
         dtx.n_wake = 1000; dtx.shift_syms = 0; walk_st = W_WAKE;
         tx_al_mode = 4;
-    } else if (walk_st != W_OFF) walk_st = W_OFF;
+    } else if (walk_st == W_REWAKE) walk_st = W_TALK;             /* the downlink came just before our re-key: talk, and the ARM
+                                                                     watches the release as after W_KEY */
+    else walk_st = W_OFF;
 #endif
 #ifdef TX_WAKE_SWEEP
     if (dtx.n_wake) { dtx.n_wake = wk_tab[wk_cal_n % 4u]; tx_al_n = wk_cal_n++; }
@@ -2755,7 +2757,7 @@ COLD static void walk_tick(void) {}
 #ifndef HOST
 #define HS_ADDR  0x80001F40u
 #define HS_MAGIC 0x53484D4Du
-static uint8_t hs_seq_seen DDRBSS, hs_rd DDRBSS, hs_active DDRBSS;
+static uint8_t hs_seq_seen DDRBSS, hs_rd DDRBSS, hs_rs DDRBSS, hs_active DDRBSS;   /* hs_rs: hs_rd's slot, terminal mode (6 do not divide 256) */
 static uint32_t hs_req_ms DDRBSS, hs_play_ms DDRBSS, hs_poll DDRBSS;
 uint32_t hs_stat[6] DDRBSS;            /* debug (peek): calls, frames, underruns, requests, ends, checksum */
 static uint8_t hs_frame[9] DDRBSS;
@@ -3042,7 +3044,7 @@ COLD static void term_tx_send(void)
     }
     if (t_tx && read_tsc() - tx_last_tsc > TX_GAP_CYC) {   /* transmission over: last marker */
         uint8_t e[13] = { 2 };
-        if (mb_send(0x62, e, 13)) t_tx = 0;
+        if (mb_send(0x62, e, 13)) { t_tx = 0; t_tx_last_r = -1; }     /* the ring's old slot is no frame of the next one */
     }
 }
 
@@ -3381,7 +3383,7 @@ COLD static void hs_tick(void)
     else if (hrq_r != hrq_w) hr_send();
     ms = now_ms();
     if (m[4] != hs_seq_seen) {                    /* new call */
-        hs_seq_seen = m[4]; hs_rd = 0; hs_active = m[5];
+        hs_seq_seen = m[4]; hs_rd = 0; hs_rs = 0; hs_active = m[5];
         hs_play_ms = ms + 60u; hs_stat[0]++; hs_stat[2] = 0; hs_stat[5] = 0;
         if (hs_active && t_mode == 2) { hq_r = hq_w; hq_eot = 0; }
         else if (hs_active) { t_w = 0; t_pend = 0; t_sig = 0; t_new = 1; term_call = 1; trm_kind = 0; term_stat[0]++; }
@@ -3400,8 +3402,9 @@ COLD static void hs_tick(void)
     avail = (uint8_t)(wr - hs_rd);
     if ((int32_t)(ms - hs_play_ms) >= 0) {
         if (avail) {
-            const volatile uint8_t *slot = m + 8 + (hs_rd % 6u) * 9u;
+            const volatile uint8_t *slot = m + 8 + (hs_rs % 6u) * 9u;
             for (w = 0; w < 9; w++) hs_frame[w] = slot[w];
+            hs_rs = (uint8_t)((hs_rs + 1u) % 6u);
             hs_rd++; avail--; hs_stat[1]++;
             hs_deliver(hs_frame);
         } else if (m[7]) {

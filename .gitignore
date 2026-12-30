@@ -120,3 +120,5 @@ src/test/hs_arm.inc
 src/test/hs_dsp.inc
 src/test/page_csv_test
 src/test/page_csv.inc
+src/test/mq_test
+src/test/mq.inc

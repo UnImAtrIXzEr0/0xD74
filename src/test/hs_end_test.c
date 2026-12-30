@@ -18,7 +18,7 @@ static uint8_t st_mode;
 static uint8_t fifo[FIFO_N][12];
 static volatile uint16_t fifo_wr, fifo_rd;
 static volatile uint8_t term_eot_pending;
-static uint8_t hs_seq, hs_wr;
+static uint8_t hs_seq, hs_wr, hs_ws;
 static uint8_t rx_hdr_a[41];
 #define RX_HDR_A rx_hdr_a
 static uint32_t dsp_tick;
@@ -52,7 +52,7 @@ static uint32_t t_end_ms, term_stat[6];
 static int term_call;
 static int16_t t_soft[9][72];
 #define HS_ADDR 0x80001F40u
-static uint8_t hs_seq_seen, hs_rd, hs_active, hs_frame[9];
+static uint8_t hs_seq_seen, hs_rd, hs_rs, hs_active, hs_frame[9];
 static uint32_t hs_req_ms, hs_play_ms, hs_poll, hs_stat[6];
 static const uint8_t ambe_null[9] = { 0x9E, 0x8D, 0x32, 0x88, 0x26, 0x1A, 0x3F, 0x61, 0xE8 };
 static int mb_send(int cmd, const uint8_t *p, int n) { uint8_t d[16]; memset(d, 0, 16); memcpy(d, p, (size_t)n); if (cmd == 0x61) mmdvm_dsp_req(d); return 1; }
@@ -68,6 +68,29 @@ static void step(int n)                                   /* n x 4 ms */
     }
 }
 static void talk(int frames) { uint8_t f[12] = { 1, 2, 3 }; while (frames--) { term_frame(f); step(5); } }
+/* n numbered frames, the host 10 ahead; 5 s of them take the 8-bit frame counters round: how many came out of order? */
+static int order(int n, int hot)
+{
+    int sent = 0, seen = 0, wrong = 0, i, v;
+    uint8_t f[12] = { 0 };
+    while (seen < n) {
+        while (sent < n && sent < seen + 10) { f[0] = (uint8_t)(sent >> 8); f[1] = (uint8_t)sent; term_frame(f); sent++; }
+        if (hot) {
+            uint8_t r = hq_w;
+            clk += 4; hs_poll |= 7u; hs_tick();
+            for (; r != hq_w; r++, seen++) wrong += (hq[r % HQ_N][0] << 8 | hq[r % HQ_N][1]) != seen;
+            hq_r = hq_w;
+        } else {
+            uint32_t c = hs_stat[1];
+            step(1);
+            if (hs_stat[1] == c) { if (clk > 4000000u) return -1; continue; }
+            for (v = i = 0; i < 16; i++) v = v << 1 | (t_soft[t_w][i] == 10);
+            wrong += v != seen++;
+        }
+        if (clk > 4000000u) return -1;
+    }
+    return wrong;
+}
 static void ck(const char *w, int got, int want) { printf("%-76s %d %s\n", w, got, got == want ? "ok" : "WRONG"); if (got != want) bad++; }
 int main(void)
 {
@@ -75,6 +98,9 @@ int main(void)
     if (mmap((void *)0x80001000u, 0x1000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED
         || mmap((void *)0x01844000u, 0x1000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED) { perror("mmap"); return 2; }
     mmdvm_term_update(1); step(5);
+    term_header(h);
+    ck("terminal: 14 s of a call, frames out of order", order(700, 0), 0);
+    term_eot_pending = 1; step(150);
     term_header(h); talk(50);
     ck("terminal: a call plays on band A", term_call, 1);
     term_eot_pending = 1; step(150);
@@ -96,7 +122,9 @@ int main(void)
     ck("hotspot: a call is on the air", keyed, 1);
     step(800);
     ck("  the host is gone: released", keyed, 0);
-    hs_header(h); talk(50);
+    hs_header(h);
+    ck("hotspot: 14 s of a call, frames out of order", order(700, 1), 0);
+    talk(50);
     ck("hotspot: the next call is on the air", keyed, 1);
     mmdvm_term_update(0); step(100);
     ck("hotspot: menu 997 off during a call: released", keyed, 0);

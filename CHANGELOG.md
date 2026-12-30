@@ -34,6 +34,13 @@ This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f4. Not tested on a r
   time-out timer, and later calls were ignored.
 - **CAT:** a hotspot program that was stopped in the middle of a message made the radio swallow the next commands.
 - **PAGES.CSV:** a page with many quotation marks could lose the end of its line, so that the next page stood behind it in the same line.
+- **MMDVM terminal mode (997):** in long calls from the program, D-STAR voice had three wrong frames (60 ms) every 5 seconds. In the
+  other modes the same happened less often, when the program sent more than 16 frames ahead.
+- **MMDVM terminal mode (997):** your own D-STAR call could start with 20 ms of the one before.
+- **DMR:** with a TG filter and a private call on one band, and an NXDN or M17 channel selected on the other, private calls to your own ID
+  were not heard.
+- **DMR on a repeater or duplex hotspot:** when the repeater came up at the very moment the radio was about to try again, letting go of
+  PTT might not have ended the call.
 - **Digipeater:** very long APRS packets overwrote up to 7 bytes of memory when the radio added its own call to the path.
 - **A call that breaks off after a moment** no longer leaves a scrap of speech (up to 60 ms) that was played at the start of the next one.
 - **More stack for the task that handles calls and texts:** counted at the worst case, only about 100 bytes were left.

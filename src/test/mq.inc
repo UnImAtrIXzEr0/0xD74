@@ -1,6 +1,7 @@
-#define MQ_N 32u                                /* a power of 2: mq_wr and mq_rd are 8-bit counters */
+#define MQ_N 24u
 static struct { uint8_t cmd, len; uint8_t d[218]; } mq[MQ_N];
-static volatile uint8_t mq_wr, mq_rd;
+static volatile uint8_t mq_wr, mq_rd;          /* counters; the places in mq[] on their own, as 24 does not divide 256: */
+static uint8_t mq_wi, mq_ri;
 uint32_t mq_cnt[6];                             /* debug: frames in, dropped (full), to DSP, frames out, chunk errors,
                                                    lost markers out */
 static uint8_t mq_space(void)
@@ -20,10 +21,11 @@ static void tq_fill(uint8_t rd)
     unsigned i;
     while ((uint8_t)(tq_wr - rd) < TQ_SLOTS && mq_rd != mq_wr) {
         volatile uint8_t *sl = TQ + 64u + (tq_wr % TQ_SLOTS) * TQ_SLOT;
-        const uint8_t *e = &mq[mq_rd % MQ_N].cmd;
-        unsigned n = mq[mq_rd % MQ_N].len;
+        const uint8_t *e = &mq[mq_ri].cmd;
+        unsigned n = mq[mq_ri].len;
         sl[0] = e[0]; sl[1] = (uint8_t)n;
-        for (i = 0; i < n; i++) sl[2 + i] = mq[mq_rd % MQ_N].d[i];
+        for (i = 0; i < n; i++) sl[2 + i] = mq[mq_ri].d[i];
+        if (++mq_ri >= MQ_N) mq_ri = 0;
         mq_rd++;
         TQ[6] = ++tq_wr;
         mq_cnt[2]++;
@@ -40,9 +42,10 @@ static void mq_put(uint8_t cmd, const uint8_t *p, unsigned n)
     if (n < 2u || n > sizeof mq[0].d) return;
     if ((uint8_t)(mq_wr - mq_rd) >= MQ_N) mq_cnt[1]++;     /* full: dropped; but the call below has to start */
     else {
-        mq[mq_wr % MQ_N].cmd = cmd;
-        mq[mq_wr % MQ_N].len = (uint8_t)n;
-        for (i = 0; i < n; i++) mq[mq_wr % MQ_N].d[i] = p[i];
+        mq[mq_wi].cmd = cmd;
+        mq[mq_wi].len = (uint8_t)n;
+        for (i = 0; i < n; i++) mq[mq_wi].d[i] = p[i];
+        if (++mq_wi >= MQ_N) mq_wi = 0;
         mq_wr++;
         mq_cnt[0]++;
     }

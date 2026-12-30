@@ -43,6 +43,12 @@ page_csv.inc: ../arm/ui.c
 # PAGES.CSV lines: length, end, quotes (src/arm/ui.c): ./page_csv_test
 page_csv_test: page_csv_test.c page_csv.inc
 	$(CC) -O1 -Wall -Wno-unused-function -o $@ $<
+mq.inc: ../arm/mmdvm.c
+	sed -n '/^#define MQ_N/,/^void mmdvm_tq_req/p' $< > $@
+	sed -n '/^void mmdvm_tq_req/,/^}/p' $< | tail -n +2 >> $@
+# frames of a long host call, terminal mode (src/arm/mmdvm.c): ./mq_test
+mq_test: mq_test.c mq.inc
+	$(CC) -O1 -Wall -Wno-unused-function -o $@ $<
 # CAT / MMDVM splitter of the ARM firmware (mmdvm_com, cut out of src/arm/mmdvm.c): ./mmdvm_com_test
 mmdvm_com.inc: ../arm/mmdvm.c
 	sed -n '/^static int cat_char/,/^}/p; /^static int frame_start/,/^}/p; /^static void cat_byte/,/^}/p; /^void mmdvm_com/,/^}/p' $< > $@
@@ -143,7 +149,7 @@ ambe_file: ambe_file.c xombe_host.o
 clean:
 	rm -rf hook_sim pgst_gen pgst_test voc_compare dmr_test ambe_file ambe_params dmr_tx_test dmr_lc_test mmdvm_check stub ysf_tx_test ysf_mmdvm_check \
 	    p25_test p25_tx_test imbe_enc_test xe_test mmdvm_com_test mmdvm_com.inc \
-	    hs_end_test hs_arm.inc hs_dsp.inc tsc_test voc_rest_test page_csv_test page_csv.inc
+	    hs_end_test hs_arm.inc hs_dsp.inc tsc_test voc_rest_test page_csv_test page_csv.inc mq_test mq.inc
 .PHONY: all clean
 # direct AMBE+2 encoder (vocoder/xe.c, xombe enc/stepped.c): stepped == xombe_enc_frame_bits, block-paced run:
 #   ./xe_test in8k.pcm [out8k.pcm]

@@ -269,6 +269,7 @@ static void publish_txcfg(uint32_t band, const urmode_t *m)
                                                     the key-up stays D-STAR. M17: text 5 */
     if (m->kind == 2 && ysftx_get()) mode |= 1u << 29;                      /* YSF TX (653): VW */
     if (m->kind == 1) mode |= tx_cc(band) << 24 | 1u << 28 | 1u << 29 | (band & 1u) << 30;     /* colour code (bit 28: valid, 0 allowed); the band (29: valid) */
+    TXCFG[14] = dmr_my_id();                                                /* whatever the target: hook.c rx_own_id */
     if (TXCFG[0] == TXCFG_MAGIC && (TXCFG[1] & ~(1u << 31)) == mode && TXCFG[2] == m->dst && TXCFG[3] == id
         && TXCFG[5] == c[0] && TXCFG[6] == c[1] && TXCFG[7] == c[2]) return;
     {   /* bit 31 (simplex channel, no walk) is tx_freq()'s (trim.c), in the DSP-control task: kept, in one step */
