@@ -351,9 +351,9 @@ all other cases [BCN] is the APRS beacon key as before; with APRS on the other b
 
 **With an interval the radio transmits by itself**, about 2 s each time, while its operating band is on a DMR channel: the first
 time a minute after you go to the channel, not while somebody talks on your slot, and only once per interval even if nobody
-answers. A report sent behind a call or with [BCN] counts too. `1 min` is meant for being on the move with your own hotspot: it costs battery, and on a
-repeater it takes a slot every minute. With an open squelch (level 0) none is sent. Don't use it on a repeater whose
-operator does not want automatic transmissions. The intervals can only be set in the radio's menu; the codeplug editor shows
+answers. A report sent behind a call or with [BCN] counts too. `1 min` is meant for being on the move with your own hotspot: it costs battery.
+With an open squelch (level 0) none is sent. Don't use it on a shared repeater, see the warning under
+[Transmit](#transmit-put-the-band-in-dv-mode-and-set-the-ur-call). The intervals can only be set in the radio's menu; the codeplug editor shows
 them as `On`. Positions of others are not decoded.
 
 **Text messages over DMR.** On a DMR channel (DV or DR with a DMR target in UR), write an APRS message to `DM` and the DMR ID, for example
@@ -528,8 +528,8 @@ silently: wait for the TX indicator before you talk. The display stays lit for t
 > other timeslot, where a DMR radio has to switch its transmitter off (ETSI TS 102 361-1, 10.2.3.1.1). It can block whoever talks
 > there. The timing inside our own slot has only been set against a hotspot. Your own hotspot, as long as nobody else transmits
 > to it, and direct calls between radios are fine. So is listening to a repeater.
-> Texts and positions count too: with a DMR ID set (menu 993) the radio confirms every text to that ID by itself, without PTT. Without
-> an ID it sends no DMR at all, so take the ID out before you listen to a repeater.
+> Texts and positions count too: with a DMR ID set (menu 993) the radio confirms every text to that ID by itself, without PTT. To only
+> listen to a repeater, take the ID out and set menu **110 TX Inhibit** = On: without an ID, PTT still sends, as D-STAR.
 
 For testing, use parrots (DMR 9990 private call, YSF parrot, NXDN TG 10, M17 echo, P25 TG 10) rather than live talkgroups.
 
@@ -764,7 +764,7 @@ You need:
   connection: 0xD74 is [not offered as a finished firmware](#important), your computer builds it.
 
 1. Save your memories (MCP-D74, or the SD card export).
-2. [Download 0xD74](https://github.com/jcmerg/0xD74/archive/refs/heads/main.zip) and unpack it.
+2. [Download 0xD74](https://github.com/jcmerg/0xD74/archive/refs/heads/main.zip) (the original, V2.15) or this fork's branch, and unpack it.
 3. In a terminal window, in the 0xD74 folder, build the firmware:
 
 ```sh
@@ -772,7 +772,7 @@ python3 build.py
 ```
 
 It fetches the compilers once (Arm's, and TI's after you accept TI's licence) and the codec xombe, each from its own project,
-and builds both images. At the end it says whether they are identical to the ones tested on the radio. On a Mac with an Apple chip
+and builds both images. At the end it says whether they are identical to the released V2.15; those of this fork never are. On a Mac with an Apple chip
 the compilers run in emulation, which takes much longer.
 
 4. Connect the radio, turn it on normally, and install:
@@ -901,7 +901,7 @@ programming mode, with a power-cycle in between. The order doesn't matter.
    make flash-arm PORT=/dev/cu.usbmodemXXXX
    ```
 4. Turn the radio off, then **on normally**. You should see the 0xD74 power-on logo, and
-   **Menu → Configuration → System → 991 Version** should show **V2.15-r1**.
+   **Menu → Configuration → System → 991 Version** should show **V2.15-r2**.
 
 Notes:
 - **The bootloader is never touched.** The flasher refuses to write below flash `0x00200000`. Whatever goes wrong
@@ -914,7 +914,7 @@ Notes:
   .venv/bin/python tools/thd74flash.py flashseg --port … --segment DATA_00E0 --image re/v111/02_DATA_00E0_00e00000.bin --execute
   .venv/bin/python tools/thd74flash.py flashstock --port … --firmware re/v111/00_FIRMWARE_00200000.bin --execute
   ```
-- **The version in programming mode** shows 0xD74's version (V2.15-r1). CAT `FV` keeps answering V1.11, so
+- **The version in programming mode** shows 0xD74's version (V2.15-r2). CAT `FV` keeps answering V1.11, so
   Kenwood's PC programming software still recognises the radio.
 
 ## Troubleshooting

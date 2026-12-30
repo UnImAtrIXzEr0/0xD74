@@ -5,7 +5,7 @@ you update: see [Flash](README.md#flash).
 
 ## Unreleased
 
-This branch (polite transmit on DMR repeaters) shows its version as V2.15-r1, to tell it from the V2.15-f4 package it is based on. Not tested on a radio.
+This branch (polite transmit on DMR repeaters) shows its version as V2.15-r2, to tell it from the V2.15-f5 package it is based on. Not tested on a radio.
 
 ### Added
 - **Codeplug editor:** a backup can be put back, from the browser's list or from a file. It becomes a list of changes to look through before
@@ -13,6 +13,10 @@ This branch (polite transmit on DMR repeaters) shows its version as V2.15-r1, to
 - **DMR, polite transmit:** on a repeater or duplex hotspot, PTT is refused with the deny beep while somebody talks on your timeslot,
   while the repeater holds the slot for a call on another talkgroup, or when it has another color code. The carrier in the other timeslot
   is not changed by this.
+
+### Changed
+- **DMR:** the README now warns against transmitting on a shared two-slot repeater: the carrier stays on during the other timeslot, as it
+  did before.
 
 ### Fixed
 - **A stray `0xE0` byte on the USB or Bluetooth port** no longer swallows CAT commands while menu 997 is Off.
@@ -44,6 +48,8 @@ This branch (polite transmit on DMR repeaters) shows its version as V2.15-r1, to
 - **MMDVM hotspot mode (997):** after a call that was cut off right at its end (time-out timer, PTT, menu 997), the next call could leave
   the transmitter on until the time-out timer.
 - **MMDVM hotspot mode (997):** turning 997 off and on again quickly during a call left the transmitter on until the time-out timer.
+- **MMDVM hotspot mode (997):** when a call began at the very moment the last one was ended or cut off, or when 997 was switched during a call,
+  the transmitter could stay on until the time-out timer. The radio now watches a call by itself and lets go of PTT within a moment.
 - **MMDVM hotspot mode (997):** when a call from the program was refused or cut off and the program went on sending for more than 5 seconds,
   the radio reported its queue as full from then on, and MMDVMHost sent no further call until the radio was restarted.
 - **MMDVM hotspot mode (997):** a call that had to wait more than 2 seconds for a pager burst was cut off after the program's end mark.
