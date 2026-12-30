@@ -450,8 +450,9 @@ COLD static int m17_call_band(void)
     if (!m17_on) return -1;
     for (i_m17 = 0; i_m17 < 2; i_m17++) {
         b = i_m17 == 0 ? (owner >= 0 ? owner : 0) : (owner >= 0 ? 1 - owner : 1);
-        /* in a call and a frame decoded within the last 4 frames (160 ms): a lost end cannot hold the other band */
-        if (m17s[b]->in_call && (uint32_t)(rxs[b]->t - m17s[b]->last_ok_t) < 4u * 1920u) return b;
+        /* in a call and a frame decoded within the last 4 frames (160 ms): a lost end cannot hold the other band. Nor can
+           a band that is skipped: its clock stands still, soon after a data or encrypted call (no voice: never the owner) */
+        if (m17s[b]->in_call && !skipping[b] && (uint32_t)(rxs[b]->t - m17s[b]->last_ok_t) < 4u * 1920u) return b;
     }
     return -1;
 }
@@ -2014,6 +2015,8 @@ int16_t *d74_process(void *ring, int16_t *src)
     if (!inited) init_all();
     m17b = m17_call_update();                         /* (also runs the MMDVM terminal host-frame stage, trm_tick;
                                                          the bands do not yield to it yet, see cyc_max) */
+    if (m17b >= 0 && ann_cmd == 0x5F && ann_band == m17b) ann_last_block = blocks;   /* data / encrypted: no voice frames keep
+                                                         the call on the display */
     hold = m17_tx_hold() || DSP_ASLEEP();             /* band_restart when it ends */
     t0 = read_tsc();
 #ifdef DBG_PROF

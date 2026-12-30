@@ -130,6 +130,7 @@ M17_COLD static void set_call(m17_rx_t *m, int kind)
     m17_call_decode(m->lsf.src, m->src);
     m17_call_decode(m->lsf.dst, m->dst);
     m->in_call = 1;
+    m->mute = m17_type_mute(type);
     if (kind == 1) m->n_late++;
     if (m->call_cb) m->call_cb(m->ctx, kind, m->src, m->dst, type);
 }
@@ -220,7 +221,7 @@ M17_COLD static void service_viterbi(m17_rx_t *m)
         m->fn = (uint16_t)(pl[0] << 8 | pl[1]);
         m->last_ok_t = m->fe->t;
         m->expect = m->ready_ts + FRAME_SAMPLES; m->fly_ok = 1;
-        if (m->voice_cb && m->in_call) {               /* voice only inside an identified call */
+        if (m->voice_cb && m->in_call && !m->mute) {   /* voice only inside an identified call */
             m->voice_cb(m->ctx, pl + 2); m->voice_cb(m->ctx, pl + 10);
             m->n_vframes += 2;
         }

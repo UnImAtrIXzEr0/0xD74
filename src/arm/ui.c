@@ -32,6 +32,7 @@
  */
 #include <stdint.h>
 #include "dapnet.h"
+#include "../m17.h"
 
 /* ---- stock firmware (Thumb addresses |1) ---- */
 #define REDRAW_BITS   ((void (*)(uint16_t *))0xc0025a77u)  /* copy UI redraw-request bits (0xC235E1A0) */
@@ -1007,13 +1008,14 @@ static void m17_msg(const volatile uint8_t *d)
         else if (t[0] == 'M' && t[1] == '1' && t[2] == '7' && t[3] == '-') { q = put_s(q, "M17"); t += 4; }
         for (; *t && q < ur + 8; t++) if (*t != ' ' && *t != '-') *q++ = *t;
         *q = 0;
-        {   /* type field: CAN bits 7..10, encryption bits 3..4 */
+        {   /* type field: CAN; data and encrypted calls are shown, not played */
             char msg[16];
             uint32_t ty = ((uint32_t)d[13] << 8) | d[14];
-            q = put_dec(put_s(msg, "CAN "), (ty >> 7) & 15u);
+            q = put_dec(put_s(msg, "CAN "), m17_type_can(ty));
+            int mu = m17_type_mute(ty);
             *q = 0;
-            ds_lines((ty >> 3) & 3u ? "M17 ENC" : "M17", msg, 0);
-            if ((ty >> 3) & 3u) q = put_s(q, " ENC");
+            ds_lines(mu == 2 ? "M17 ENC" : mu ? "M17 DATA" : "M17", msg, 0);
+            if (mu) q = put_s(q, mu == 2 ? " ENC" : " DATA");
             *q = 0;
             ds_call(d[12] & 1, src, "M17 ", ur, 0, msg);
         }

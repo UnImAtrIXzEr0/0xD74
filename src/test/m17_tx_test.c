@@ -1,7 +1,8 @@
 /* Host test for m17_tx / m17_rx: an M17 voice call rendered to 48 kHz baseband and received by
  * dmr_rx (front end) + m17_rx: LSF callsigns, stream frames, Codec2 payload bytes compared with what was sent.
- *   m17_tx_test [-n noise_rms] [-i] [-late seconds] [-meta] [-z seconds] [baseband.wav]
- *   -meta: the sender changes META with every superframe, as position or text in it does */
+ *   m17_tx_test [-n noise_rms] [-i] [-late seconds] [-meta] [-type hex] [-z seconds] [baseband.wav]
+ *   -meta: the sender changes META with every superframe, as position or text in it does
+ *   -type: the call's TYPE field; no voice may come out if m17_type_mute says so */
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -79,16 +80,25 @@ int main(int argc, char **argv)
     int16_t b[24];
     int blocks = 0, stopped = 0, fails = 0, ai = 1;
     double late = 0, zs = 0;
-    int meta = 0;
+    int meta = 0, type = M17_TYPE_VOICE_3200, mute;
+    /* TYPE -> 0 play, 1 data, 2 encrypted */
+    static const uint16_t ty[][2] = {
+        { 0x0005, 0 }, { 0x0025, 0 }, { 0x0785, 0 },                    /* voice; position in META; CAN 15 */
+        { 0xC005, 0 }, { 0x1005, 0 }, { 0x2E05, 0 }, { 0xF785, 0 },     /* voice with random upper bits (M17Gateway) */
+        { 0x0000, 0 }, { 0x0004, 0 }, { 0x0001, 0 },                    /* contradictory in a stream: play */
+        { 0x0003, 1 }, { 0x0007, 1 }, { 0xC003, 1 }, { 0x000D, 2 }, { 0x0015, 2 }, { 0x001D, 2 }, { 0xC00D, 2 },
+        { 0x2000, 0 }, { 0x2010, 0 }, { 0x2035, 0 }, { 0x2107, 0 }, { 0x200D, 0 },     /* spec 3: voice, META, CAN, signed */
+        { 0x1000, 1 }, { 0x3000, 1 }, { 0x2200, 2 }, { 0x28F0, 2 }, { 0x2C03, 2 } };
     while (ai < argc && argv[ai][0] == '-') {
         if (!strcmp(argv[ai], "-n") && ai + 1 < argc) { noise_rms = atof(argv[ai + 1]); ai += 2; }
         else if (!strcmp(argv[ai], "-late") && ai + 1 < argc) { late = atof(argv[ai + 1]); ai += 2; }
         else if (!strcmp(argv[ai], "-z") && ai + 1 < argc) { zs = atof(argv[ai + 1]); ai += 2; }
         else if (!strcmp(argv[ai], "-i")) { invert = 1; ai++; }
         else if (!strcmp(argv[ai], "-meta")) { meta = 1; ai++; }
+        else if (!strcmp(argv[ai], "-type") && ai + 1 < argc) { type = (int)strtol(argv[ai + 1], 0, 16); ai += 2; }
         else if (!strcmp(argv[ai], "-1")) { one_stage = 1; ai++; }
         else if (!strcmp(argv[ai], "-c2") && ai + 1 < argc) { c2f = fopen(argv[ai + 1], "rb"); ai += 2; }
-        else { fprintf(stderr, "usage: m17_tx_test [-n noise] [-i] [-late s] [-meta] [-z s] [baseband.wav]\n"); return 2; }
+        else { fprintf(stderr, "usage: m17_tx_test [-n noise] [-i] [-late s] [-meta] [-type hex] [-z s] [baseband.wav]\n"); return 2; }
     }
     dmr_rx_init(&fe, 0, 0, 0); fe.dmr_off = 0;
     ysf_rx_init(&ys, &fe, 0, 0, 0);
@@ -102,10 +112,14 @@ int main(int argc, char **argv)
         printf(mr.n_vframes || ncall[0] || ncall[1] ? "FAILED\n" : "PASS\n");
         return mr.n_vframes != 0;
     }
+    for (unsigned i = 0; i < sizeof ty / sizeof ty[0]; i++)
+        if (m17_type_mute(ty[i][0]) != ty[i][1]) { printf("FAIL: TYPE %04X: %d\n", ty[i][0], m17_type_mute(ty[i][0])); fails++; }
+    if (m17_type_can(0x0785) != 15 || m17_type_can(0x2007) != 7 || m17_type_can(0xC005) != 0) { printf("FAIL: CAN\n"); fails++; }
     memset(&tx, 0, sizeof tx);
     m17_call_encode("N0CALL", tx.lsf.src);
     m17_call_encode("M17-672 E", tx.lsf.dst);
-    tx.lsf.type[1] = M17_TYPE_VOICE_3200;
+    tx.lsf.type[0] = (uint8_t)(type >> 8); tx.lsf.type[1] = (uint8_t)type;
+    mute = m17_type_mute((unsigned)type) != 0;
     tx.n_pre = 1; tx.amp = 8000.0f; tx.voice = vsrc;
     late_skip = (int)(late / 0.02);
     for (int i = 0; i < 400; i++) { memset(b, 0, sizeof b); rx_block(b); }
@@ -134,9 +148,10 @@ int main(int argc, char **argv)
     if (strcmp(got_src, "N0CALL") || strcmp(got_dst, "M17-672 E")) { printf("FAIL: callsigns '%s' '%s'\n", got_src, got_dst); fails++; }
     if (noise_rms == 0 && late == 0) {
         if (mr.n_lsf_ok != 1 || mr.n_end != 1) { printf("FAIL: LSF / end\n"); fails++; }
-        if (nmatch != ns) { printf("FAIL: voice\n"); fails++; }
+        if (nmatch != (mute ? 0 : ns)) { printf("FAIL: voice\n"); fails++; }
     }
-    if (late > 0 && (ncall[1] != 1 || nmatch < ns - late_skip - 24)) { printf("FAIL: late entry\n"); fails++; }
+    if (mute && mr.n_vframes) { printf("FAIL: voice frames of a call that is none\n"); fails++; }
+    if (late > 0 && (ncall[1] != 1 || (!mute && nmatch < ns - late_skip - 24))) { printf("FAIL: late entry\n"); fails++; }
     if (argc > ai) { FILE *w = fopen(argv[ai], "wb"); wav_hdr(w, na); fwrite(all, 2, na, w); fclose(w); }
     printf(fails ? "FAILED\n" : "PASS\n");
     return fails != 0;
