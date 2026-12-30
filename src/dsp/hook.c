@@ -62,7 +62,8 @@ static unsigned dbg_toggles, dbg_jumps; static float dbg_maxratio = 1.0f, dbg_la
 #define HIRX
 #define HISTACK
 #define COLD
-static uint32_t read_tsc(void) { static uint32_t t; return t += 1000; }
+uint32_t sim_tsc, sim_tsc_step = 1000;           /* tsc_test.c drives the counter itself, at the radio's pace */
+static uint32_t read_tsc(void) { return sim_tsc += sim_tsc_step; }
 static void start_tsc(void) {}
 static int32_t *host_ch[2];
 void dmr_test_channels(int32_t *a, int32_t *b) { host_ch[0] = a; host_ch[1] = b; }
@@ -201,9 +202,13 @@ static void dbg_period(uint32_t t0);
 static uint32_t dbg_blk_t0;
 #endif
 COLD static void spk_prefill_tick(void);
+static uint32_t tx_last_tsc;
 COLD static uint32_t now_ms(void)
 {
     uint32_t t = read_tsc();
+    /* the last TX block stays at most 5.8 s ago: when TSCL came round to it (every 15.4 s) a transmission long over
+       looked live again for 10 ms: the receivers paused and a call being heard lost its sync (0.4 s of voice) */
+    if (t - tx_last_tsc > 0x60000000u) tx_last_tsc = t - 0x60000000u;
     spk_prefill_tick();
 #ifdef DBG_DMA
     dbg_blk_t0 = t;
@@ -363,12 +368,12 @@ COLD static void rxmode_read(void)
         rx_pc[b] = m[0] == RXCFG_MAGIC && (m[1 + b] >> 5 & 1u);
         rx_ts[b] = m[0] == RXCFG_MAGIC ? (int)(m[1 + b] >> 6 & 3u) : 0;
     }
-    {   /* our DMR ID (TX config [3], 0x80001F80 + 12, written by the ARM): private calls to us pass a private-call
+    {   /* our DMR ID (TX config [14]; [3] is the channel's own: NXDN ID, M17 text; written by the ARM): private calls to us pass a private-call
            filter (the answer to a call can come from another ID: BrandMeister's parrot answers PC 262997 from 9990) */
         volatile uint32_t *t = (volatile uint32_t *)0x80001F80u;
         *l1dibar = 0x80001F80u; *l1diwc = 16;
         for (w = 0; w < 10000 && *l1diwc; w++) ;
-        rx_own_id = t[0] == 0x54524D44u ? t[3] & 0xFFFFFFu : 0;
+        rx_own_id = t[0] == 0x54524D44u ? t[14] & 0xFFFFFFu : 0;
         for (b = 0; b < 2; b++) hz[b] = t[0] == 0x54524D44u ? t[12 + b] : 0;      /* txcfg_t hz */
     }
     {   /* [3]: DMR colour code per band (0xCC01 << 16 | B << 8 | A); older ARM firmware: none, any is received */
@@ -2633,7 +2638,9 @@ COLD static void tx_align(void)
         walk_try++;
         dtx.n_wake = 1000; dtx.shift_syms = 0; walk_st = W_WAKE;
         tx_al_mode = 4;
-    } else if (walk_st != W_OFF) walk_st = W_OFF;
+    } else if (walk_st == W_REWAKE) walk_st = W_TALK;             /* the downlink came just before our re-key: talk, and the ARM
+                                                                     watches the release as after W_KEY */
+    else walk_st = W_OFF;
 #endif
 #ifdef TX_WAKE_SWEEP
     if (dtx.n_wake) { dtx.n_wake = wk_tab[wk_cal_n % 4u]; tx_al_n = wk_cal_n++; }
@@ -2659,7 +2666,7 @@ uint32_t d74_txstack[4096] HISTACK  /* 16 KB: the TX hook and xombe's encoder st
     __attribute__((aligned(8)))
 #endif
     ;
-static uint32_t tx_last_tsc, tx_rel_units, tx_rel_bursts;
+static uint32_t tx_rel_units, tx_rel_bursts;
 #ifdef HOST
 static uint32_t tx_vf;                           /* test voice (no vocoder): frame count */
 #endif
@@ -2750,7 +2757,7 @@ COLD static void walk_tick(void) {}
 #ifndef HOST
 #define HS_ADDR  0x80001F40u
 #define HS_MAGIC 0x53484D4Du
-static uint8_t hs_seq_seen DDRBSS, hs_rd DDRBSS, hs_active DDRBSS;
+static uint8_t hs_seq_seen DDRBSS, hs_rd DDRBSS, hs_rs DDRBSS, hs_active DDRBSS;   /* hs_rs: hs_rd's slot, terminal mode (6 do not divide 256) */
 static uint32_t hs_req_ms DDRBSS, hs_play_ms DDRBSS, hs_poll DDRBSS;
 uint32_t hs_stat[6] DDRBSS;            /* debug (peek): calls, frames, underruns, requests, ends, checksum */
 static uint8_t hs_frame[9] DDRBSS;
@@ -3037,7 +3044,7 @@ COLD static void term_tx_send(void)
     }
     if (t_tx && read_tsc() - tx_last_tsc > TX_GAP_CYC) {   /* transmission over: last marker */
         uint8_t e[13] = { 2 };
-        if (mb_send(0x62, e, 13)) t_tx = 0;
+        if (mb_send(0x62, e, 13)) { t_tx = 0; t_tx_last_r = -1; }     /* the ring's old slot is no frame of the next one */
     }
 }
 
@@ -3067,6 +3074,7 @@ static uint8_t hq[HQ_N][12] DDRBSS, hq_w DDRBSS, hq_r DDRBSS, hq_eot DDRBSS;
 static uint8_t hs_sd[60] DDRBSS;
 static uint8_t ht_cur[12] DDRBSS, ht_nxt[12] DDRBSS, ht_cur_fn DDRBSS, ht_nxt_fn DDRBSS, ht_nxt_null DDRBSS;
 static uint8_t ht_on DDRBSS, ht_end DDRBSS, ht_done DDRBSS;
+static uint8_t ht_old DDRBSS;         /* a new host call is in, the key-up on air is still the last one's: not its frames */
 static int ht_rk DDRBSS;
 static uint32_t ht_end_blk DDRBSS;
 uint32_t hot_stat[8] DDRBSS;          /* debug: TX key-ups, host frames on air, nulls, ends, RX frames, RX headers,
@@ -3083,7 +3091,7 @@ COLD static int ht_keyup(void)
     for (i = 0; i < 10000 && *l1diwc; i++) ;
     ht_on = *(const volatile uint32_t *)m == HS_MAGIC && m[62] == 2 && m[63] == 1;
     if (!ht_on) return 0;
-    ht_rk = -1; ht_end = 0; ht_done = 0;
+    ht_rk = -1; ht_end = 0; ht_done = 0; ht_old = 0;
     for (i = 0; i < 60; i += 3) { hs_sd[i] = 0x68; hs_sd[i + 1] = 0x94; hs_sd[i + 2] = 0xAF; }   /* brev8(16 29 F5) */
     hot_stat[0]++;
     return 1;
@@ -3093,7 +3101,7 @@ COLD static void ht_take_next(void)
     static const uint8_t nul[12] = { 0x9E, 0x8D, 0x32, 0x88, 0x26, 0x1A, 0x3F, 0x61, 0xE8, 0x16, 0x29, 0xF5 };
     const uint8_t *f = nul;
     int i;
-    ht_nxt_null = hq_r == hq_w;
+    ht_nxt_null = ht_old || hq_r == hq_w;
     if (!ht_nxt_null) f = hq[hq_r++ % HQ_N];
     for (i = 0; i < 12; i++) ht_nxt[i] = f[i];
     ht_nxt_fn = (!ht_nxt_null && f[9] == 0x55 && f[10] == 0x2D && f[11] == 0x16) ? 0 : (uint8_t)((ht_cur_fn + 1) % 21);
@@ -3110,10 +3118,10 @@ COLD static void ht_block(void)
         for (i = 0; i < 12; i++) ht_cur[i] = ht_nxt[i];
         ht_cur_fn = ht_nxt_fn; G_FN = ht_cur_fn;        /* sync follows the host's frame 0 */
         if (ht_nxt_null) hot_stat[2]++; else hot_stat[1]++;
-        if (!ht_end && hq_eot && hq_r == hq_w) { ht_end = 1; ht_done = 1; ht_end_blk = tx_blocks; hot_stat[3]++; }
+        if (!ht_end && !ht_old && hq_eot && hq_r == hq_w) { ht_end = 1; ht_done = 1; ht_end_blk = tx_blocks; hot_stat[3]++; }
         ht_take_next();
         ht_rk = rk;
-    } else if (ht_nxt_null && hq_r != hq_w) ht_take_next();         /* a late frame still makes the next boundary */
+    } else if (ht_nxt_null && !ht_old && hq_r != hq_w) ht_take_next();         /* a late frame still makes the next boundary */
     if (rk < 10) {                                      /* the entry the generator copies at the next boundary */
         w = G_FIFO + 5 * rk;
         for (i = 0; i < 4; i++) w[i] = (uint16_t)(ht_nxt[2 * i] << 8 | ht_nxt[2 * i + 1]);
@@ -3201,7 +3209,6 @@ COLD static void ht_pull(const volatile uint8_t *m, uint32_t ms)
 {
     uint8_t wr = m[6];
     int i;
-    if (!m[5]) { hs_active = 0; hq_r = hq_w; return; }      /* the ARM dropped the call (refused or aborted) */
     while (wr != hs_rd && (uint8_t)(hq_w - hq_r) < HQ_N) {
         const volatile uint8_t *sl = m + 8 + (hs_rd % 4u) * 12u;
         for (i = 0; i < 12; i++) hq[hq_w % HQ_N][i] = sl[i];
@@ -3377,22 +3384,28 @@ COLD static void hs_tick(void)
     else if (hrq_r != hrq_w) hr_send();
     ms = now_ms();
     if (m[4] != hs_seq_seen) {                    /* new call */
-        hs_seq_seen = m[4]; hs_rd = 0; hs_active = m[5];
+        hs_seq_seen = m[4]; hs_rd = 0; hs_rs = 0; hs_active = m[5];
         hs_play_ms = ms + 60u; hs_stat[0]++; hs_stat[2] = 0; hs_stat[5] = 0;
-        if (hs_active && t_mode == 2) { hq_r = hq_w; hq_eot = 0; }
+        if (hs_active && t_mode == 2) { hq_r = hq_w; hq_eot = 0; ht_done = 0; ht_old = 1; }   /* no end of a call the ARM dropped */
         else if (hs_active) { t_w = 0; t_pend = 0; t_sig = 0; t_new = 1; term_call = 1; trm_kind = 0; term_stat[0]++; }
         hs_req(ms, 0);
         return;
     }
     if (term_call == 2 && (int32_t)(ms - t_end_ms) > 2000) term_call = 0;   /* band A never ran term_dec */
     if (!hs_active) return;
+    if (!m[5]) {                                  /* the ARM dropped the call: refused, aborted, menu 997 changed */
+        hs_active = 0; hq_r = hq_w;
+        if (term_call == 1 && !trm_on) { t_end_ms = ms + 200u; term_call = 2; }     /* A1: band A's receiver back */
+        return;
+    }
     if (t_mode == 2) { ht_pull(m, ms); return; }
     wr = m[6];
     avail = (uint8_t)(wr - hs_rd);
     if ((int32_t)(ms - hs_play_ms) >= 0) {
         if (avail) {
-            const volatile uint8_t *slot = m + 8 + (hs_rd % 6u) * 9u;
+            const volatile uint8_t *slot = m + 8 + (hs_rs % 6u) * 9u;
             for (w = 0; w < 9; w++) hs_frame[w] = slot[w];
+            hs_rs = (uint8_t)((hs_rs + 1u) % 6u);
             hs_rd++; avail--; hs_stat[1]++;
             hs_deliver(hs_frame);
         } else if (m[7]) {

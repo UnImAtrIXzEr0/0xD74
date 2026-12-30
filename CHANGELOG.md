@@ -29,6 +29,32 @@ This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f4. Not tested on a r
   adapts to the sender's filter, a standard radio's or a hotspot's.
 - **NXDN:** the transmitter's filter is now closer to the specification's: a standard radio reads our signal with less error and
   the adjacent channel gets less of it. The largest deviation is as before.
+- **Dropout after your own digital call:** 15 seconds after it, and at every multiple of that, a digital call being received was
+  interrupted for almost half a second.
+- **MMDVM terminal and hotspot mode (997):** when the hotspot program stopped or lost its connection in the middle of a call, band A
+  stayed silent until the program sent another call. Now it receives again after 2 seconds without data. Turning 997 off during a call from the program left the transmitter on until the
+  time-out timer, and later calls were ignored.
+- **MMDVM hotspot mode (997):** after a call that was cut off right at its end (time-out timer, PTT, menu 997), the next call could leave
+  the transmitter on until the time-out timer.
+- **MMDVM hotspot mode (997):** when a call from the program was refused or cut off and the program went on sending for more than 5 seconds,
+  the radio reported its queue as full from then on, and MMDVMHost sent no further call until the radio was restarted.
+- **MMDVM hotspot mode (997):** a call that had to wait more than 2 seconds for a pager burst was cut off after the program's end mark.
+- **MMDVM hotspot mode (997):** a call that came right behind the last one was refused, or went out under the last call's header, because the
+  transmitter was still ending that one. Now it waits for its turn.
+- **CAT:** a hotspot program that was stopped in the middle of a message made the radio swallow the next commands.
+- **PAGES.CSV:** a page with many quotation marks could lose the end of its line, so that the next page stood behind it in the same line.
+- **MMDVM terminal mode (997):** in long calls from the program, D-STAR voice had three wrong frames (60 ms) every 5 seconds. In the
+  other modes the same happened less often, when the program sent more than 16 frames ahead.
+- **MMDVM terminal mode (997):** when the program started a new call while the last one was still running, 20 ms of old voice could
+  be played.
+- **MMDVM terminal mode (997):** your own D-STAR call could start with 20 ms of the one before.
+- **DMR:** with a TG filter and a private call on one band, and an NXDN or M17 channel selected on the other, private calls to your own ID
+  were not heard.
+- **DMR on a repeater or duplex hotspot:** when the repeater came up at the very moment the radio was about to try again, letting go of
+  PTT might not have ended the call.
+- **Digipeater:** very long APRS packets overwrote up to 7 bytes of memory when the radio added its own call to the path.
+- **A call that breaks off after a moment** no longer leaves a scrap of speech (up to 60 ms) that was played at the start of the next one.
+- **More stack for the task that handles calls and texts:** counted at the worst case, only about 100 bytes were left.
 
 ## V2.15 (2026-12-27)
 

@@ -113,3 +113,12 @@ src/dsp/build.extra
 /src/vocoder/xombe/
 src/test/dmr_data_test
 src/test/dmr_sms_test
+src/test/tsc_test
+src/test/hs_end_test
+src/test/voc_rest_test
+src/test/hs_arm.inc
+src/test/hs_dsp.inc
+src/test/page_csv_test
+src/test/page_csv.inc
+src/test/mq_test
+src/test/mq.inc

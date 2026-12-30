@@ -269,6 +269,7 @@ static void publish_txcfg(uint32_t band, const urmode_t *m)
                                                     the key-up stays D-STAR. M17: text 5 */
     if (m->kind == 2 && ysftx_get()) mode |= 1u << 29;                      /* YSF TX (653): VW */
     if (m->kind == 1) mode |= tx_cc(band) << 24 | 1u << 28 | 1u << 29 | (band & 1u) << 30;     /* colour code (bit 28: valid, 0 allowed); the band (29: valid) */
+    TXCFG[14] = dmr_my_id();                                                /* whatever the target: hook.c rx_own_id */
     if (TXCFG[0] == TXCFG_MAGIC && (TXCFG[1] & ~(1u << 31)) == mode && TXCFG[2] == m->dst && TXCFG[3] == id
         && TXCFG[5] == c[0] && TXCFG[6] == c[1] && TXCFG[7] == c[2]) return;
     {   /* bit 31 (simplex channel, no walk) is tx_freq()'s (trim.c), in the DSP-control task: kept, in one step */
@@ -1315,9 +1316,9 @@ static void dapnet_page(int *shown)
 /* one line for PAGES.CSV; DSP-control task only (one line buffer): received pages here, sent ones from pager_tx.c */
 void page_csv(int band, int rate, uint32_t ric, int func, const char *type, int bad, const char *text, int n)
 {
-    static char line[220];
+    static char line[200];                      /* sdlook.c APPEND_MAX: a longer one would lose its end */
     static const char *const rate_s[3] = { "512", "1200", "2400" };
-    char *p, *e = line + sizeof line - 4;
+    char *p, *e = line + sizeof line - 3;       /* room for the closing quote, CR, LF */
     uint8_t t[6];
     int i;
     uint32_t f = BAND_FREQ(band);
@@ -1339,7 +1340,7 @@ void page_csv(int band, int rate, uint32_t ric, int func, const char *type, int 
     *p++ = '"';
     for (i = 0; i < n && p < e; i++) {
         char c = text[i];
-        if (c == '"') { *p++ = '"'; if (p >= e) break; }
+        if (c == '"') { if (p + 1 >= e) break; *p++ = '"'; }
         *p++ = (c < ' ' || c > '~') ? ' ' : c;
     }
     *p++ = '"'; *p++ = '\r'; *p++ = '\n';
