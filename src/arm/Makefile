@@ -17,6 +17,17 @@ PYV  ?= ../../.venv/bin/python
 LOGO_OBJ   = $(if $(strip $(LOGO)),logo.o)
 LOGO_PATCH = $(if $(strip $(LOGO)),--bl c006270e=boot_logo:c00a8c14)
 
+# SLOTKEY=1: test firmware that switches the transmitter in the DMR slot rhythm (slotkey.c). Never a release
+SLOTKEY ?= 0
+SK_ON      = $(filter 1,$(SLOTKEY))
+SK_OBJ     = $(if $(SK_ON),slotkey.o)
+SK_DEF     = $(if $(SK_ON),-DSLOTKEY=1)
+SK_LD      = $(if $(SK_ON),-Wl$(comma)--section-start=.sk=0xC019FF00)
+comma     := ,
+#  interrupt 0x4D (Timer64P2 compare 3, unused in the stock) -> sk_isr; key-down's first step c00c5836 -> sk_keydown;
+#  the APC loop's start in TX state 10 c0092f90 -> sk_apc_tick
+SK_PATCHES = $(if $(SK_ON),--ptr c0142de8=sk_isr:c015d717 --bl c00c57ee=sk_keydown:c00c5836 --bl c00c39c0=sk_apc_tick:c0092f90)
+
 callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c walk.c dualdv.c mmdvm.c digi.c modeicon.c pager_tx.c dapnet.c pgst.c pghot.c pos.c pos.h dmr_data.c dmr_sms.c dmr_sms.h logo.c link.ld $(BASE_FW)
 	$(if $(strip $(LOGO)),$(PYV) ../../tools/boot_logo.py --full $(LOGO_BIN) $(LOGO))
 	$(if $(strip $(LOGO)),$(CC) $(CFLAGS) '-DLOGO_BIN="$(LOGO_BIN)"' -c logo.c -o logo.o)
@@ -25,10 +36,11 @@ callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c walk.c dualdv.c m
 	$(CC) $(CFLAGS) '-DMENU_SRC="$(BASE_FW)"' -c menu.c -o menu.o
 	$(CC) $(CFLAGS) -c sdlook.c -o sdlook.o
 	$(CC) $(CFLAGS) '-DD74_VERSION="$(VERSION)"' -c version.c -o version.o
-	$(CC) $(CFLAGS) '-DMENU_SRC="$(BASE_FW)"' -c trim.c -o trim.o
+	$(CC) $(CFLAGS) $(SK_DEF) '-DMENU_SRC="$(BASE_FW)"' -c trim.c -o trim.o
+	$(if $(SK_ON),$(CC) $(CFLAGS) $(SK_DEF) -c slotkey.c -o slotkey.o)
 	$(CC) $(CFLAGS) -c walk.c -o walk.o
 	$(CC) $(CFLAGS) -c dualdv.c -o dualdv.o
-	$(CC) $(CFLAGS) -c mmdvm.c -o mmdvm.o
+	$(CC) $(CFLAGS) $(SK_DEF) -c mmdvm.c -o mmdvm.o
 	$(CC) $(CFLAGS) -c digi.c -o digi.o
 	$(CC) $(CFLAGS) -c modeicon.c -o modeicon.o
 	$(CC) $(CFLAGS) -c pager_tx.c -o pager_tx.o
@@ -38,7 +50,7 @@ callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c walk.c dualdv.c m
 	$(CC) $(CFLAGS) -c pos.c -o pos.o
 	$(CC) $(CFLAGS) -c dmr_data.c -o dmr_data.o
 	$(CC) $(CFLAGS) -c dmr_sms.c -o dmr_sms.o
-	$(CC) -mcpu=arm926ej-s -mthumb -nostdlib -T link.ld -Wl,--no-warn-rwx-segments -o $@ callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o dualdv.o mmdvm.o digi.o modeicon.o pager_tx.o dapnet.o pgst.o pghot.o pos.o dmr_data.o dmr_sms.o $(LOGO_OBJ) -lgcc
+	$(CC) -mcpu=arm926ej-s -mthumb -nostdlib -T link.ld -Wl,--no-warn-rwx-segments $(SK_LD) -o $@ callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o dualdv.o mmdvm.o digi.o modeicon.o pager_tx.o dapnet.o pgst.o pghot.o pos.o dmr_data.o dmr_sms.o $(SK_OBJ) $(LOGO_OBJ) -lgcc
 
 # handler-table entry 92 (DSP-message handler) 0xc00c2cc9 -> dmr_dsp_handler
 # main-screen layout (ui.c):
@@ -147,10 +159,10 @@ DIGI_PATCHES = --bl c0050b3e=popup_call:c00105de --bl c005002a=call_rpt_lines:c0
 	--bl c004416e=digi_app_rx:c003a1f0 --bl c0044166=digi_app_stat:c003a1d0 --bl c014d1e8=digi_holdoff:c003a412 \
 	--bl c00a043c=ui_loop_tick:c006464a --bl c00a04b0=ui_app_msg:c0023a60
 image: callerid.elf
-	python3 ../../tools/arm_patch.py $(BASE_FW) callerid.elf $(OUT) --ptr c011a058=dmr_dsp_handler:c00c2cc9 $(UI_PATCHES) $(MENU_PATCHES) $(SD_PATCHES) $(VER_PATCHES) $(TRIM_PATCHES) $(ICON_PATCHES) $(DUAL_PATCHES) $(QSO_PATCHES) $(MMDVM_PATCHES) $(STACK_PATCHES) $(DIGI_PATCHES) $(LOGO_PATCH)
+	python3 ../../tools/arm_patch.py $(BASE_FW) callerid.elf $(OUT) --ptr c011a058=dmr_dsp_handler:c00c2cc9 $(UI_PATCHES) $(MENU_PATCHES) $(SD_PATCHES) $(VER_PATCHES) $(TRIM_PATCHES) $(ICON_PATCHES) $(DUAL_PATCHES) $(QSO_PATCHES) $(MMDVM_PATCHES) $(STACK_PATCHES) $(DIGI_PATCHES) $(SK_PATCHES) $(LOGO_PATCH)
 
 clean:
-	rm -f callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o dualdv.o mmdvm.o digi.o modeicon.o pager_tx.o dapnet.o pgst.o pghot.o pos.o dmr_data.o dmr_sms.o logo.o callerid.elf \
+	rm -f callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o dualdv.o mmdvm.o digi.o modeicon.o pager_tx.o dapnet.o pgst.o pghot.o pos.o dmr_data.o dmr_sms.o slotkey.o logo.o callerid.elf \
 	    catext.o catext.elf
 .PHONY: image clean
 

@@ -1,0 +1,248 @@
+/* TEST FIRMWARE ONLY (make SLOTKEY=1): switches the transmit path on and off in the 30 ms timeslot rhythm, stage 1.
+ * Never part of a release: without SLOTKEY=1 this file is not compiled and none of its hooks is installed.
+ *
+ * Question it answers: does the sub-MPU switch the band switch (144TS / 220TS / 430TS) fast and evenly enough for DMR slots?
+ * The clock runs from the ARM alone and the carrier is unmodulated (hook.c sk_tx). It is not aligned to any repeater:
+ * dummy load only.
+ *
+ * What the stock does: 'D' + two nibbles + CR over UART0 to the sub-MPU sets, among others, bits 3 / 4 / 5 = band 144 / 220 /
+ * 430 and bit 6 = supply of the driver stage (inferred). It is sent once at key-up (c00ac9f0) and in three steps at
+ * key-down. c235d350+0x1C holds the last value. The power loop (APC) then moves two DACs by the measured current.
+ * What happens here for a DMR key-up while a test is armed:
+ *  - "PA on" is caught (mmdvm.c term_pa_on): the TX value is worked out, but not sent. No RF yet.
+ *  - APC does not start. The DACs get the values an ordinary DMR transmission on the same frequency and power had when it
+ *    ended (learnt in RAM only; nothing is written to the calibration or to any other flash memory).
+ *  - After sk_cfg.pre_ms the clock starts: compare channel 3 of Timer64P2 (23.2 MHz, its stock handler is empty). Its
+ *    interrupt writes the four bytes to the UART itself, so the stock's message queue adds no jitter.
+ *  - Key-down, the 10 s limit, or any TX state other than "live": the clock stops, "off" is the last value sent, and the
+ *    stored value is the "off" one, so the stock's key-down (which only adds and removes bits) cannot switch it on again.
+ * Everything else (FM, D-STAR, YSF, NXDN, P25, M17, hotspot, data jobs, DMR with the test not armed) takes the stock way.
+ *
+ * Controlled over USB with tools/slotkey.py (needs the development CAT commands, which SLOTKEY=1 includes). */
+#include <stdint.h>
+#ifndef SK_HOST                                 /* src/test/slotkey_test.c brings its own */
+#define TXP        ((volatile uint8_t *)0xC235D940u)   /* TX params: +0 u32 Hz, +5 class (2 DV/DR), +6 power (0 H .. 3 EL), +0x15 sub-state */
+#define RXTX       (*(volatile uint8_t *)0xC235D580u)  /* 1 RX, 2 TX */
+#define DSH        ((volatile uint8_t *)0xC235D350u)   /* sub-MPU shadow: +0x0E u16 range, +0x15, +0x19 power, +0x1C last 'D' value */
+#define D_TAB(p, r) (*(const volatile uint8_t *)(0xC00ACB38u + (p) * 8u + (r)))   /* the stock's TX values */
+#define APC        ((volatile uint8_t *)0xC235D854u)   /* +0 start value, +2 second DAC, +3 first DAC */
+#define DAC1(v)    ((void (*)(uint32_t))0xC00935E9u)(v)
+#define DAC2(v)    ((void (*)(uint32_t))0xC0093603u)(v)
+#define STEP(s, n) ((void (*)(uint32_t, uint32_t))0xC00C58BFu)(s, n)
+#define APC_TICK   ((void (*)(void))0xC0092F91u)
+#define KEYDOWN    ((void (*)(void))0xC00C5837u)
+#define D_SEND(v)  ((void (*)(uint32_t, uint32_t, uint32_t))0xC00AAD7Du)(0x44, v, 0xFF)   /* through the stock's queue (task) */
+#define UQ_BUSY    (*(volatile uint8_t *)0xC2351C85u)  /* the stock's UART0 queue: a message is going out */
+#define UART_THR   (*(volatile uint32_t *)0x01C42000u)
+#define UART_LSR   (*(volatile uint32_t *)0x01C42014u) /* bit 5: transmit FIFO empty */
+#define PLL_LOCK   (*(volatile uint32_t *)0x01E26020u >> 13 & 1u)     /* GP0[13] */
+#define TIM        (*(volatile uint32_t *)0x01F0C010u)
+#define TMR_START(t) ((void (*)(uint32_t, uint32_t))0xC008C649u)(SK_CH, t)   /* t ticks from now */
+#define TMR_NEXT(t)  ((void (*)(uint32_t, uint32_t))0xC008C659u)(SK_CH, t)   /* t ticks after the last compare value */
+#define TMR_STOP()   ((void (*)(uint32_t))0xC008C5B1u)(SK_CH)
+#define TMR_DUE    (*(volatile uint32_t *)(0xC235BD64u + 0x44u + 4u * SK_CH))  /* the compare value that just fired */
+#define LOCK(f)    ((void (*)(uint32_t *))0xC0027A11u)(f)
+#define UNLOCK(f)  ((void (*)(uint32_t))0xC0027A29u)(f)
+#define TXCFG      ((volatile uint32_t *)0x80001F80u)
+#define DSP_MS     (*(volatile uint32_t *)0x80001EC4u)
+#endif
+#define SK_CH      3u
+#define TICKS_MS   23200u
+#define TICKS_US(u) ((uint32_t)(u) * 116u / 5u)
+#define TIM_PERIOD 0x8D9A01u                    /* the counter runs 0 .. 0x8D9A00 */
+#define TXCFG_MAGIC 0x54524D44u
+#define D_BANDS    0x38u
+#define D_VTX1     0x40u
+#define SK_MAGIC   0x31594B53u                  /* "SKY1" */
+#define SK_MAXS    10u
+#define SK_MARGIN  464u                         /* 20 us: the least time ahead a compare value is set */
+#define SK_RETRY   1160u                        /* 50 us: again, when the UART is in use */
+#define SK_LEARN_MS 1000u
+
+/* results of a refused / ended test, sk.end */
+enum { SKE_NONE, SKE_KEYDOWN, SKE_LIMIT, SKE_STATE, SKE_UART, SKE_POWER, SKE_NOVALUE, SKE_CFG, SKE_TABLE };
+
+/* at a fixed address (Makefile, SLOTKEY), read and written by tools/slotkey.py: keep the layout in step with it */
+struct sk_s {
+    uint32_t magic;                             /* 00 */
+    uint8_t  arm;                               /* 04 1 = the next DMR key-ups are slot-keyed. 0 at power-on */
+    uint8_t  variant;                           /* 05 'A' .. 'E' */
+    uint8_t  max_s;                             /* 06 longest transmission, 1 .. 10 s */
+    uint8_t  pre_ms;                            /* 07 off after "PA on" until the first burst (C127 charges), 20 .. 100 */
+    uint16_t on_us, off_us;                     /* 08 0A 5000 .. 60000 */
+    uint16_t stag_us;                           /* 0C variant D: driver supply later on / earlier off, 100 .. 2000 */
+    uint8_t  run;                               /* 0E the clock runs */
+    uint8_t  end;                               /* 0F why the last one ended or was refused (SKE_) */
+    uint32_t l_hz;                              /* 10 learnt: frequency */
+    uint8_t  l_pwr, l_d1, l_d2, l_ok;           /* 14 power, the two DACs, valid */
+    uint8_t  l_d0, d_on, d_off, d_last;         /* 18 the stock's start value then; 'D' on, off, last one sent */
+    uint32_t n_edge;                            /* 1C 'D' commands sent by the clock */
+    uint32_t n_defer;                           /* 20 edges that found the UART in use (each 50 us late) */
+    uint32_t lat_max;                           /* 24 longest interrupt delay, ticks of 1/23.2 us */
+    uint32_t late_max;                          /* 28 latest edge against its plan, ticks */
+    uint32_t n_unlock;                          /* 2C edges at which the PLL did not report lock */
+    uint32_t n_keyed;                           /* 30 slot-keyed transmissions */
+} __attribute__((aligned(4)));
+#ifndef SK_HOST
+__attribute__((section(".sk"), used))
+#endif
+struct sk_s sk = { SK_MAGIC, 0, 'B', 10, 40, 30000, 30000, 1000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+
+uint8_t sk_on;                                  /* this key-up is a test (term_tx_prep .. tx_off) */
+static uint8_t sk_dmr;                          /* an ordinary DMR key-up: learn from it */
+static uint32_t sk_t0;                          /* DSP_MS when it went live */
+static struct { uint8_t val; uint32_t dur; } sk_step[4];
+static uint8_t sk_n, sk_i;
+static uint32_t sk_late, sk_left;               /* ticks behind plan; edges left */
+
+static int target_dmr(void) { return TXCFG[0] == TXCFG_MAGIC && (TXCFG[1] & 0xFFu) == 1u; }
+
+/* mmdvm.c term_tx_prep, once per key-up, before anything is switched. other: this key-up is refused, a host call, a data job
+   or in terminal mode. 0 = stock way, 1 = slot-keyed, 2 = refuse it (no RF) */
+int sk_prep(int other)
+{
+    uint8_t p = TXP[6];
+    sk_on = 0; sk_dmr = 0; sk.run = 0;
+    if (other || TXP[5] != 2u || !target_dmr()) return 0;
+    if (!sk.arm) { sk_dmr = 1; sk_t0 = DSP_MS; return 0; }
+    sk.end = SKE_NONE;
+    if (sk.variant < 'A' || sk.variant > 'E' || !sk.max_s || sk.max_s > SK_MAXS || sk.pre_ms < 20u || sk.pre_ms > 100u
+        || sk.on_us < 5000u || sk.on_us > 60000u || sk.off_us < 5000u || sk.off_us > 60000u
+        || sk.stag_us < 100u || sk.stag_us > 2000u) { sk.end = SKE_CFG; return 2; }
+    if (p != 2u && p != 3u) { sk.end = SKE_POWER; return 2; }     /* L and EL only */
+    if (!sk.l_ok || sk.l_hz != *(volatile uint32_t *)TXP || sk.l_pwr != p) { sk.end = SKE_NOVALUE; return 2; }
+    sk_on = 1;
+    return 1;
+}
+
+/* instead of the stock's "PA on": its value, not sent (c00ac9f0) */
+void sk_pa(void)
+{
+    uint32_t p = DSH[0x19], r = *(volatile uint16_t *)(DSH + 0x0E), v;
+    sk.d_on = sk.d_off = DSH[0x1C];
+    sk_n = 0;
+    if (p > 1u || r > 3u) { sk.end = SKE_TABLE; return; }
+    v = D_TAB(p, r);
+    if ((v & 0x20u) && (DSH[0x15] == 2u || DSH[0x15] == 3u)) v |= 2u;
+    if (!(v & D_BANDS)) { sk.end = SKE_TABLE; return; }
+    sk.d_on = (uint8_t)v;
+    sk.d_off = (uint8_t)(v & ~(D_BANDS | D_VTX1));
+    sk.d_last = sk.d_off;
+    DSH[0x1C] = sk.d_off;                       /* what the stock's key-down starts from */
+    D_SEND(sk.d_off);                           /* out of receive, as the stock does here; still no band switched on */
+    {
+        uint32_t on = TICKS_US(sk.on_us), off = TICKS_US(sk.off_us), st = TICKS_US(sk.stag_us);
+        uint8_t gap = sk.d_off, drv = (uint8_t)(v & ~D_VTX1);
+        if (sk.variant == 'A') gap = (uint8_t)(v & ~D_BANDS);
+        if (sk.variant == 'C') gap = drv;
+        if (sk.variant == 'E') gap = (uint8_t)v;
+        if (sk.variant == 'D') {                /* band switch on, driver on, driver off, band switch off */
+            sk_step[0].val = drv; sk_step[0].dur = st;
+            sk_step[1].val = (uint8_t)v; sk_step[1].dur = on - 2u * st;
+            sk_step[2].val = drv; sk_step[2].dur = st;
+            sk_step[3].val = gap; sk_step[3].dur = off;
+            sk_n = 4;
+        } else {
+            sk_step[0].val = (uint8_t)v; sk_step[0].dur = on;
+            sk_step[1].val = gap; sk_step[1].dur = off;
+            sk_n = 2;
+        }
+        sk_left = (uint32_t)sk.max_s * 1000000u / ((uint32_t)sk.on_us + sk.off_us) * sk_n;
+    }
+}
+
+/* instead of the stock's APC start (sub-state 9): fixed DAC values, no loop */
+void sk_apc_start(void)
+{
+    if (sk_n) { DAC1(sk.l_d1); DAC2(sk.l_d2); }
+}
+
+/* the transmission is "live" (sub-state 10 done): start the clock */
+void sk_live(void)
+{
+    if (!sk_n) return;
+    sk_i = 0; sk_late = 0;
+    sk.n_edge = sk.n_defer = sk.lat_max = sk.late_max = sk.n_unlock = 0;
+    sk.n_keyed++;
+    sk.run = 1;
+    __asm__ volatile("" ::: "memory");
+    TMR_START((uint32_t)sk.pre_ms * TICKS_MS);
+}
+
+static int uart_free(void) { return !UQ_BUSY && (UART_LSR & 0x20u); }
+static void uart_d(uint8_t v)                   /* interrupts of this level are off, the FIFO is empty: it takes 16 bytes */
+{
+    UART_THR = 'D';
+    UART_THR = 0x30u + (v & 15u);
+    UART_THR = 0x30u + (v >> 4);
+    UART_THR = 13;
+    sk.d_last = v;
+}
+
+/* interrupt 0x4D, compare channel 3 of Timer64P2 (vector in the image: stock handler c015d717 = bx lr) */
+void sk_isr(void)
+{
+    uint32_t lag, plan, dur;
+    if (!sk.run) return;
+    lag = TIM; lag = lag >= TMR_DUE ? lag - TMR_DUE : lag + TIM_PERIOD - TMR_DUE;
+    if (lag > sk.lat_max) sk.lat_max = lag;
+    if (TXP[0x15] != 10u || RXTX != 2u || !sk_left) {        /* not transmitting any more, or time is up: off, and no more */
+        if (uart_free()) {
+            sk.run = 0;
+            if (sk.end != SKE_UART) sk.end = sk_left ? SKE_STATE : SKE_LIMIT;
+            uart_d(sk.d_off);
+            TMR_STOP();
+            return;
+        }
+        plan = TICKS_MS;
+    } else if (uart_free()) {
+        if (sk_late > sk.late_max) sk.late_max = sk_late;
+        if (!PLL_LOCK) sk.n_unlock++;
+        uart_d(sk_step[sk_i].val);
+        plan = sk_step[sk_i].dur;
+        if (++sk_i >= sk_n) sk_i = 0;
+        sk.n_edge++; sk_left--;
+        if (plan > sk_late + SK_RETRY) { plan -= sk_late; sk_late = 0; }     /* back to the plan */
+        else { sk_late -= plan - SK_RETRY; plan = SK_RETRY; }
+    } else {
+        sk.n_defer++;
+        plan = SK_RETRY; sk_late += SK_RETRY;
+        if (sk_late > 100u * TICKS_MS) { sk_left = 0; sk.end = SKE_UART; }       /* no way through: end it */
+    }
+    dur = plan < lag + SK_MARGIN ? lag + SK_MARGIN : plan;     /* never a compare value already passed: it would fire 400 ms later */
+    sk_late += dur - plan;
+    TMR_NEXT(dur);
+}
+
+/* instead of the stock's start of the APC loop in TX state 10 */
+void sk_apc_tick(void)
+{
+    if (sk_on) return;
+    if (sk_dmr) sk_t0 = DSP_MS;                 /* once per key-up: the loop's own timer takes over from here */
+    APC_TICK();
+}
+
+/* bl c00c5836 @ c00c57ee, the first thing every key-down does, before APC stops: the clock must be dead and "off" the last
+   command before the stock sends its own */
+void sk_keydown(void)
+{
+    if (sk_on) {
+        uint32_t f = 0;
+        LOCK(&f);
+        if (sk.run) { sk.run = 0; sk.end = SKE_KEYDOWN; TMR_STOP(); }
+        UNLOCK(f);
+        if (sk_n) { DSH[0x1C] = sk.d_off; D_SEND(sk.d_off); sk.d_last = sk.d_off; }   /* behind whatever the interrupt still wrote */
+    } else if (sk_dmr) {
+        uint8_t p = TXP[6], d1 = APC[3];
+        if (DSP_MS - sk_t0 >= SK_LEARN_MS && (p == 2u || p == 3u) && d1) {
+            sk.l_ok = 0;
+            sk.l_hz = *(volatile uint32_t *)TXP; sk.l_pwr = p; sk.l_d1 = d1; sk.l_d2 = APC[2]; sk.l_d0 = APC[0];
+            sk.l_ok = 1;
+        }
+    }
+    sk_dmr = 0;
+    KEYDOWN();
+}
+
+/* trim.c tx_off: back in receive */
+void sk_off(void) { sk_on = 0; sk_dmr = 0; sk_n = 0; }

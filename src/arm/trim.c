@@ -107,11 +107,17 @@ void tx_freq(uint32_t hz, uint32_t band)        /* replaces bl c00632c4 @ 0xC00C
     TX_SET((uint32_t)((int32_t)hz + t), band);
     if (dig) { LAMP_REQUEST(0, 1); tx_lamp = 1; }
 }
+#ifdef SLOTKEY
+void sk_off(void);                               /* slotkey.c */
+#endif
 void tx_off(void)                               /* replaces bl c00c5898 @ 0xC00C582C (back to RX) */
 {
     arm_trail(2, 0, 0);
     TX_OFF();
     rf_inhibit = 0;
+#ifdef SLOTKEY
+    sk_off();
+#endif
     mmdvm_tx_off();
     if (tx_lamp) { tx_lamp = 0; LAMP_REQUEST(0, 0); }
 }

@@ -4592,6 +4592,9 @@ COLD static void dv_eot_now(volatile uint8_t *rel)
     if (*rel == 1 && gs >= 1 && gs <= 6) { rel[1] = 0; rel[2] = 0; }
 }
 #endif
+#ifdef SLOTKEY
+static int sk_tx;                                /* test firmware (src/arm/slotkey.c): this key-up is a plain carrier, switched by the ARM */
+#endif
 COLD static void tx_common(int16_t *out, int dv)
 {
     uint32_t now = read_tsc();
@@ -4682,6 +4685,11 @@ COLD static void tx_common(int16_t *out, int dv)
             }
             if (tx_kind == 1 && !src) tx_on = 0;                   /* no DMR ID set (menu 993): stay D-STAR */
 #if WALK
+#ifdef SLOTKEY
+            sk_tx = tx_on && dv && tx_kind == 1 && txcfg.magic == TXCFG_MAGIC && txcfg.deny == 2;
+            if (sk_tx) walk_st = W_OFF;
+            else
+#endif
             if (dv && txcfg.magic == TXCFG_MAGIC && txcfg.deny) { tx_on = 0; walk_st = W_DENY; walk_req = 0; }     /* no RF: end it, then the deny beep */
             else if (walk_st == W_DENY) walk_st = W_OFF;
 #endif
@@ -4789,7 +4797,12 @@ COLD static void tx_common(int16_t *out, int dv)
                 if (sm < tx_bal_sum) { tx_bal_sum = sm; tx_bal = (int)tx_blocks - 1; }
             }
 #endif
-            if (tx_blocks < TX_PRE(tx_setting) || (tx_peak < 200 && tx_blocks < 2000)) { dump_capture(out); return; }   /* stock D-STAR on air */
+            if (tx_blocks < TX_PRE(tx_setting) || (tx_peak < 200 && tx_blocks < 2000)) {   /* stock D-STAR on air */
+#ifdef SLOTKEY
+                if (sk_tx) for (i = 0; i < 24; i++) out[i] = 0;
+#endif
+                dump_capture(out); return;
+            }
 #ifdef TX_MEASURE
             dtx.bal = tx_bal;
 #endif
@@ -4798,6 +4811,10 @@ COLD static void tx_common(int16_t *out, int dv)
             else if (tx_kind == 4) m17_tx_start(&mtx);
             else if (tx_kind == 5) p25_tx_start(&ptx);
             else {
+#ifdef SLOTKEY
+                if (sk_tx) { dtx.n_wake = 0; dtx.pre_syms = 0; dtx.shift_syms = 0; own_ok = 0; }    /* no walk, no phase: nothing is sent */
+                else
+#endif
                 if (!term_our) tx_align();
                 dmr_tx_start(&dtx);
             }
@@ -4930,6 +4947,9 @@ COLD static void tx_common(int16_t *out, int dv)
             out[i] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
         }
     }
+#ifdef SLOTKEY
+    if (sk_tx) for (i = 0; i < 24; i++) out[i] = 0;          /* the call runs as usual, unheard: so does its end */
+#endif
     for (i = 0; i < 24; i++) {
         int v = out[i], lim = (int)tx_lim - 1;
         if (v > lim) { out[i] = (int16_t)lim; tx_clamped++; v = lim; }

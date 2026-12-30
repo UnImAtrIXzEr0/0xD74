@@ -46,7 +46,15 @@ endif
 # writes, keys, SD card; src/arm/catext.c) and the caller-ID diagnostics. The release has only ZV and ZR (read-only),
 # which the codeplug editor and the installer use. Also a log of the last steps and a memory read that works while the UI
 # hangs (tools/hangdump.py); if a task hangs, both go to CRASH.LOG by themselves (walk.c hang_check).
-ARM_CAT := $(if $(filter 1,$(DEBUG) $(SMSLOG)),1,0)
+# SLOTKEY=1: TEST FIRMWARE that switches the transmitter in the DMR slot rhythm, unmodulated, for measurements into a dummy
+# load (src/arm/slotkey.c; controlled with tools/slotkey.py). Shows itself as V2.15-T1, keeps the stock
+# power-on logo (that is where the room comes from) and has the development CAT commands. Never a release
+ifeq ($(SLOTKEY),1)
+DSP_DBG   += -DSLOTKEY
+LOGO      :=
+ARM_SK    := SLOTKEY=1 VERSION=V2.15-T1
+endif
+ARM_CAT := $(if $(filter 1,$(DEBUG) $(SMSLOG) $(SLOTKEY)),1,0)
 ifeq ($(DEBUG),1)
 ARM_EXTRA += -DCALLERID_DEBUG=1 -DHANG_LOG=1
 endif
@@ -59,12 +67,12 @@ dsp:
 	@test -n "$(TI_CGT)$(DSP_HOST)" || { echo "give TI_CGT=<c6000 code generation tools dir> or DSP_HOST=<user@x86 host> (see src/dsp/Makefile)"; exit 1; }
 	$(MAKE) -C src/dsp clean
 	$(MAKE) -C src/dsp image TI_CGT="$(TI_CGT)" DSP_HOST="$(DSP_HOST)" IMAGE=../../$(DSP_IMAGE) EXTRA="$(DSP_FLAGS) $(DSP_DBG)" \
-	    L1P_WARN=$(if $(filter-out -DDBG_CRASH -DDSPSNAP -DDBG_SMS,$(DSP_DBG)),1,0) \
+	    L1P_WARN=$(if $(filter-out -DDBG_CRASH -DDSPSNAP -DDBG_SMS -DSLOTKEY,$(DSP_DBG)),1,0) \
 	    TXCALLP="$(DSP_CALLP)"
 	$(PY) tools/thd74flash.py keycheck $(DSP_IMAGE)
 
 arm:
-	$(MAKE) -C src/arm -B catimage CAT_DEBUG=$(ARM_CAT) EXTRA="$(ARM_EXTRA)" LOGO="$(LOGO)" \
+	$(MAKE) -C src/arm -B catimage CAT_DEBUG=$(ARM_CAT) EXTRA="$(ARM_EXTRA)" LOGO="$(LOGO)" $(ARM_SK) \
 	    OUT=../../build/fw_base.bin CAT_OUT=../../$(FW_IMAGE)
 	$(PY) tools/thd74flash.py keycheck $(FW_IMAGE)
 
