@@ -5,7 +5,7 @@ you update: see [Flash](README.md#flash).
 
 ## Unreleased
 
-This fork (UnImAtrIXzEr0/0xD74) is now called **Kenwouldn't** and shows its version as V2.15-f5. Not tested on a radio.
+This fork of 0xD74 is now called **Kenwouldn't** (UnImAtrIXzEr0/kenwouldnt) and shows its version as V2.15-f5. Not tested on a radio.
 
 ### Added
 - **Codeplug editor:** a backup can be put back, from the browser's list or from a file. It becomes a list of changes to look through before
