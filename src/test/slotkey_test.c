@@ -257,7 +257,7 @@ int main(void)
     sk.arm = 1; sk_prep(0); sk_kill(); nlg = 0; txp[0x15] = 8; sk_pa(); q_run(); txp[0x15] = 9; dac1 = dac2 = -1; sk_apc_start(); txp[0x15] = 10; sk_live(); run_to(now + MS(1000));
     ck("the end asked for before 'live': no RF, no power, no clock", last_rf_after(0) + (dac1 != -1) + sk.run, 0); keydown();
     inside = 8000; keyup(0); t = now; run_to(now + MS(3000)); ck("86 us lost inside every interrupt with a step due sooner: RF never longer than 31 ms", rf_longest_us() < 31000, 1);
-    sk.variant = 'D'; sk.stag_us = 100; keydown(); keyup(0); run_to(now + MS(3000)); ck("  variant D, driver 100 us apart: the same", rf_longest_us() < 31000, 1);
+    sk.variant = 'D'; sk.stag_us = 100; keydown(); keyup(0); run_to(now + MS(3000)); ck("  variant D, driver 100 us apart (a command alone takes 174 us, so edges wait): never longer than 32 ms", rf_longest_us() < 32000, 1);
     inside = 9600; keydown(); keyup(0); run_to(now + MS(3000)); ck("  103 us lost: passed values are set again", sk.n_slip > 0, 1); ck("  and RF never longer than 32 ms", rf_longest_us() < 32000, 1); keydown(); inside = 0; sk.stag_us = 1000; 
     sk.variant = 'B'; keyup(0); stretch = 1; run_to(now + MS(20000)); stretch = 0; range("every step 1.5 times too long: ended by the DSP's clock after, s", sk.live_ms / 1000., 8.1, 8.4); ck("  off", rf(band), 0); keydown();
     sk.variant = 'D'; keyup(0); run_to(now + MS(1000));
