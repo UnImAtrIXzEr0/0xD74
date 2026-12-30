@@ -5,7 +5,7 @@ you update: see [Flash](README.md#flash).
 
 ## Unreleased
 
-This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f4. Not tested on a radio.
+This branch (polite transmit on DMR repeaters) shows its version as V2.15-r1, to tell it from the V2.15-f4 package it is based on. Not tested on a radio.
 
 ### Added
 - **Codeplug editor:** a backup can be put back, from the browser's list or from a file. It becomes a list of changes to look through before
