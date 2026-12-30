@@ -31,6 +31,10 @@ hook_sim: hook_sim.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../golay2
 chan_test: chan_test.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../golay24.c ../ysf_tx.c ../nxdn_rx.c ../nxdn_tx.c ../k5.c \
           ../pocsag_rx.c ../pocsag_tx.c ../m17_rx.c ../m17_tx.c ../m17.c ../p25_rx.c ../p25_tx.c ../arm/pos.c $(VOC) c2host.stamp
 	$(CC) $(CFLAGS) -DHOST -DPOS_HOST_TEST -I../codec2 -o $@ $(filter-out ../dsp/hook.c,$(filter %.c %.o,$^)) c2host/*.o -lm -Wl,-dead_strip
+# 15.4 s after our own transmission, when the DSP's counter comes round, a received call must go on (src/dsp/hook.c): ./tsc_test
+tsc_test: tsc_test.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../golay24.c ../ysf_tx.c ../nxdn_rx.c ../nxdn_tx.c ../k5.c \
+          ../pocsag_rx.c ../pocsag_tx.c ../m17_rx.c ../m17_tx.c ../m17.c ../p25_rx.c ../p25_tx.c ../arm/pos.c $(VOC) c2host.stamp
+	$(CC) $(CFLAGS) -DHOST -DPOS_HOST_TEST -I../codec2 -o $@ $(filter-out ../dsp/hook.c,$(filter %.c %.o,$^)) c2host/*.o -lm -Wl,-dead_strip
 # APRS addressee -> page RIC (src/arm/pager_tx.c): ./pager_addr_test
 pager_addr_test: pager_addr_test.c ../arm/pager_tx.c
 	$(CC) $(CFLAGS) -o $@ pager_addr_test.c
@@ -39,6 +43,19 @@ mmdvm_com.inc: ../arm/mmdvm.c
 	sed -n '/^static int cat_char/,/^}/p; /^static int frame_start/,/^}/p; /^void mmdvm_com/,/^}/p' $< > $@
 mmdvm_com_test: mmdvm_com_test.c mmdvm_com.inc
 	$(CC) -O1 -Wall -fsanitize=address,undefined -I. -o $@ $<
+# the end of an MMDVM host call without the host's end, menu 997 changed during one (src/arm/mmdvm.c and src/dsp/hook.c, both
+# sides of the shared block cut out of the sources, against each other): ./hs_end_test
+ARMF := ../arm/mmdvm.c
+hs_arm.inc: $(ARMF)
+	sed -n '/^static uint8_t hs_quiet/p; /^static void term_header/,/^}/p; /^static void term_frame/,/^}/p' $< > $@
+	sed -n '/^static void hs_service(const volatile uint8_t \*d);/p; /^#define TERM_QUIET/p; /^uint8_t mmdvm_dsp_stat/p; /^void mmdvm_dsp_req/,/^}/p' $< >> $@
+	sed -n '/^void mmdvm_term_update(uint32_t set)$$/,/^}/p; /^enum { HSS_IDLE/,/^static volatile uint8_t hs_keying/p' $< >> $@
+	sed -n '/^uint32_t hs_cnt\[8\]/,/aborts, silence ends/p; /^static uint8_t hs_pgwait/,/^static int hs_busy/p; /^static void hs_abort/,/^}/p' $< >> $@
+	sed -n '/^void mmdvm_hs_poll(void)$$/,/^}/p; /^static void hs_header(const uint8_t \*h)$$/,/^}/p; /^static void hs_service(const volatile uint8_t \*d)$$/,/^}/p' $< >> $@
+hs_dsp.inc: ../dsp/hook.c
+	sed -n '/^COLD static void hs_deliver/,/^}/p; /^COLD static int hs_req/,/^}/p; /^COLD static void ht_pull/,/^}/p; /^COLD static void hs_tick(void)$$/,/^}/p' $< > $@
+hs_end_test: hs_end_test.c hs_arm.inc hs_dsp.inc
+	$(CC) -O1 -w -fsanitize=undefined -I. -o $@ $<
 # DMR polarity proof with a weak signal (src/dmr_rx.c): ./pol_test
 pol_test: pol_test.c ../dmr_rx.c ../dmr_rx.h
 	$(CC) $(CFLAGS) -I.. -o $@ pol_test.c -lm
@@ -117,7 +134,8 @@ ambe_file: ambe_file.c xombe_host.o
 	$(CC) $(CFLAGS) -o $@ $^ -lm
 clean:
 	rm -rf hook_sim pgst_gen pgst_test voc_compare dmr_test ambe_file ambe_params dmr_tx_test dmr_lc_test mmdvm_check stub ysf_tx_test ysf_mmdvm_check \
-	    p25_test p25_tx_test imbe_enc_test xe_test mmdvm_com_test mmdvm_com.inc
+	    p25_test p25_tx_test imbe_enc_test xe_test mmdvm_com_test mmdvm_com.inc \
+	    hs_end_test hs_arm.inc hs_dsp.inc tsc_test
 .PHONY: all clean
 # direct AMBE+2 encoder (vocoder/xe.c, xombe enc/stepped.c): stepped == xombe_enc_frame_bits, block-paced run:
 #   ./xe_test in8k.pcm [out8k.pcm]

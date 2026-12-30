@@ -9,6 +9,9 @@
 static uint8_t hs_mem[64];
 #define HS ((volatile uint8_t *)hs_mem)
 #define HS_MAGIC 0x53484D4Du
+static uint32_t dsp_ms;                                             /* the DSP's clock, for the pause that ends a partial frame */
+#define DSP_MS dsp_ms
+#define FRAME_MS 1000u
 #define CMD_YSF_DATA  0x20
 #define CMD_P25_HDR   0x30
 #define CMD_P25_LDU   0x31
@@ -109,6 +112,20 @@ int main(void)
     n = mk(b, 60, 0x20); memcpy(b + n, "ID\r", 3);
     check("hotspot: YSF, unusual length", b, n + 3, "<20:60>ID\r");
     mmdvm_hot = 0;
+    {   /* a host killed in the middle of a frame (every place), then a CAT program 2 s later, and one that only stalls 0.9 s */
+        unsigned cut, bad_ = 0;
+        for (cut = 1; cut < 124; cut++) for (i = 0; i < 2; i++) {
+            struct { uint16_t len; uint8_t port, pad, d[256]; } m;
+            n = mk(b, 124, 0x20);
+            memset(asm_, 0, sizeof asm_); out_n = cat_n = frames_n = 0; out[0] = cat[0] = frames[0] = 0;
+            m.len = (uint16_t)cut; m.port = 1; memcpy(m.d, b, cut); mmdvm_com((uint8_t *)&m);
+            dsp_ms += i ? 900u : 2000u;
+            if (i) { m.len = (uint16_t)(n - cut); memcpy(m.d, b + cut, n - cut); } else { m.len = 3; memcpy(m.d, "ID\r", 3); }
+            m.port = 1; mmdvm_com((uint8_t *)&m);
+            if (strcmp(out, i ? "<20:124>" : "ID\r")) bad_++;
+        }
+        runs++; if (bad_) { fails++; printf("FAIL killed mid-frame: %u\n", bad_); } else printf("ok   host killed mid-frame, then CAT; host stalled, frame whole\n");
+    }
     printf("%d runs, %d failed\n", runs, fails);
     return fails != 0;
 }

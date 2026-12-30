@@ -300,6 +300,23 @@ int main(void)
         tests++; if (txerr != 1) { fails++; printf("FAIL no frame -> error\n"); } else printf("ok   %-44s\n", "our kind without a frame ends the request");
         tests++; if (last_cfg[0] != DIGI_KIND) { fails++; printf("FAIL cfg kind\n"); } else printf("ok   %-44s\n", "request carries our kind");
     }
+    /* the longest frames taken, with our call inserted: whole, or not at all */
+    {
+        uint32_t len, got = 0, wrong = 0;
+        for (len = 300; len <= 420; len++) {
+            uint8_t f[512]; uint32_t n, k, i;
+            reset_state(); mem[0x1B00 + 5] = 1; memcpy(mem + 0x1B00 + 56, "WIDE\0", 6); fake_now += 300;
+            n = k = tnc2_frame("AB1CD>APRS,WIDE2-2:", f, 3);
+            while (n < len) { f[n] = (uint8_t)('!' + (n * 7u + len) % 90u); n++; }
+            memcpy(rx_raw, f, n); rx_rawlen = (uint16_t)n; sent_len = 0;
+            digi_rx_hook(0, n); digi_app_rx(0, 0);
+            if (!sent_len) continue;
+            got = len;
+            if (sent_len != n + 7 || memcmp(sent + k + 7, f + k, n - k)) wrong++;
+        }
+        tests++; if (wrong || got < 72 + 256) { fails++; printf("FAIL long frames: %u wrong, longest %u\n", wrong, got); }
+        else printf("ok   %-44s\n", "long frames whole after inserting our call");
+    }
     /* menus: aliases sanitised and upper-cased; trace alias cleared -> TEMP; substitution order First/ID/NOID */
     {
         char b[64];

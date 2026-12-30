@@ -62,7 +62,8 @@ static unsigned dbg_toggles, dbg_jumps; static float dbg_maxratio = 1.0f, dbg_la
 #define HIRX
 #define HISTACK
 #define COLD
-static uint32_t read_tsc(void) { static uint32_t t; return t += 1000; }
+uint32_t sim_tsc, sim_tsc_step = 1000;           /* tsc_test.c drives the counter itself, at the radio's pace */
+static uint32_t read_tsc(void) { return sim_tsc += sim_tsc_step; }
 static void start_tsc(void) {}
 static int32_t *host_ch[2];
 void dmr_test_channels(int32_t *a, int32_t *b) { host_ch[0] = a; host_ch[1] = b; }
@@ -201,9 +202,13 @@ static void dbg_period(uint32_t t0);
 static uint32_t dbg_blk_t0;
 #endif
 COLD static void spk_prefill_tick(void);
+static uint32_t tx_last_tsc;
 COLD static uint32_t now_ms(void)
 {
     uint32_t t = read_tsc();
+    /* the last TX block stays at most 5.8 s ago: when TSCL came round to it (every 15.4 s) a transmission long over
+       looked live again for 10 ms: the receivers paused and a call being heard lost its sync (0.4 s of voice) */
+    if (t - tx_last_tsc > 0x60000000u) tx_last_tsc = t - 0x60000000u;
     spk_prefill_tick();
 #ifdef DBG_DMA
     dbg_blk_t0 = t;
@@ -2658,7 +2663,7 @@ uint32_t d74_txstack[4096] HISTACK  /* 16 KB: the TX hook and xombe's encoder st
     __attribute__((aligned(8)))
 #endif
     ;
-static uint32_t tx_last_tsc, tx_rel_units, tx_rel_bursts;
+static uint32_t tx_rel_units, tx_rel_bursts;
 #ifdef HOST
 static uint32_t tx_vf;                           /* test voice (no vocoder): frame count */
 #endif
@@ -3200,7 +3205,6 @@ COLD static void ht_pull(const volatile uint8_t *m, uint32_t ms)
 {
     uint8_t wr = m[6];
     int i;
-    if (!m[5]) { hs_active = 0; hq_r = hq_w; return; }      /* the ARM dropped the call (refused or aborted) */
     while (wr != hs_rd && (uint8_t)(hq_w - hq_r) < HQ_N) {
         const volatile uint8_t *sl = m + 8 + (hs_rd % 4u) * 12u;
         for (i = 0; i < 12; i++) hq[hq_w % HQ_N][i] = sl[i];
@@ -3385,6 +3389,11 @@ COLD static void hs_tick(void)
     }
     if (term_call == 2 && (int32_t)(ms - t_end_ms) > 2000) term_call = 0;   /* band A never ran term_dec */
     if (!hs_active) return;
+    if (!m[5]) {                                  /* the ARM dropped the call: refused, aborted, menu 997 changed */
+        hs_active = 0; hq_r = hq_w;
+        if (term_call == 1 && !trm_on) { t_end_ms = ms + 200u; term_call = 2; }     /* A1: band A's receiver back */
+        return;
+    }
     if (t_mode == 2) { ht_pull(m, ms); return; }
     wr = m[6];
     avail = (uint8_t)(wr - hs_rd);

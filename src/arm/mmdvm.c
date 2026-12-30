@@ -132,6 +132,7 @@ static uint8_t fifo[FIFO_N][12];                 /* MMDVM DSTAR_DATA: 9 AMBE + 3
 static volatile uint16_t fifo_wr, fifo_rd;     /* wr: Com task, rd: DSP-control task */
 static volatile uint8_t term_eot_pending;
 static uint8_t hs_seq, hs_wr;
+static uint8_t hs_quiet;                        /* DSP polls since the last host frame */
 
 #define RX_HDR_A ((volatile uint8_t *)0x80000C10u)   /* band A RX header slot (stock DSP RF header, A4 kind 0) */
 static void term_header(const uint8_t *h)
@@ -140,13 +141,12 @@ static void term_header(const uint8_t *h)
     for (i = 0; i < 41; i++) RX_HDR_A[i] = h[i];   /* the DSP announces it as the received RF header */
     fifo_rd = fifo_wr;                         /* drop leftovers of an earlier call */
     term_eot_pending = 0;
-    hs_wr = 0;
+    hs_wr = 0; hs_quiet = 0;
     HS[6] = 0; HS[7] = 0;
     *(volatile uint32_t *)HS = HS_MAGIC;
+    HS[5] = 1;                                 /* before the number: the DSP reads both only when that is new */
     HS[4] = ++hs_seq;
-    HS[5] = 1;
 }
-static uint8_t hs_quiet;                        /* hotspot: DSP polls since the last host frame */
 static void term_frame(const uint8_t *p)
 {
     unsigned i;
@@ -210,6 +210,7 @@ void mmdvm_tx_frame(const volatile uint8_t *d)
 }
 
 static void hs_service(const volatile uint8_t *d);
+#define TERM_QUIET 100u                         /* 2 s: a gap in the host's network is no end */
 uint8_t mmdvm_dsp_stat[8];                     /* last 0x61 payload: seq, rd, end, underruns, checksum */
 void mmdvm_dsp_req(const volatile uint8_t *d)
 {
@@ -230,6 +231,9 @@ void mmdvm_dsp_req(const volatile uint8_t *d)
             mmdvm_cnt[10]++;
         }
     }
+    /* terminal mode: a host that went away without its end (program killed, cable out) must not leave band A playing
+       silence, its receiver off, until the next call. The DSP asks every 20 ms while it is short of frames */
+    if (mmdvm_term && fifo_rd == fifo_wr && !term_eot_pending && ++hs_quiet >= TERM_QUIET) term_eot_pending = 1;
     if (term_eot_pending && fifo_rd == fifo_wr) HS[7] = 1;
 }                          /* debug: frames, cmds, acks, naks, bad, cat bytes, lb frames, replays */
 
@@ -282,12 +286,14 @@ static void mq_put(uint8_t cmd, const uint8_t *p, unsigned n)
         return;
     }
     if (n < 2u || n > sizeof mq[0].d) return;
-    if ((uint8_t)(mq_wr - mq_rd) >= MQ_N) { mq_cnt[1]++; return; }
-    mq[mq_wr % MQ_N].cmd = cmd;
-    mq[mq_wr % MQ_N].len = (uint8_t)n;
-    for (i = 0; i < n; i++) mq[mq_wr % MQ_N].d[i] = p[i];
-    mq_wr++;
-    mq_cnt[0]++;
+    if ((uint8_t)(mq_wr - mq_rd) >= MQ_N) mq_cnt[1]++;     /* full: dropped; but the call below has to start */
+    else {
+        mq[mq_wr % MQ_N].cmd = cmd;
+        mq[mq_wr % MQ_N].len = (uint8_t)n;
+        for (i = 0; i < n; i++) mq[mq_wr % MQ_N].d[i] = p[i];
+        mq_wr++;
+        mq_cnt[0]++;
+    }
     if (!tq_call) {                             /* a new host call: new ring sequence, first slots now */
         tq_call = 1; tq_eot = 0; tq_wr = 0;
         *(volatile uint32_t *)TQ = TQ_MAGIC;
@@ -505,12 +511,21 @@ static int frame_start(uint8_t len, uint8_t cmd)
         || (cmd == CMD_P25_HDR && len == 3u + 1u + 99u) || (cmd == CMD_P25_LDU && len == 3u + 1u + 54u);
 }
 
+/* A frame comes in one go. The start of one that a host left behind when it was killed must not swallow the CAT commands
+   of the next program: after a pause the rest is no longer expected */
+#define FRAME_MS 1000u
+#define DSP_MS   (*(volatile uint32_t *)0x80001EC4u)       /* the DSP's clock, every 50 ms (pager_tx.c) */
+
 /* replaces the Com router's call to the CAT line buffer (c008f3be): split MMDVM frames out of the chunk */
 void mmdvm_com(uint8_t *m)
 {
+    static uint32_t last[2];
     uint16_t len = *(uint16_t *)m;
     unsigned port = m[2] & 1u, i, k = 0;
     uint8_t *d = m + 4;
+    uint32_t now = DSP_MS;
+    if (asm_[port].n && now - last[port] > FRAME_MS) { asm_[port].n = asm_[port].want = 0; mmdvm_cnt[4]++; }
+    last[port] = now;
     for (i = 0; i < len; i++) {
         uint8_t c = d[i];
         if (asm_[port].want == 0) {
@@ -576,6 +591,8 @@ void mmdvm_com(uint8_t *m)
 #define SET_NEXT   ((void (*)(uint32_t, uint32_t))0xC00C2A1Bu)
 #define TERM_SUB   20u
 
+#define DSP_TICK   (*(volatile uint32_t *)0x80001EBCu)  /* pager_tx.c: 1 = the DSP calls the DSP-control task */
+
 uint8_t rf_inhibit, rf_blocked, term_txups;
 uint8_t hs_tx;                                  /* hotspot: the current TX is a host call (term_tx_prep .. tx_off) */
 static volatile uint8_t hs_this_tx;             /* set by hs_txcfg (radio task) for a key-up we injected */
@@ -633,6 +650,7 @@ void mmdvm_term_update(uint32_t set)
     mmdvm_hot = v == 2u;
     *(volatile uint32_t *)HS = HS_MAGIC;
     HS[62] = v;
+    if (v != 2u) DSP_TICK = 1;                  /* mmdvm_hs_poll, also on a quiet channel */
 }
 
 /* ---- MMDVM hotspot (menu 997 = MMDVM Hotspot): band A is the host's
@@ -683,6 +701,14 @@ static void hs_abort(void)
     hs_state = HSS_ABORT; HS[5] = 0; hs_cnt[6]++;
 }
 
+/* DSP-control task, every other DSP message (pghot_poll): the hotspot mode was switched off during a host call. The DSP
+   no longer asks for it then, so nobody would release our PTT (a carrier until the TOT), and the next header would
+   find a call still running and be ignored until the radio is restarted */
+void mmdvm_hs_poll(void)
+{
+    if (!mmdvm_hot && hs_state != HSS_IDLE && hs_state != HSS_ABORT) hs_abort();
+}
+
 /* Com task: DSTAR_HEADER in hotspot mode */
 static void hs_header(const uint8_t *h)
 {
@@ -699,8 +725,8 @@ static void hs_header(const uint8_t *h)
     HS[6] = 0; HS[7] = 0;
     *(volatile uint32_t *)HS = HS_MAGIC;
     hs_state = HSS_REQ;
+    HS[5] = 1;                                  /* before the number, as term_header */
     HS[4] = ++hs_seq;                           /* the DSP polls (0x61) at once: hs_service keys up */
-    HS[5] = 1;
 }
 
 /* task 0xF, every DSP poll of a hotspot call (~20 ms) */

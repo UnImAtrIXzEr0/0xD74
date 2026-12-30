@@ -323,8 +323,10 @@ uint8_t pghot_space(void)
 int pghot_mode_ok(uint8_t mode) { return mode == 6 && ph_active(); }
 
 /* DSP-control task, every other DSP message: closing (a D-STAR MMDVM mode, menu 997); the next job for batches left */
+void mmdvm_hs_poll(void);                       /* mmdvm.c */
 void pghot_poll(void)
 {
+    mmdvm_hs_poll();
     if (ph_on && (ph_close || !ph_want())) {
         pager_hot_abort(); pgst_flush(HDR); pgst_close(HDR);
         ph_close = 0; ph_on = 0; ph_end = 1;
