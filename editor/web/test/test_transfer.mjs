@@ -375,7 +375,7 @@ test('the radio changed a list after a write that broke off', async () => {
   }
 });
 
-test('moves that break off, whatever the radio does with what is not linked in', () => {
+test('edits that break off, whatever the radio does with what is not linked in', () => {
   const img = cp.set_repeater(radioImage(), null, { ...cp.repeater(radioImage(), 3), freq: '439.4' });                 // with a repeater that is there twice
   // power-on: nothing in the memory changes; the links back are made anew; or what is not linked in is freed as well
   const power = (mem, how) => {
@@ -394,6 +394,26 @@ test('moves that break off, whatever the radio does with what is not linked in',
       assert.deepEqual([undo.unsure, undo.lost, undo.over, redo.lost, redo.over], [[], [], [], [], []], what);
       assert.deepEqual([cp.chain(undo.img, kind), cp.chain(redo.img, kind)], [cp.chain(img, kind), cp.chain(want, kind)], what);
     }
+  }
+  // one entry added or deleted, with it in a block of its own or not; then undone, kept, or changed since
+  const walked = (x, kind) => { const [addr, , size] = cp.KINDS[kind]; return cp.chain(x, kind).map(i => hex(x.slice(addr(i), addr(i) + size - 4))); };
+  for (const e of [0, 1, 8, 12, 14, 15]) for (const kind of ['csl', 'rpt']) for (const what of e ? ['add', 'delete first', 'delete last'] : ['add']) {
+    const img = radioImage(e), add = (x, name) => (kind === 'csl' ? csl : rpt)(x, 99, name);
+    const want = what === 'add' ? add(img, 'new') : cp.list_delete(img, kind, what === 'delete last' ? e - 1 : 0), cut = { base: img, img: want };
+    const goals = what === 'add' ? [img, want, add(img, 'renamed')] : [img, want];
+    for (const mem of states(img, want)) for (const how of [0, 1, 2]) for (const goal of goals) {
+      const undo = carry(want, img, power(mem, how), { cut }), c = carry(img, goal, undo.img), t = `${kind} ${e} ${what} ${how}`;
+      assert.deepEqual([undo.unsure, undo.lost, undo.over, c.lost, c.over], [[], [], [], [], []], t); cp.check(c.img);
+      assert.deepEqual(walked(c.img, kind), walked(goal, kind), t);
+    }
+  }
+  // an entry is out of the list for the moment, and another is renamed on the radio: it is not taken for deleted
+  let x = img; for (const i of [1, 2, 3]) x = cp.set_callsign(x, i, { ...cp.callsign(x, i), name: 'page' });
+  for (let k = 0; k < 3; k++) x = cp.list_move(x, 'csl', 7, -1);
+  for (const mem of states(img, x)) for (const how of [0, 1]) {
+    const cur = power(mem, how), a = cp.csl_addr(12); cur.set([88, 88], a);
+    const undo = carry(x, img, cur, { cut: { base: img, img: x } }), c = carry(img, x, undo.img); cp.check(c.img);
+    assert.ok(cp.chain(c.img, 'csl').length === 14 && cp.callsign(c.img, 7) && cp.callsign(c.img, 12).name.startsWith('XX'));
   }
 });
 

@@ -261,7 +261,7 @@ function carry_list(base, mine, cur, img, kind, lost, over, unsure, cut, check) 
   if (cut) {
     [base, untouched] = stopped(cut, cur, kind);                // what differs from it was changed on the radio
     if (!untouched) unsure.push(name);
-    if (!list_differs(base, mine, kind) || (untouched && !damaged && same_walk(cur, mine, kind))) return img;
+    if (!damaged && (!list_differs(base, mine, kind) || (untouched && same_walk(cur, mine, kind)))) return img;
   }
   // The radio still holds the list as it was read, or as a write of these edits left it (every entry is an old or a new
   // one, and the links do not fit together): all of mine
@@ -287,11 +287,12 @@ function carry_list(base, mine, cur, img, kind, lost, over, unsure, cut, check) 
   // Someone edited the list on the radio meanwhile: entry by entry
   let order = damaged ? cut && walk(cur, kind) : cp.chain(cur, kind);
   if (!order) { lost.push(`${name}: all changes (the radio's list is damaged)`); return img; }
-  if (damaged) {                                                // entries that write had not linked in yet: the radio does not show them
+  const adrift = new Set();                                     // entries that write had taken out or not linked in yet: nobody deleted them
+  if (damaged) {
     order = order.filter(i => used(at(cur, i)));
-    for (let i = 0; i < n; i++) if (!order.includes(i) && used(at(cur, i))) out.set(free, addr(i));
+    for (let i = 0; i < n; i++) if (!order.includes(i) && used(at(cur, i))) { out.set(free, addr(i)); adrift.add(i); }
   }
-  const was = (walk(base, kind) || []).filter(i => used(at(base, i)));
+  const was = (walk(base, kind) || []).filter(i => used(at(base, i)) && !adrift.has(i));
   const taken = (i, c) => kind === 'csl' && order.some(j => j !== i && call(out, j) === c);
   const old = new Set(was), now = new Set(goal);
   // where entry i is now: the radio may have put another one in its place, and it in another
@@ -324,7 +325,8 @@ function carry_list(base, mine, cur, img, kind, lost, over, unsure, cut, check) 
     if (g > last || (g && p < 0)) order.push(j); else order.splice(p + 1, 0, j);
   }
   const kept = a => a.filter(i => old.has(i) && now.has(i)).join();
-  if (kept(was) !== kept(goal)) lost.push(`${name}: the new order`);
+  const here = goal.filter(i => old.has(i)).map(place).filter(i => order.includes(i)), among = new Set(here);
+  if (kept(was) !== kept(goal) && here.join() !== order.filter(i => among.has(i)).join()) lost.push(`${name}: the new order`);
   cp._relink(out, kind, order);
   return out;
 }
