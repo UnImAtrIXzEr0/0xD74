@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Install 0xD74 on a Kenwood TH-D74.
+"""Install Kenwouldn't on a Kenwood TH-D74.
 
     python3 install.py                        finds Kenwood's updater, or asks for it
     python3 install.py TH-D74_V111_E.zip      uses this one (.zip or .exe)
     python3 install.py --stock                puts Kenwood's original V1.11 back
     python3 install.py --check                prepares everything but does not touch the radio
 
-Build 0xD74 first: python3 build.py (it is not offered as a finished firmware, see README.md). You need a copy of Kenwood's
+Build Kenwouldn't first: python3 build.py (it is not offered as a finished firmware, see README.md). You need a copy of Kenwood's
 TH-D74 V1.11 updater (Kenwood no longer offers it; any copy is checked before use), a USB data cable and a charged battery.
 """
 import argparse
@@ -94,7 +94,7 @@ def load_updater(path):
     except Exception:
         raise Stop(f"{path.name} is not a TH-D74 firmware updater.")
     if any(od74patch.sha(stock.get(n, b"")) != STOCK[n] for n in od74patch.PARTS):
-        raise Stop(f"{path.name} is a TH-D74 updater, but not V1.11. 0xD74 needs V1.11.")
+        raise Stop(f"{path.name} is a TH-D74 updater, but not V1.11. Kenwouldn't needs V1.11.")
     return stock
 
 
@@ -313,7 +313,7 @@ def finish(version):
             except ValueError:
                 running = ""
             if version and running == version:
-                print(f"\nDone. Your radio is running 0xD74 {version}.")
+                print(f"\nDone. Your radio is running Kenwouldn't {version}.")
             elif not version and not running:
                 print("\nDone. Your radio is running Kenwood's firmware again.")
             else:
@@ -328,13 +328,13 @@ def main():
     for f in (sys.stdout, sys.stderr):
         if hasattr(f, "reconfigure"):
             f.reconfigure(encoding="utf-8", errors="replace")
-    ap = argparse.ArgumentParser(description="Install 0xD74 on a Kenwood TH-D74.")
+    ap = argparse.ArgumentParser(description="Install Kenwouldn't on a Kenwood TH-D74.")
     ap.add_argument("updater", nargs="?", help="Kenwood's TH-D74 V1.11 updater (.zip or .exe)")
     ap.add_argument("--stock", action="store_true", help="put Kenwood's original V1.11 firmware back")
     ap.add_argument("--check", action="store_true", help="prepare everything, but do not touch the radio")
     a = ap.parse_args()
     if not PATCH and not a.stock:
-        raise Stop("0xD74 is not built yet. Run  python3 build.py  first: for patent reasons there is no finished\n"
+        raise Stop("Kenwouldn't is not built yet. Run  python3 build.py  first: for patent reasons there is no finished\n"
                    "firmware to download (see README.md).")
     if not a.check:
         need_pyserial()
@@ -342,7 +342,7 @@ def main():
     src = re.search(r"^VERSION \?= (\S+)", (HERE / "src/arm/Makefile").read_text(encoding="utf-8"), re.M)
     if version and src and src[1] != version:
         raise Stop(f"Your build is {version}, but this folder holds the source code of {src[1]}. Run build.py again.")
-    print("Kenwood V1.11 for the TH-D74\n" if a.stock else f"0xD74 {version} for the Kenwood TH-D74\n")
+    print("Kenwood V1.11 for the TH-D74\n" if a.stock else f"Kenwouldn't {version} for the Kenwood TH-D74\n")
     path, stock = find_updater(a.updater)
     print(f"Using Kenwood's updater: {path}")
     images = {n: stock[n] for n in od74patch.PARTS} if a.stock else od74patch.apply(PATCH, stock)

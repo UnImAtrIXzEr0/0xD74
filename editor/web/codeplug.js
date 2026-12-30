@@ -345,7 +345,7 @@ export function settings(img) {
 }
 
 export function decode(img) {
-  if (img.length !== IMAGE_SIZE) fail(`This file is ${comma(img.length)} bytes. An 0xD74 codeplug is ${comma(IMAGE_SIZE)} bytes.`);
+  if (img.length !== IMAGE_SIZE) fail(`This file is ${comma(img.length)} bytes. A Kenwouldn't codeplug is ${comma(IMAGE_SIZE)} bytes.`);
   const ch = [];
   for (let n = 0; n < CHANNELS; n++) { const c = channel(img, n); if (c) ch.push(c); }
   if (ch.filter(c => !(100_000 <= c.freq && c.freq <= 524_000_000) || c.freq % 10 > 0).length > ch.length / 20)

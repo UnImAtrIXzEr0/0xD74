@@ -180,7 +180,7 @@ def settings(img):
 
 def decode(img):
     if len(img) != IMAGE_SIZE:
-        raise ValueError(f'This file is {len(img):,} bytes. An 0xD74 codeplug is {IMAGE_SIZE:,} bytes.')
+        raise ValueError(f"This file is {len(img):,} bytes. A Kenwouldn't codeplug is {IMAGE_SIZE:,} bytes.")
     ch = [c for c in (channel(img, n) for n in range(CHANNELS)) if c]
     if sum(not 100_000 <= c['freq'] <= 524_000_000 or c['freq'] % 10 > 0 for c in ch) > len(ch) / 20:
         raise ValueError('This file does not look like a TH-D74 codeplug.')

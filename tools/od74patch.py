@@ -33,7 +33,7 @@ def read(path):
     """(info, payload) of a patch file."""
     d = Path(path).read_bytes()
     if not d.startswith(MAGIC):
-        raise ValueError(f"{path} is not a 0xD74 patch")
+        raise ValueError(f"{path} is not a Kenwouldn't patch")
     end = d.index(b"\n", len(MAGIC))
     return json.loads(d[len(MAGIC):end]), zlib.decompress(d[end + 1:])
 

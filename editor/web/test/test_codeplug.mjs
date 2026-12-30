@@ -549,7 +549,7 @@ test('read and write through the page', async () => {
   f = fakeSerialApi([radioFor(mem, { id: 'ID TH-D72' })]); s2.serial = f.serial; s2.openLink = f.openLink;
   s2.start_read(); await s2.running; assert.ok(s2.job.error.startsWith('The device on USB did not answer as a TH-D74.'));
   f = fakeSerialApi([radioFor(mem, { zr: false })]); s2.serial = f.serial; s2.openLink = f.openLink;
-  s2.start_read(); await s2.running; assert.equal(s2.job.error, 'This radio does not run the 0xD74 firmware, which the editor needs to read it.');
+  s2.start_read(); await s2.running; assert.equal(s2.job.error, "This radio does not run the Kenwouldn't firmware, which the editor needs to read it.");
   const s3 = new State();
   s3.start_read(); await s3.running; assert.equal(s3.job.error, 'No radio found. Connect it with USB, turn it on, and try again.');
 });
