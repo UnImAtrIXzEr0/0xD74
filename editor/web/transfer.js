@@ -250,23 +250,23 @@ function carry_list(base, mine, cur, img, kind, lost, check) {
     if (!order.includes(i) || !(same(cur, i, base, i) || same(cur, i, mine, i)) || taken(i, call(mine, i))) { lost.push(`change ${label(mine, i)}`); continue; }
     put(out, mine, addr(i), body);
   }
-  const place = new Map(was.map(i => [i, i])), last = goal.findLastIndex(i => old.has(i));     // the entries here: where they are there
+  const place = new Map(was.filter(i => order.includes(i)).map(i => [i, i])), theirs = new Set(place.keys()), last = goal.findLastIndex(i => old.has(i));     // the entries here: where they are there
   for (const [g, i] of goal.entries()) {
     if (old.has(i)) continue;
-    const twin = order.find(j => ![...place.values()].includes(j) && same(out, j, mine, i));
-    if (twin !== undefined) { place.set(i, twin); continue; }       // added there too
+    const twin = order.find(j => !theirs.has(j) && same(out, j, mine, i));
+    if (twin !== undefined) { place.set(i, twin); theirs.add(twin); continue; }       // added there too
     let j = order.includes(i) ? 0 : i;
     while (j < n && order.includes(j)) j++;
     if (j >= n || taken(-1, call(mine, i))) { lost.push(`add ${label(mine, i)}`); continue; }
-    out.set(at(mine, i), addr(j)); place.set(i, j);
+    out.set(at(mine, i), addr(j)); place.set(i, j); theirs.add(j);
     // behind the nearest entry before it here that is still there; at the end if it is among the last here
     let p = -1;
     for (let q = g - 1; q >= 0 && p < 0; q--) p = order.indexOf(place.get(goal[q]));
     if (g > last) order.push(j); else order.splice(p + 1, 0, j);
   }
   const kept = a => a.filter(i => old.has(i) && now.has(i)).join();
-  const here = goal.filter(i => old.has(i) && order.includes(i)), among = new Set(here);
-  if (kept(was) !== kept(goal) && here.join() !== order.filter(i => among.has(i)).join()) lost.push(`${name}: the new order`);
+  const here = goal.filter(i => old.has(i) && place.has(i)), among = new Set(here);
+  if (kept(was) !== kept(goal) && (here.join() !== order.filter(i => among.has(i)).join() || !here.every(i => same(out, i, mine, i)))) lost.push(`${name}: the new order`);
   cp._relink(out, kind, order);
   return out;
 }

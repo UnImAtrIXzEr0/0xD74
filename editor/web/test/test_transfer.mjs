@@ -415,6 +415,14 @@ test('an entry added in the middle stays there, and a copy is added', () => {
   for (let k = 0; k < 3; k++) x = cp.list_move(x, 'csl', 4, -1);
   assert.deepEqual(cp.chain(x, 'csl'), [1, 4, 0, 2, 3]); const y = carry(four, x, cp.list_delete(four, 'csl', 1)); cp.check(y.img);
   assert.deepEqual(cp.chain(y.img, 'csl').map(i => cp.callsign(y.img, i).call), ['DCS001AL', 'REF000AL', 'REF002AL', 'REF003AL']); assert.deepEqual(y.lost, []);
+  // a new entry takes the place in the memory of one that is gone there: it does not take its place in the order
+  const three = radioImage(3), n = (x, c) => cp.set_callsign(x, null, { name: 'n', call: c, comment: '' });
+  let z = n(n(three, 'XRF001AL'), 'XRF002AL'); for (let k = 0; k < 3; k++) z = cp.list_move(z, 'csl', 3, -1); z = cp.list_move(z, 'csl', 4, -1);
+  const w = carry(three, z, cp.list_delete(n(three, 'XRF003AL'), 'csl', 1)); cp.check(w.img);
+  assert.deepEqual(cp.chain(w.img, 'csl').map(i => cp.callsign(w.img, i).call), ['XRF001AL', 'REF000AL', 'XRF002AL', 'REF002AL', 'XRF003AL']);
+  // two entries that changed places in the radio's memory: the page's new order is not taken for done
+  const swapped = Uint8Array.from(three), q = [0, 1].map(i => three.slice(cp.csl_addr(i), cp.csl_addr(i) + 60)); swapped.set(q[1], cp.csl_addr(0)); swapped.set(q[0], cp.csl_addr(1));
+  cp._relink(swapped, 'csl', [1, 0, 2]); assert.deepEqual(carry(three, cp.list_move(three, 'csl', 1, -1), swapped).lost, ['callsign list: the new order']);
   const img = radioImage(), theirs = cp.set_repeater(cp.set_callsign(img, 9, { name: 'theirs', call: 'REF099AL', comment: '' }), 9, { ...cp.repeater(img, 9), freq: '439.4', name: 'theirs' });
   const added = cp.set_callsign(img, null, { name: 'x', call: 'DCS001AL', comment: '' }), mine = cp.list_move(added, 'csl', 14, -6);
   let c = carry(img, mine, theirs); assert.deepEqual(c.lost, []); assert.deepEqual(cp.chain(c.img, 'csl'), cp.chain(mine, 'csl'));
