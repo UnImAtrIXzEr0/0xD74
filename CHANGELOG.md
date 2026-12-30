@@ -5,11 +5,16 @@ you update: see [Flash](README.md#flash).
 
 ## Unreleased
 
-This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f1. Not tested on a radio.
+This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f2. Not tested on a radio.
 
 ### Fixed
 - **A stray `0xE0` byte on the USB or Bluetooth port** no longer swallows CAT commands while menu 997 is Off.
 - **Installer:** it no longer reports success when the radio did not confirm the last step of a flash.
+- **M17:** joining a call in progress, or getting back into it after a fade, could fail to the end of the call when the sender changes its
+  extra data (position, text) all the time.
+- **M17:** encrypted calls and data are no longer played as noise. The display shows `M17 ENC` or `M17 DATA`.
+- **M17:** when the end of one call and the start of the next were both lost, the second one was shown under the first one's name.
+- **DMR:** caller and talkgroup are now read with bit errors too. With a TG filter, calls with a weak signal stayed silent.
 - **Text messages over DMR:** a received text of more than 160 characters lost its end without a sign; now it ends in `...`. Two long
   texts that differ only behind the cut are no longer taken for a repeat, so the second one is shown too.
 
