@@ -5,7 +5,7 @@ STOCK_FW ?= ../../re/v111/00_FIRMWARE_00200000.bin
 BASE_FW ?= $(STOCK_FW)
 OUT ?= ../../build/fw_callerid.bin
 # firmware version (version.c and the header's version field, VER_PATCHES): up to 9 characters
-VERSION ?= V2.15-f1
+VERSION ?= V2.15-f5
 VERSION_HEX := $(shell printf '%-15.15s' '$(VERSION)' | od -An -tx1 | tr -d ' \n')
 
 # power-on logo: full screen 240x180 (logo.c + tools/boot_logo.py --full). LOGO is boot_logo.py's source
@@ -103,7 +103,10 @@ MMDVM_PATCHES = --bl c008f3be=mmdvm_com:c00c25e2 \
 	--bl c00f0aa6=hs_txcfg:c00ecd30 --bl c00f0aaa=hs_txhdr:c00ecfe8
 # Com task (id 11) stack: task table 0xC01512BC, stride 0x1C: size 0x200 -> 0x800, base -> com_stack (mmdvm.c); and the
 # base in the Sys task's stack-overflow check (table 0xC0095098 {base, fill word} x 25): a mismatch there is fatal
-STACK_PATCHES = --half c01513e0=0800:0200 --word c01513e4=com_stack:c235573c --word c00950e8=com_stack:c235573c
+# DSP-control task (id 15, runs dmr_dsp_handler) stack: 0x400 -> 0x800, base -> dspc_stack (mmdvm.c): the stock
+# handlers need up to 430 bytes, ours up to 820 plus the task's own frames and an interrupt
+STACK_PATCHES = --half c01513e0=0800:0200 --word c01513e4=com_stack:c235573c --word c00950e8=com_stack:c235573c \
+	--half c0151450=0800:0400 --word c0151454=dspc_stack:c23503bc --word c0095108=dspc_stack:c23503bc
 # version shown on the radio (version.c): version getter c006a72c -> ldr r3,[pc,#0]; bx r3; .word fw_version
 VER_PATCHES = --half c006a72c=4b00:b57f --half c006a72e=4718:0006 --ptr c006a730=fw_version:24092500 \
 	--bytes c00000a0=$(VERSION_HEX):56312e31312e303030202020202020 \

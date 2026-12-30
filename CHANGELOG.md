@@ -5,13 +5,81 @@ you update: see [Flash](README.md#flash).
 
 ## Unreleased
 
-This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f1. Not tested on a radio.
+This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f5. Not tested on a radio.
+
+### Added
+- **Codeplug editor:** a backup can be put back, from the browser's list or from a file. It becomes a list of changes to look through before
+  writing. Calibration, factory data and pairings are not touched.
+
+### Changed
+- **DMR:** the README now warns against transmitting on a shared two-slot repeater: the carrier stays on during the other timeslot, as it
+  did before.
 
 ### Fixed
 - **A stray `0xE0` byte on the USB or Bluetooth port** no longer swallows CAT commands while menu 997 is Off.
 - **Installer:** it no longer reports success when the radio did not confirm the last step of a flash.
+- **Installer on Linux:** it no longer stops with "You may not use /dev/ttyACM..." when the radio changes to programming mode and the
+  system has not released the new port yet. It tries again for 6 seconds.
+- **Installer:** if the port cannot be used before part 2, it waits for you and goes on with part 2. It used to stop, and part 1 had to be
+  written again.
+- **M17:** joining a call in progress, or getting back into it after a fade, could fail to the end of the call when the sender changes its
+  extra data (position, text) all the time.
+- **M17:** encrypted calls and data are no longer played as noise. The display shows `M17 ENC` or `M17 DATA`.
+- **M17:** when the end of one call and the start of the next were both lost, the second one was shown under the first one's name.
+- **DMR:** caller and talkgroup are now read with bit errors too. With a TG filter, calls with a weak signal stayed silent.
+- **DMR:** with a TG filter on a repeater with both timeslots busy, the wanted call could stay silent for its first bursts when the
+  other slot fell quiet.
+- **DMR:** after an M17 call on the other band, old bursts were decoded from samples long overwritten: noise, or an old call's data.
+- **P25:** after a call that broke off without its end, a quiet channel no longer reads as new calls without end, and the next
+  call's start is no longer lost.
+- **YSF:** a damaged frame early in a VW call no longer costs 60 ms of voice.
+- **Text messages over DMR:** ETSI short data sent in confirmed blocks was neither shown nor acknowledged. Texts from BrandMeister and
+  Motorola radios come in another form and always worked.
 - **Text messages over DMR:** a received text of more than 160 characters lost its end without a sign; now it ends in `...`. Two long
   texts that differ only behind the cut are no longer taken for a repeat, so the second one is shown too.
+- **P25:** the transmitter now uses the standard's filter, so other radios read our signal with less error. The receiver
+  adapts to the sender's filter, a standard radio's or a hotspot's.
+- **NXDN:** the transmitter's filter is now closer to the specification's: a standard radio reads our signal with less error and
+  the adjacent channel gets less of it.
+- **Deviation of DMR, YSF, NXDN, M17 and P25:** it was 3.7 % too high, NXDN 7.8 %. Measured on a radio with Kenwood's firmware, D-STAR has
+  its nominal 1200 Hz; our modes are set from it and now computed to their nominal values. In the first 40 ms of a transmission it was
+  about 9 % too low, then it jumped. D-STAR, FM and the radio's adjustment are untouched. Measured
+  afterwards on the same radio, one transmission each: DMR, YSF, M17 and P25 2.1 to 2.3 % low, NXDN 1.1 % low.
+- **Dropout after your own digital call:** 15 seconds after it, and at every multiple of that, a digital call being received was
+  interrupted for almost half a second.
+- **MMDVM terminal and hotspot mode (997):** when the hotspot program stopped or lost its connection in the middle of a call, band A
+  stayed silent until the program sent another call. Now it receives again after 2 seconds without data. Turning 997 off during a call from the program left the transmitter on until the
+  time-out timer, and later calls were ignored.
+- **MMDVM hotspot mode (997):** after a call that was cut off right at its end (time-out timer, PTT, menu 997), the next call could leave
+  the transmitter on until the time-out timer.
+- **MMDVM hotspot mode (997):** turning 997 off and on again quickly during a call left the transmitter on until the time-out timer.
+- **MMDVM hotspot mode (997):** when a call began at the very moment the last one was ended or cut off, or when 997 was switched during a call,
+  the transmitter could stay on until the time-out timer. The radio now watches a call by itself and lets go of PTT within a moment.
+- **MMDVM hotspot mode (997):** when a call from the program was refused or cut off and the program went on sending for more than 5 seconds,
+  the radio reported its queue as full from then on, and MMDVMHost sent no further call until the radio was restarted.
+- **MMDVM hotspot mode (997):** a call that had to wait more than 2 seconds for a pager burst was cut off after the program's end mark.
+- **MMDVM hotspot mode (997):** a call that came right behind the last one was refused, or went out under the last call's header, because the
+  transmitter was still ending that one. Now it waits for its turn.
+- **CAT:** a hotspot program that was stopped in the middle of a message made the radio swallow the next commands.
+- **PAGES.CSV:** a page with many quotation marks could lose the end of its line, so that the next page stood behind it in the same line.
+- **MMDVM terminal mode (997):** in long calls from the program, D-STAR voice had three wrong frames (60 ms) every 5 seconds. In the
+  other modes the same happened less often, when the program sent more than 16 frames ahead.
+- **MMDVM terminal mode (997):** when the program started a new call while the last one was still running, 20 ms of old voice could
+  be played.
+- **MMDVM terminal mode (997):** your own D-STAR call could start with 20 ms of the one before.
+- **DMR:** with a TG filter and a private call on one band, and an NXDN or M17 channel selected on the other, private calls to your own ID
+  were not heard.
+- **DMR on a repeater or duplex hotspot:** when the repeater came up at the very moment the radio was about to try again, letting go of
+  PTT might not have ended the call.
+- **Digipeater:** very long APRS packets overwrote up to 7 bytes of memory when the radio added its own call to the path.
+- **A call that breaks off after a moment** no longer leaves a scrap of speech (up to 60 ms) that was played at the start of the next one.
+- **More stack for the task that handles calls and texts:** counted at the worst case, only about 100 bytes were left.
+- **Codeplug editor:** a change to the pager rubrics (670 to 679) could not be written ("changes ... which the editor does not write").
+- **Codeplug editor:** *Read radio* with unsaved changes kept only those to channels; settings, group names, lists and repeater names were lost
+  without a word. All are kept now, and it names what the radio had changed too and what no longer fits.
+- **Codeplug editor:** a write that broke off could leave a repeater or callsign list cut short on the radio, which the editor then refused to edit.
+  The blocks now go out in an order that keeps both lists whole, and writing again finishes the job. Before writing a changed list the editor
+  reads all of it (it used to look at the changed blocks only).
 
 ## V2.15 (2026-12-27)
 

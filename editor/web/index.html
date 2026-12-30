@@ -200,9 +200,10 @@ td input.cell.wide { width: 30em; } td input.cell:disabled { opacity: .55; } .li
 </form></dialog>
 <dialog id="bdlg" aria-labelledby="bt"><h2 id="bt">Backups</h2>
   <p>What the radio held before each write, newest first. This browser keeps the last 10; they never leave this
-  computer. Download one to keep it for good, or to open it here. A backup holds everything on the radio, also your
-  callsign, IDs and Bluetooth pairings: on a shared computer, delete them when you are done.</p><ul id="blist"></ul>
-  <footer><button id="bdel">Delete all</button><span></span><button id="bclose" class="main">Close</button></footer></dialog>
+  computer. <b>Restore</b> puts one back: read the radio first, then only what differs is written, after you have seen it. Calibration, factory data and
+  Bluetooth pairings stay as they are. Download one to keep it for good. A backup holds everything on the radio, also your
+  callsign, IDs and Bluetooth pairings: on a shared computer, delete them when you are done.</p><p class="err" id="berr" role="alert" hidden></p><ul id="blist"></ul>
+  <footer><button id="bdel">Delete all</button><button id="bopen">Restore from a file</button><input id="bfile" type="file" hidden><span></span><button id="bclose" class="main">Close</button></footer></dialog>
 <dialog id="ndlg" aria-labelledby="nt"><h2 id="nt">Names for the SD card</h2>
   <p>With these files on its microSD card, the radio shows callsigns and names in place of DMR and NXDN IDs and talkgroup numbers. Get the ones you want, then copy them.</p>
   <p class="err" id="nerr" role="alert" hidden></p>

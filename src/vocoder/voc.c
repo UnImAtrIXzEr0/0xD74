@@ -32,6 +32,11 @@
    frame so the next burst arrives with margin (decode-stage latency, clock drift) */
 #define START_HOLD_PARAMS 80    /* blocks of 0.5 ms */
 static int start_hold;
+/* A stream of fewer frames than playback needs (one DMR burst on a fading channel) never starts. Its frames used to wait
+   in the queue and came out at the start of the next call, whenever and from whomever that was. Playback not started
+   this long after the last frame: they are dropped. Longer than any mode's gap between bursts, with one lost. */
+#define STALE_BLOCKS 600        /* 300 ms */
+static int wait_blocks;
 /* int16 -> output: the level of the radio's own D-STAR decoder for the same speech (terminal mode, recorded key-up
    played both ways 2026-12-17), about 11 dB of headroom. */
 #define OUT_GAIN 2.0f
@@ -131,7 +136,7 @@ void voc_init(void)
     imbe_reset();
     xo_reset();
     q_head = q_tail = 0;
-    frame_pos = N; playing = 0; pstate = P_IDLE; rb = 0; start_hold = 0;
+    frame_pos = N; playing = 0; pstate = P_IDLE; rb = 0; start_hold = 0; wait_blocks = 0;
     f_head = f_cnt = 0; up_reset();
     bank[0].valid = bank[1].valid = 0;
 }
@@ -147,6 +152,7 @@ void voc_push_frame(char fr[4][24])
     }
 #endif
     voc_stats.frames_in++;
+    wait_blocks = 0;
     if (nt == q_head) return;
     for (i = 0; i < 96; i++) ((char *)q[q_tail])[i] = ((char *)fr)[i];
     q_raw[q_tail] = -1; q_imbe[q_tail] = 0;
@@ -166,6 +172,7 @@ void voc_push_params(const char d[49], int errs)
 {
     int nt = (q_tail + 1) % QLEN, i;
     voc_stats.frames_in++;
+    wait_blocks = 0;
     if (nt == q_head) return;
     if (!playing && q_head == q_tail && start_hold == 0) start_hold = START_HOLD_PARAMS;
     for (i = 0; i < 49; i++) ((char *)q[q_tail])[i] = d[i];
@@ -178,6 +185,7 @@ void voc_push_imbe(const char d[88], int errs)
 {
     int nt = (q_tail + 1) % QLEN, i;
     voc_stats.frames_in++;
+    wait_blocks = 0;
     if (nt == q_head) return;
     if (!playing && q_head == q_tail && start_hold == 0) start_hold = START_HOLD_PARAMS;
     for (i = 0; i < 88; i++) ((char *)q[q_tail])[i] = d[i];
@@ -375,9 +383,18 @@ void voc_test_frame(char fr[4][24], float out[160])
 }
 #endif
 
+/* not in the L2 code: runs once per such stream */
+__attribute__((noinline)) static void drop_queue(void)
+{
+    q_head = q_tail; pstate = P_IDLE; wait_blocks = 0;
+    imbe_reset();
+    xo_reset();
+}
+
 L2TEXT int voc_block(int16_t out48[24], int heavy_busy)
 {
     int i;
+    if (!playing && (pstate != P_IDLE || q_head != q_tail) && ++wait_blocks > STALE_BLOCKS) drop_queue();
     if (!heavy_busy && (playing || q_count() >= 1)) prep_step();
     if (start_hold > 0) start_hold--;
     if (!playing && pstate == P_READY && q_count() >= START_Q && start_hold == 0) {

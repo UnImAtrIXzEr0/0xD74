@@ -40,7 +40,7 @@ typedef struct {
     uint32_t sf;         /* superframe id */
     int8_t   have_lv;    /* g,b valid */
     float    g, b;       /* symbol scale / offset from the superframe's sync */
-    int8_t   st, d;      /* voice burst: 1 = timing (d samples) and levels found, the symbols are next */
+    int8_t   st, d;      /* 1 = timing (d samples) found and, voice burst: levels, the symbols are next; LC burst: bits in lc_m, lc_run is next */
 } dmr_pend_t;
 
 typedef struct {
@@ -103,6 +103,8 @@ typedef struct {
     int      cach_sure;          /* that TACT came with pol_ok. Inverted, all its bits flip, the parity still holds and TS1 and TS2 swap */
     uint32_t n_cach_ok, n_cach_bad;
     uint32_t lc_ts;              /* sample time (last sync symbol) of the data burst whose LC lc_cb reports */
+    uint16_t lc_m[13];           /* the LC burst between its two steps: 13 rows of 15 bits from bit 15 down, and its data type */
+    int      lc_dt;
     int      lc_so;              /* that LC's service options (bit 2, 0x04: OVCM, open voice channel mode) */
     /* colour code: from the slot type of data bursts and the EMB of voice bursts B..F. Both timeslots of a carrier
        share it. cc_want >= 0: voice and link control of any other colour code are dropped (the caller sets it) */

@@ -23,6 +23,22 @@
 #define M17_TYPE_VOICE_3200 0x0005u   /* stream, voice (Codec2 3200), no encryption, CAN 0 */
 #define M17_TYPE_GNSS       0x0020u   /* META holds a GNSS record (bits 5-6 = 1) */
 
+/* What a stream's TYPE says about its voice frames: 0 = play them, 1 = data (or 1600 bit/s voice + data), 2 = encrypted.
+   Two layouts are in use. Up to spec 2: bit 0 stream, 1-2 data type (2 = voice), 3-4 encryption, 7-10 CAN, the rest to be
+   ignored. Spec 3 (draft): bits 12-15 payload (2 = voice, 1 data, 3 voice + data; 0 = the older layout), 9-11 encryption,
+   0-3 CAN. Gateways send TYPEs with random upper bits (C005 seen) or overwrite them, so one layout that reads as plain
+   voice is enough to play, and only a clear statement mutes: a TYPE that contradicts itself (a stream marked as a packet,
+   a reserved data type) plays. */
+static inline int m17_type_v3(unsigned t) { return t >> 12 >= 1 && t >> 12 <= 3 && (t & 0x1Fu) != 5u; }
+static inline int m17_type_mute(unsigned t)
+{
+    if ((t & 0x1Fu) == 5u) return 0;
+    if (m17_type_v3(t)) return t >> 9 & 7u ? 2 : t >> 12 != 2;
+    if (!(t & 1u)) return 0;
+    return t >> 3 & 3u ? 2 : (int)(t >> 1 & 1u);
+}
+static inline unsigned m17_type_can(unsigned t) { return m17_type_v3(t) ? t & 15u : t >> 7 & 15u; }
+
 typedef struct {                  /* link setup data, as on air (big-endian fields) */
     uint8_t dst[6], src[6], type[2], meta[14], crc[2];
 } m17_lsf_t;

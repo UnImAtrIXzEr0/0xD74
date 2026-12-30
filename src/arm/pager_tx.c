@@ -433,10 +433,11 @@ static void hand_tick(void)
     if (KEYREC_PTT) inject_ptt(0);
 }
 
+int mmdvm_hs_live(void);                        /* mmdvm.c: a hotspot call, watched by mmdvm_hs_poll */
 static void tick_ask(void)                      /* 0 first: a request the UI task makes meanwhile stays */
 {
     DSP_TICK = 0;
-    if (sms_new || ds_busy() || hand || bcn_key_req || bcn_man) DSP_TICK = 1;
+    if (sms_new || ds_busy() || hand || bcn_key_req || bcn_man || mmdvm_hs_live()) DSP_TICK = 1;
     else if (bcn_wanted()) DSP_TICK = bcn_st || bcn_air ? 1 : 2;
 }
 static void sms_tick(void)

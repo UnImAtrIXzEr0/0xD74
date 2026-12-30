@@ -41,7 +41,7 @@ developed as a project of its own.
 
 | Mode | Receive | Transmit | Voice codec |
 |---|---|---|---|
-| DMR (Tier II) | yes, caller ID + talkgroup names | yes (group / private call, TS1/TS2, color code) | AMBE+2 |
+| DMR (Tier II) | yes, caller ID + talkgroup names | hotspot and direct calls; [not on shared repeaters](#transmit-put-the-band-in-dv-mode-and-set-the-ur-call) (group / private call, TS1/TS2, color code) | AMBE+2 |
 | YSF / System Fusion (DN = V/D mode 2, VW = voice FR) | yes | yes (DG-ID; DN or VW, menu 653) | AMBE+2 (DN), IMBE (VW) |
 | NXDN48 | yes | yes (talk group / unit call, RAN) | AMBE+2 |
 | M17 | yes | yes | Codec2 3200 |
@@ -351,9 +351,9 @@ all other cases [BCN] is the APRS beacon key as before; with APRS on the other b
 
 **With an interval the radio transmits by itself**, about 2 s each time, while its operating band is on a DMR channel: the first
 time a minute after you go to the channel, not while somebody talks on your slot, and only once per interval even if nobody
-answers. A report sent behind a call or with [BCN] counts too. `1 min` is meant for being on the move with your own hotspot: it costs battery, and on a
-repeater it takes a slot every minute. With an open squelch (level 0) none is sent. Don't use it on a repeater whose
-operator does not want automatic transmissions. The intervals can only be set in the radio's menu; the codeplug editor shows
+answers. A report sent behind a call or with [BCN] counts too. `1 min` is meant for being on the move with your own hotspot: it costs battery.
+With an open squelch (level 0) none is sent. Don't use it on a shared repeater, see the warning under
+[Transmit](#transmit-put-the-band-in-dv-mode-and-set-the-ur-call). The intervals can only be set in the radio's menu; the codeplug editor shows
 them as `On`. Positions of others are not decoded.
 
 **Text messages over DMR.** On a DMR channel (DV or DR with a DMR target in UR), write an APRS message to `DM` and the DMR ID, for example
@@ -514,6 +514,13 @@ hotspot, and the call ends with the deny beep.
 menu **915 Beep Volume** high enough to hear (level 1 is easy to miss). With Beep off the walk still works, but
 silently: wait for the TX indicator before you talk. The display stays lit for the whole digital transmission.
 
+> **Do not transmit DMR on a shared two-slot repeater.** The D74 keeps its carrier on for the whole transmission, also during the
+> other timeslot, where a DMR radio has to switch its transmitter off (ETSI TS 102 361-1, 10.2.3.1.1). It can block whoever talks
+> there. The timing inside our own slot has only been set against a hotspot. Your own hotspot, as long as nobody else transmits
+> to it, and direct calls between radios are fine. So is listening to a repeater.
+> Texts and positions count too: with a DMR ID set (menu 993) the radio confirms every text to that ID by itself, without PTT. To only
+> listen to a repeater, take the ID out and set menu **110 TX Inhibit** = On: without an ID, PTT still sends, as D-STAR.
+
 For testing, use parrots (DMR 9990 private call, YSF parrot, NXDN TG 10, M17 echo, P25 TG 10) rather than live talkgroups.
 
 **P25.** Set UR to `P25` plus a talkgroup number, such as `P2510`, or name an FM memory channel `P25…` (receive only).
@@ -642,12 +649,22 @@ or put the card into the computer. Choose the card or drag its icon onto the pag
 the links and choose them.
 
 **What it does to your radio.** It writes through the radio's own PC programming mode. Before writing it saves a backup
-of what it read: the browser keeps the last 10 (button **Backups**, where each can be downloaded or deleted). It writes only the bytes you changed, and only if the radio still holds what was read there.
+of what it read: the browser keeps the last 10 (button **Backups**, where each can be restored, downloaded or deleted). It writes only the bytes you changed, and only if the radio still holds what was read there.
 Channels and the two D-STAR lists must be exactly as read, or nothing is written: read again, and the editor keeps your
-edits. After writing it reads everything back.
+edits, of every kind. If the radio changed the same thing meanwhile, or an edit no longer fits, it says so. After writing it reads everything back.
 
-The repeater and callsign lists are linked lists; the radio empties the repeater list, or erases the callsign list, if
-their links are broken. The editor checks both before every write and refuses to write lists the radio would reject.
+The repeater and callsign lists are linked lists; the radio shows no repeaters, or erases the callsign list, if their
+links run in a loop or out of the list. The editor checks both before every write and refuses to write lists the radio would reject.
+It writes them in an order that keeps them readable after every block. If a write breaks off (cable, battery), at most the
+entry being moved is missing for the time being: with the page still open, read again, and write again to finish. A list that the write
+touched then counts as it is in the page: what you changed in it on the radio since shows up in the list of changes. Otherwise
+restore the backup.
+
+**Restoring a backup.** Read the radio, then choose **Backups** and **Restore**, or **Restore from a file** for a codeplug you
+saved. The differences become changes like your own: look through them, undo what you don't want, and write. Channels,
+groups, lists and settings come back. The editor names what it does not take over, such as a frequency
+out of range or an interval in menu 654. The learned part of the TX trim and everything the editor does not edit stay as they are.
+
 It never writes the calibration, the factory data, Bluetooth pairings or the radio's logs.
 
 Lengths, characters and choices are the firmware's own, read from its editors and run in an emulator.
@@ -660,8 +677,8 @@ repeater or a duplex hotspot ignores a direct call; Pi-Star then logs "non repea
   secret access code, the time zone and group link.
 - The weather channels are shown only. The repeater list has no CSV import or export yet.
 - It opens its own files only, not MCP-D74's `.d74` files, and it writes only changes to what it has just read from the
-  radio. It can't put a whole old backup back yet, so keep a copy of your radio's data made with MCP-D74 or the SD card
-  export too.
+  radio. A restored backup covers what the editor can edit, not the position memories, Bluetooth pairings and the like: keep
+  a copy of your radio's data made with MCP-D74 or the SD card export too.
 - It is tested in Chrome on macOS. Edge, and Linux and Windows, should work.
 
 Everything stays in the page: the codeplug is not sent anywhere. Codeplug files and backups contain your callsign and
@@ -723,7 +740,7 @@ Tested with a duplex and a simplex MMDVM hotspot.
   talkgroup 10. Tested: BER 0.4% into an MMDVM duplex hotspot.
 - **POCSAG:** pages come from DAPNET through the hotspot, usually on 439.9875 MHz.
 - **Bit errors only while the charger is connected:** in a test on one radio, DMR calls sent with the charger connected had short blocks of bit errors, and
-  the display flickered at high power; on the battery alone both were gone. DMR switches the transmitter on and off about 17 times a second. If
+  the display flickered at high power; on the battery alone both were gone. If
   a hotspot shows a high BER, try it without the charger first.
 
 ## Install
@@ -737,7 +754,7 @@ You need:
   connection: 0xD74 is [not offered as a finished firmware](#important), your computer builds it.
 
 1. Save your memories (MCP-D74, or the SD card export).
-2. [Download 0xD74](https://github.com/jcmerg/0xD74/archive/refs/heads/main.zip) and unpack it.
+2. [Download 0xD74](https://github.com/jcmerg/0xD74/archive/refs/heads/main.zip) (the original, V2.15) or this fork's branch, and unpack it.
 3. In a terminal window, in the 0xD74 folder, build the firmware:
 
 ```sh
@@ -745,7 +762,7 @@ python3 build.py
 ```
 
 It fetches the compilers once (Arm's, and TI's after you accept TI's licence) and the codec xombe, each from its own project,
-and builds both images. At the end it says whether they are identical to the ones tested on the radio. On a Mac with an Apple chip
+and builds both images. At the end it says whether they are identical to the released V2.15; those of this fork never are. On a Mac with an Apple chip
 the compilers run in emulation, which takes much longer.
 
 4. Connect the radio, turn it on normally, and install:
@@ -760,6 +777,8 @@ tells you when to press what, and installs both parts. It takes about 3 minutes.
 - **Back to Kenwood's firmware:** `python3 install.py --stock`
 - **Try it without touching the radio:** `python3 install.py --check`
 - The first run may download `pyserial`, Python's serial port library, into `.venv` in this folder.
+- On Linux your user must be in the group that owns the port (`dialout` on Debian and Ubuntu), and `python3-venv` must be installed.
+  Stop the modem manager for the installation (`sudo systemctl stop ModemManager`): it looks at every new port for some seconds.
 - The radio must be on V1.11 (or any OpenD74 or 0xD74 version). The installer checks this.
 - Tested on a TH-D74E (and a TH-D74A for the OpenD74 base) from macOS, Linux and Windows (`py build.py`, `py install.py`). `--stock` on a real radio is untested.
 
@@ -874,7 +893,7 @@ programming mode, with a power-cycle in between. The order doesn't matter.
    make flash-arm PORT=/dev/cu.usbmodemXXXX
    ```
 4. Turn the radio off, then **on normally**. You should see the 0xD74 power-on logo, and
-   **Menu → Configuration → System → 991 Version** should show **V2.15-f1**.
+   **Menu → Configuration → System → 991 Version** should show **V2.15-f5**.
 
 Notes:
 - **The bootloader is never touched.** The flasher refuses to write below flash `0x00200000`. Whatever goes wrong
@@ -887,7 +906,7 @@ Notes:
   .venv/bin/python tools/thd74flash.py flashseg --port … --segment DATA_00E0 --image re/v111/02_DATA_00E0_00e00000.bin --execute
   .venv/bin/python tools/thd74flash.py flashstock --port … --firmware re/v111/00_FIRMWARE_00200000.bin --execute
   ```
-- **The version in programming mode** shows 0xD74's version (V2.15-f1). CAT `FV` keeps answering V1.11, so
+- **The version in programming mode** shows 0xD74's version (V2.15-f5). CAT `FV` keeps answering V1.11, so
   Kenwood's PC programming software still recognises the radio.
 
 ## Troubleshooting

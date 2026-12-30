@@ -141,7 +141,7 @@ void dgtalias_set(const char *buf)       /* cleared: "TEMP" */
 #endif
 
 #define FR_MIN 17u
-#define FR_MAX 400u               /* 10 addresses + ctrl + PID + 328 info */
+#define FR_MAX 400u               /* 10 addresses + ctrl + PID + 328 info; received ones 7 less: our call may be inserted */
 #define RQ_N   4u
 typedef struct { uint16_t len; uint8_t b[FR_MAX]; } frame_t;
 static frame_t rxq[RQ_N];
@@ -163,7 +163,7 @@ void digi_rx_hook(uint32_t off, uint32_t len)
     RP_RXFRAME(off, len);
     if (RP_TNCMODE() != 1 || !digi_any_on()) return;
     n = RX_RAWLEN;
-    if (n < FR_MIN || n > FR_MAX || rxq_w - rxq_r >= RQ_N) return;
+    if (n < FR_MIN || n > FR_MAX - 7u || rxq_w - rxq_r >= RQ_N) return;
     f = &rxq[rxq_w % RQ_N];
     for (i = 0; i < n; i++) f->b[i] = RX_RAW[i];
     f->len = (uint16_t)n;

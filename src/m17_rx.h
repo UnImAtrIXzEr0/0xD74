@@ -44,6 +44,7 @@ typedef struct {
     int      pol;                /* band polarity: +1 / -1, 0 unknown */
     uint32_t expect;
     int      fly_ok, fly_run, in_call;
+    int      mute;               /* the call is data or encrypted (m17_type_mute): shown, but no voice frames go out */
     m17_lsf_t lsf;
     uint8_t  lich_buf[30];
     int      lich_mask;

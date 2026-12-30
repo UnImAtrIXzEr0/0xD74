@@ -375,7 +375,7 @@ YSF_COLD static void service_fich_dec(ysf_rx_t *y)
         if (y->on_grid && y->last_vd2 && y->assumed_run < ASSUME_MAX) {
             /* established V/D2 call: the FICH is the weakest part; keep the voice */
             y->assumed_run++; y->n_assumed++;
-            y->fn = (y->fn + 1) % (y->ft + 1);
+            y->fn = y->dt == 3 ? 1 : (y->fn + 1) % (y->ft + 1);   /* VW: only a call's first voice frame is 0 of 1, two voice blocks in it */
             y->expect = y->ready_ts + FRAME_SPACING; y->fly_ok = 1;
             y->last_ok_t = y->fe->t;
             y->want_voice = 1;

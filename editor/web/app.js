@@ -36,7 +36,8 @@ function keep(name, data) {                                 // rejects when the 
   return backups(async s => {
     s.put({ name, time: Date.now(), data: copy });
     const keys = (await req(s.getAllKeys())).sort();        // names sort by time: before-write-YYYY-MM-DD-HHMMSS
-    for (const k of keys.slice(0, Math.max(0, keys.length - KEEP))) s.delete(k);
+    const first = keys.filter(k => k !== name).sort((a, b) => b.includes('unfinished') - a.includes('unfinished'));   // the half-written ones go first
+    for (const k of first.slice(0, Math.max(0, keys.length - KEEP))) s.delete(k);
   });
 }
 const ED = new State({ serial: ('serial' in navigator && window.isSecureContext) ? navigator.serial : null, download,
@@ -184,7 +185,7 @@ function lists() {
 const dchg = (sec, i) => S.changes.some(x => x.section === sec && x.n === i);
 const dpost = async (p, o) => { try { await json(p, o); await refresh(); } catch (x) { say(x.message); } };
 function callsigns() {
-  $('cslerr').textContent = S.csl_error; $('cslerr').hidden = !S.csl_error;
+  $('cslerr').textContent = S.csl_error && S.csl_error + ' To repair it, restore a backup (Backups).'; $('cslerr').hidden = !S.csl_error;
   $('cundo').hidden = !S.changes.some(x => x.section === 'csl');
   $('crows').replaceChildren(...S.callsigns.map((c, k) => {
     const tr = el('tr', null, dchg('csl', c.i) ? 'edited' : ''); tr.append(el('td', String(k + 1), 'num'));
@@ -197,7 +198,7 @@ function callsigns() {
 }
 const DUP = ['Off', 'Minus', 'Plus'];
 function repeaters() {
-  $('rpterr').textContent = S.rpt_error; $('rpterr').hidden = !S.rpt_error;
+  $('rpterr').textContent = S.rpt_error && S.rpt_error + ' To repair it, restore a backup (Backups).'; $('rpterr').hidden = !S.rpt_error;
   $('rundo').hidden = !S.changes.some(x => x.section === 'rpt'); $('nundo').hidden = !S.changes.some(x => x.section === 'rptnames');
   const q = $('rq').value.trim().toLowerCase(), N = S.rpt_names;
   const list = S.repeaters.map((r, k) => [r, k]).filter(([r]) => !q || [r.name, r.sub, r.call, r.gw, mhz(r.freq), N.area[r.area], N.country[r.country]].some(v => (v || '').toLowerCase().includes(q)));
@@ -255,7 +256,7 @@ async function watch() {
   if (watching) return; watching = true; const w = ['read', 'open', 'write', 'add']; w.forEach(i => $(i).disabled = true); $('prog').hidden = false;
   try {
     let j; while ((j = await api('/api/job')).state !== 'idle') { $('prog').value = j.done; await new Promise(r => setTimeout(r, 250)); }
-    watching = false; say(j.error || j.note, !j.error); $('again').hidden = !j.stale; $('nobak').hidden = !j.nobackup; await refresh();
+    watching = false; say(j.error || j.note, !j.error && !j.warn); $('again').hidden = !j.stale; $('nobak').hidden = !j.nobackup; await refresh();
   } catch (e) { say(e.message); }
   watching = false; $('read').disabled = $('open').disabled = $('add').disabled = false; $('prog').hidden = true; $('prog').value = 0;
 }
@@ -274,14 +275,23 @@ const showBackups = async () => {
   all.sort((a, b) => b.name.localeCompare(a.name));
   if (!all.length) ul.append(el('li', 'None yet. The editor keeps one here each time it writes to the radio.'));
   for (const b of all) {
-    const li = el('li', new Date(b.time).toLocaleString() + ' '), get = el('button', 'Download');
+    const li = el('li', new Date(b.time).toLocaleString() + (b.name.includes('unfinished') ? ' (half written: a write had broken off before) ' : ' ')), get = el('button', 'Download');
     get.onclick = () => download(b.name, b.data, 'application/octet-stream');
     const del = el('button', 'Delete'); del.setAttribute('aria-label', `Delete the backup of ${new Date(b.time).toLocaleString()}`);
     del.onclick = () => forget(`Delete the backup of ${new Date(b.time).toLocaleString()}? It cannot be restored.`, s => s.delete(b.name));
-    li.append(get, ' ', del); ul.append(li);
+    const put = el('button', 'Restore'); put.setAttribute('aria-label', `Restore the backup of ${new Date(b.time).toLocaleString()}`);
+    put.onclick = () => restore(b.data);
+    li.append(put, ' ', get, ' ', del); ul.append(li);
   }
-  $('bdel').hidden = !all.length;
+  $('bdel').hidden = !all.length; $('berr').hidden = true;
 };
+// a backup becomes changes to what was read from the radio: listed under Write to radio, checked and written like any others
+const restore = async data => {
+  if (S?.from_radio && S.changes.length && !confirm(`Your ${S.changes.length} unsaved changes are replaced by the backup's. Go on?`)) return;
+  try { const r = await post('/api/restore', data); $('bdlg').close(); await refresh(); say(r.note, !r.warn); } catch (e) { $('berr').textContent = e.message; $('berr').hidden = false; }
+};
+$('bopen').onclick = () => $('bfile').click();
+$('bfile').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; if (f.size > 1.3e6) { $('berr').textContent = 'That file is too large to be a codeplug.'; $('berr').hidden = false; return; } restore(new Uint8Array(await f.arrayBuffer())); };
 const forget = async (question, fn) => {
   if (!confirm(question)) return;
   try { await backups(s => { fn(s); }); } catch { alert('The browser did not delete it.'); }

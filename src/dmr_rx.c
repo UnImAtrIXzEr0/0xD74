@@ -42,6 +42,7 @@
 #endif
 #endif
 #define DUE_AFTER      600u                  /* samples after sync end until burst complete */
+#define PEND_LATE      (DMR_RB - 780 - 600)  /* a burst starts 780 before its sync's end: this long after due, the ring overwrites it */
 
 static const signed char rW[36] = {0,1,0,1,0,1, 0,1,0,1,0,1, 0,1,0,1,0,1, 0,1,0,1,0,2, 0,2,0,2,0,2, 0,2,0,2,0,2};
 static const signed char rX[36] = {23,10,22,9,21,8, 20,7,19,6,18,5, 17,4,16,3,15,2, 14,1,13,0,12,10, 11,9,10,8,9,7, 8,6,7,5,6,4};
@@ -175,33 +176,51 @@ RX_SMALL static int cc_pass(dmr_rx_t *rx)
     return 0;
 }
 
+/* The block codes of ETSI TS 102 361-1 B.3, a row to a word: column 0 in bit 15. ham_syn: the syndrome of a single error
+   at each place. All five bits are (16,11,4), the lower four without column 15 (15,11,3), those of places 2..14 (13,9,3).
+   ham_row: 0 = was right, 1 = one bit corrected, -1 = more errors than that */
+static const unsigned char ham_syn[16] = { 25, 11, 31, 7, 14, 21, 26, 13, 19, 22, 28, 1, 2, 4, 8, 16 };
+RX_SMALL static int ham_row(uint16_t *w, unsigned mask)
+{
+    unsigned s = 0, f = 0, v = *w;
+    int i;
+    for (i = 0; i < 16; i++) s ^= ham_syn[i] & (0u - (v >> (15 - i) & 1u));
+    s &= mask;
+    if (!s) return 0;
+    for (i = 0; i < 16; i++) f = f << 1 | ((ham_syn[i] & mask) == s);      /* no early exit: always the same time */
+    *w = (uint16_t)(v ^ f);
+    return f ? 1 : -1;
+}
+
+/* n data bits, from bit 15 - skip of w down, to the end of a byte string; *acc: bits not yet a whole byte, *k: all so far */
+static void put_data(unsigned char *by, unsigned *acc, int *k, unsigned w, int skip, int n)
+{
+    int left = (*k & 7) + n;
+    *acc = *acc << n | (w >> (16 - skip - n) & ((1u << n) - 1u));
+    for (*k += n; left >= 8; left -= 8) by[(*k - left) >> 3] = (unsigned char)(*acc >> (left - 8));
+}
+
 /* the full embedded LC (ETSI TS 102 361-1 B.2.1): 128 bits column-wise into 8 rows of 16, rows 0..6 Hamming
-   (16,11,4), row 7 column parity; 72 LC bits + a 5-bit checksum (sum of the 9 LC bytes mod 31). Errored words are
-   rejected, as the header LCs are. Only voice LCs (FLCO 0 group, 3 private) go out: talker alias / GPS do not */
+   (16,11,4), row 7 column parity; 72 LC bits + a 5-bit checksum (sum of the 9 LC bytes mod 31). One error in each row is
+   corrected; the column parity and the checksum then have to be right (dmr_lc_test: about one wrong LC in a million at 8 % errors).
+   Only voice LCs (FLCO 0 group, 3 private) go out: talker alias / GPS do not */
 RX_COLD static void emb_lc(dmr_rx_t *rx, int s, uint32_t ts)
 {
-    static const unsigned char h[5][11] = {         /* data bits of each Hamming(16,11,4) parity bit */
-        {1,1,1,1,0,1,0,1,1,0,0}, {0,1,1,1,1,0,1,0,1,1,0}, {0,0,1,1,1,1,0,1,0,1,1},
-        {1,1,1,0,1,0,1,1,0,0,1}, {1,0,1,0,0,1,1,0,1,1,1} };
-    unsigned char r[128], by[9];
-    unsigned i, b = 0, k, sum = 0, crc = 0;
-    for (i = 0; i < 128; i++) { r[b] = rx->emb[s][i]; b += 16; if (b > 127) b -= 127; }
-    for (i = 0; i < 112; i += 16)
-        for (k = 0; k < 5; k++) {
-            unsigned j, p = r[i + 11 + k];
-            for (j = 0; j < 11; j++) p ^= h[k][j] & r[i + j];
-            if (p) { rx->n_elc_bad++; return; }
-        }
-    for (i = 0; i < 16; i++) {
-        unsigned p = 0;
-        for (k = 0; k < 128; k += 16) p ^= r[i + k];
-        if (p) { rx->n_elc_bad++; return; }
+    uint16_t r[8];
+    unsigned char by[9];
+    unsigned sum = 0, crc = 0, acc = 0, par = 0;
+    int i, c, k = 0;
+    for (i = 0; i < 8; i++) {
+        unsigned w = 0;
+        for (c = 0; c < 16; c++) w = w << 1 | rx->emb[s][8 * c + i];
+        r[i] = (uint16_t)w;
     }
-    for (i = 0; i < 9; i++) by[i] = 0;
-    for (i = 0, k = 0; i < 112; i += 16) {          /* 11 data bits of rows 0, 1; 10 of rows 2..6 (bit 10: checksum) */
-        unsigned j, n = i < 32 ? 11 : 10;
-        for (j = 0; j < n; j++, k++) if (r[i + j]) by[k >> 3] |= (unsigned char)(0x80 >> (k & 7));
-        if (i >= 32) crc = crc << 1 | r[i + 10];
+    for (i = 0; i < 7; i++) if (ham_row(&r[i], 31) < 0) { rx->n_elc_bad++; return; }
+    for (i = 0; i < 8; i++) par ^= r[i];
+    if (par) { rx->n_elc_bad++; return; }
+    for (i = 0; i < 7; i++) {                       /* 11 data bits of rows 0, 1; 10 of rows 2..6 (bit 10: checksum) */
+        put_data(by, &acc, &k, r[i], 0, i < 2 ? 11 : 10);
+        if (i >= 2) crc = crc << 1 | (r[i] >> 5 & 1u);
     }
     for (i = 0; i < 9; i++) sum += by[i];
     if (sum % 31 != crc) { rx->n_elc_bad++; return; }
@@ -327,10 +346,27 @@ static void burst_out(dmr_rx_t *rx, dmr_pend_t *p)
 
 
 /* ---------------- Link Control (Voice LC Header / Terminator with LC) ----------------
- * BPTC(196,96): de-interleave index (a*181) % 196, data bits at 4..11, 16..26, ..., 121..131.
+ * BPTC(196,96): de-interleave index (a*181) % 196; behind bit 0, 13 rows of 15 bits, the data in the first 11 columns of
+ * rows 0..8 without the first three (reserved).
  * RS(12,9) over GF(256) (poly 0x11D), syndromes at alpha^1..alpha^3 must be zero after
  * removing the CRC mask (0x969696 header, 0x999999 terminator). Validated on hotspot
- * captures (tools/dmr_lc.py). No Hamming correction yet: errored bursts are rejected. */
+ * captures (tools/dmr_lc.py). While the RS check fails, bit errors are corrected, columns Hamming (13,9,3), then rows
+ * 0..8 (15,11,3), and it is tried again, BPTC_PASSES times at most. */
+#define BPTC_PASSES 4
+/* all 15 columns at once: bit k of every column's syndrome is a word, and so are the columns with their error in row r */
+RX_SMALL static int ham_cols(uint16_t *m)
+{
+    unsigned s[4] = { 0, 0, 0, 0 };
+    int r, k;
+    for (r = 0; r < 13; r++) for (k = 0; k < 4; k++) if (ham_syn[r + 2] >> k & 1) s[k] ^= m[r];
+    if (!(s[0] | s[1] | s[2] | s[3])) return 0;
+    for (r = 0; r < 13; r++) {
+        unsigned f = 0xFFFFu;
+        for (k = 0; k < 4; k++) f &= ham_syn[r + 2] >> k & 1 ? s[k] : ~s[k];
+        m[r] ^= (uint16_t)f;
+    }
+    return 1;
+}
 static unsigned char gf_exp[512] RX_COLDDATA, gf_log[256] RX_COLDDATA, bptc_idx[196] RX_COLDDATA;
 static int lc_tables_ok;
 
@@ -347,36 +383,52 @@ static unsigned gmul(unsigned a, unsigned b) { return (a && b) ? gf_exp[gf_log[a
 
 static unsigned char s_bits[216] RX_COLDDATA;
 
-RX_COLD static void decode_lc(dmr_rx_t *rx, const unsigned char *bits, int dt)
+/* an LC burst's payload bits -> rx->lc_m, for lc_run */
+RX_COLD static void lc_load(dmr_rx_t *rx, const unsigned char *bits, int dt)
 {
-    static const unsigned char ranges[9][2] = {{4,11},{16,26},{31,41},{46,56},{61,71},{76,86},{91,101},{106,116},{121,131}};
-    unsigned char raw[196], by[12];
-    int i, r, k = 0, j;
-    for (i = 0; i < 98; i++) { raw[i] = bits[i]; raw[98 + i] = bits[118 + i]; }
-    for (i = 0; i < 12; i++) by[i] = 0;
-    for (r = 0; r < 9; r++)
-        for (i = ranges[r][0]; i <= ranges[r][1]; i++, k++)
-            if (raw[bptc_idx[i]]) by[k >> 3] |= (unsigned char)(0x80 >> (k & 7));
-    {
-        unsigned m = dt == 1 ? 0x96 : 0x99, syn = 0;
-        by[9] ^= m; by[10] ^= m; by[11] ^= m;
+    int i, r, k, j;
+    rx->lc_dt = dt;
+    for (r = 0, k = 1; r < 13; r++) {
+        unsigned w = 0;
+        for (i = 0; i < 15; i++, k++) { j = bptc_idx[k]; w = w << 1 | bits[j < 98 ? j : j + 20]; }
+        rx->lc_m[r] = (uint16_t)(w << 1);
+    }
+}
+
+RX_COLD static void lc_run(dmr_rx_t *rx)
+{
+    uint16_t *m = rx->lc_m;
+    unsigned char by[12];
+    unsigned mask = rx->lc_dt == 1 ? 0x96 : 0x99, sum = 0, acc;
+    int i, r, k, j, pass, bad;
+    for (pass = 0; ; pass++) {
+        acc = 0; k = 0;
+        put_data(by, &acc, &k, m[0], 3, 8);
+        for (r = 1; r < 9; r++) put_data(by, &acc, &k, m[r], 0, 11);
+        by[9] ^= mask; by[10] ^= mask; by[11] ^= mask;
         for (j = 1; j <= 3; j++) {
-            unsigned sum = 0;
-            for (i = 0; i < 12; i++) sum = gmul(sum, gf_exp[j]) ^ by[i];
-            syn |= sum;
+            for (i = 0, sum = 0; i < 12; i++) sum = gmul(sum, gf_exp[j]) ^ by[i];
+            if (sum) break;
         }
-        if (syn) { rx->n_lc_bad++; return; }
+        if (!sum) break;
+        bad = 0;
+        if (pass < BPTC_PASSES) {
+            bad = ham_cols(m);
+            for (r = 0; r < 9; r++) bad |= ham_row(&m[r], 15);
+        }
+        if (!bad) { rx->n_lc_bad++; return; }     /* enough passes, or all words right and the LC still wrong */
     }
     rx->n_lc_ok++;
     rx->lc_so = by[2];
     if (rx->lc_cb)
-        rx->lc_cb(rx->ctx, dt, by[0] & 0x3F, by[1],
+        rx->lc_cb(rx->ctx, rx->lc_dt, by[0] & 0x3F, by[1],
                   ((uint32_t)by[3] << 16) | ((uint32_t)by[4] << 8) | by[5],
                   ((uint32_t)by[6] << 16) | ((uint32_t)by[7] << 8) | by[8]);
 }
 
-/* data burst: levels from the (negated) sync, slot type first, full slice only for dt 1/2 */
-RX_COLD static void decode_data_burst(dmr_rx_t *rx, dmr_pend_t *p)
+/* data burst: levels from the (negated) sync, slot type first, full slice only for dt 1/2. 1 = an LC: lc_run is next, in a
+   later call, so that its error correction adds nothing to this block */
+RX_COLD static int decode_data_burst(dmr_rx_t *rx, dmr_pend_t *p)
 {
     float g = 0, c = 0, best_e = 1e30f, ig;
     int d, best_d = 0, j, dt, data;
@@ -387,7 +439,7 @@ RX_COLD static void decode_data_burst(dmr_rx_t *rx, dmr_pend_t *p)
         r = ls_fit(ys, ss, 24, &gg, &cc);
         if (gg > 0 && r / (gg * gg) < best_e) { best_e = r / (gg * gg); best_d = d; g = gg; c = cc; }
     }
-    if (!(g > 0)) return;
+    if (!(g > 0)) return 0;
     ig = 1.0f / g;
     /* slot type = payload dibits 49..58 (bits 98..117); data type = bits 102..105 */
     for (j = 49; j < 59; j++) {
@@ -406,18 +458,19 @@ RX_COLD static void decode_data_burst(dmr_rx_t *rx, dmr_pend_t *p)
         rx->dg[v < 0 ? 0 : dt == 3 ? 1 : dt >= 6 && dt <= 8 ? 2 : 3]++;
 #endif
     }
-    if (dt != 1 && dt != 2 && !data) return;
-    if (!cc_pass(rx)) return;
+    if (dt != 1 && dt != 2 && !data) return 0;
+    if (!cc_pass(rx)) return 0;
     for (j = 0; j < 108; j++) {
         int dib;
         if (j >= 49 && j < 59) continue;
         dib = sym2dibit(slice((YAT(rx, payload_time(p->ts + best_d, j)) - c) * ig));
         s_bits[2 * j] = (unsigned char)((dib >> 1) & 1); s_bits[2 * j + 1] = (unsigned char)(dib & 1);
     }
-    if (data) { rx->lc_ts = p->ts + (uint32_t)best_d; rx->data_cb(rx->ctx, dt, s_bits); return; }
+    if (data) { rx->lc_ts = p->ts + (uint32_t)best_d; rx->data_cb(rx->ctx, dt, s_bits); return 0; }
     if (!lc_tables_ok) lc_tables();
-    rx->lc_ts = p->ts + (uint32_t)best_d;
-    decode_lc(rx, s_bits, dt);
+    lc_load(rx, s_bits, dt);
+    p->d = (int8_t)best_d; p->st = 1;
+    return 1;
 }
 
 /* MMDVM terminal mode: a host's burst, already as bits (packed, MSB first). Payload dibit j is burst symbol j
@@ -435,7 +488,8 @@ RX_COLD void dmr_rx_bits(dmr_rx_t *rx, const uint8_t b[33], int voice, int burst
     if (dt != 1 && dt != 2) return;                    /* idle, CSBK, data: nothing to show */
     rx->n_sync_data++;
     if (!lc_tables_ok) lc_tables();
-    decode_lc(rx, s_bits, dt);
+    lc_load(rx, s_bits, dt);
+    lc_run(rx);
 }
 
 RX_SMALL static void add_pend(dmr_rx_t *rx, uint32_t ts, int burst, int search, uint32_t sf, int ms)
@@ -749,7 +803,11 @@ void dmr_rx_process(dmr_rx_t *rx, const int16_t *x, int n)
         int best = -1;
         for (i = 0; i < DMR_MAXPEND; i++) {
             dmr_pend_t *p = &rx->pend[i];
-            if (p->used && (int32_t)(rx->t - p->due) >= 0 &&
+            int32_t late = (int32_t)(rx->t - p->due);
+            /* decoding was off (an M17 call on the other band): no old LC, no noise. Burst A's sync, 540 later, still has the
+               levels for B..F: only its second step is dropped */
+            if (p->used && late > (p->burst || p->st ? PEND_LATE : PEND_LATE + 540)) p->used = 0;
+            if (p->used && late >= 0 &&
                 (best < 0 || p->st > rx->pend[best].st || (p->st == rx->pend[best].st && (p->burst < rx->pend[best].burst ||
                  (p->burst == rx->pend[best].burst && (int32_t)(p->due - rx->pend[best].due) < 0)))))
                 best = i;
@@ -757,8 +815,10 @@ void dmr_rx_process(dmr_rx_t *rx, const int16_t *x, int n)
         if (best >= 0 && rx->allow_decode) {
             uint32_t t0 = rx->tsc ? rx->tsc() : 0;
             int more = 0;
-            if (rx->pend[best].burst < 0) decode_data_burst(rx, &rx->pend[best]);
-            else if (rx->pend[best].st) burst_out(rx, &rx->pend[best]);
+            if (rx->pend[best].burst < 0) {
+                if (rx->pend[best].st) { rx->lc_ts = rx->pend[best].ts + (uint32_t)(int32_t)rx->pend[best].d; lc_run(rx); }
+                else more = decode_data_burst(rx, &rx->pend[best]);
+            } else if (rx->pend[best].st) burst_out(rx, &rx->pend[best]);
             else more = decode_burst(rx, &rx->pend[best]);
             rx->pend[best].used = more; rx->busy = 1;
             if (rx->tsc) { uint32_t dt = rx->tsc() - t0; if (dt > rx->dec_cyc_max) rx->dec_cyc_max = dt; }

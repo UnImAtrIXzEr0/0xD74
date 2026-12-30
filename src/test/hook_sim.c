@@ -4,6 +4,7 @@
  * B (default) or A (int32 = s16 << 16); the other band gets low-level noise.
  * Writes the USB stream (status packets) and the speaker channel after
  * d74_txpack (stock AF simulated as the input at a fixed "volume"). */
+#include <math.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -56,6 +57,27 @@ static void wav_hdr(FILE *f, long n)
     fwrite(&ba, 2, 1, f); fwrite(&bps, 2, 1, f); fwrite("data", 1, 4, f); fwrite(&data, 4, 1, f);
 }
 
+/* the stock D-STAR generator's output: +-2453, Gaussian BT 0.5 */
+static void stock_dv(int16_t *out, int first, int ms)
+{
+    static double h[31], line[31];
+    static int n, bit;
+    if (first) {
+        double sum = 0;
+        for (int i = 0; i < 31; i++) sum += h[i] = exp(-0.5 * pow((i - 15) / 2.65, 2));    /* sigma = 0.265 bits */
+        for (int i = 0; i < 31; i++) { h[i] *= 2453.0 / sum; line[i] = 0; }
+        n = 0;
+    }
+    for (int i = 0; i < 24; i++, n++) {
+        double y = 0;
+        if (n % 10 == 0) bit = n < 672 + ms * 48 ? n / 10 % 2 : rand() & 1;
+        for (int k = 30; k; k--) line[k] = line[k - 1];
+        line[0] = n < 672 ? 0 : bit ? 1 : -1;
+        for (int k = 0; k < 31; k++) y += h[k] * line[k];
+        out[i] = (int16_t)lrint(y);
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 4) { fprintf(stderr, "usage: hook_sim in.wav usb.wav spk.wav [A|B]\n"); return 1; }
@@ -78,7 +100,8 @@ int main(int argc, char **argv)
     int ring;
     /* SIM_DVTX=start,len[,file]: a DV transmission over blocks [start, start+len) with a fake
        stock D-STAR generator (random bits, 10 samples/bit, +-1000); the modulator input is
-       written to file (int16 raw) for comparison with the USB TX dump */
+       written to file (int16 raw) for comparison with the USB TX dump. SIM_STOCK=ms: GMSK at the stock level instead,
+       14 ms of carrier, then 1010... for ms milliseconds, then random bits (on the air: 132 ms, 2026-12-30) */
     long dv0 = -1, dvn = 0, nb = 0;
     /* SIM_MIC=file.raw (8 kHz s16): mic for the DV TX, upsampled to 16 kHz floats (+-1) as the TX callback's input */
     static int16_t mic[8000 * 70];
@@ -161,7 +184,8 @@ int main(int argc, char **argv)
         if (nb >= dv0 && nb < dv0 + dvn) {
             sim_release = nb >= dv0 + dvn - (getenv("SIM_REL") ? atol(getenv("SIM_REL")) : 90);
             int16_t tx[24];
-            for (int i = 0; i < 24; i++) { if (dvph++ % 10 == 0) dvbit = rand() & 1; tx[i] = dvbit ? 1000 : -1000; }
+            if (getenv("SIM_STOCK")) stock_dv(tx, nb == dv0, atoi(getenv("SIM_STOCK")));
+            else for (int i = 0; i < 24; i++) { if (dvph++ % 10 == 0) dvbit = rand() & 1; tx[i] = dvbit ? 1000 : -1000; }
             if (nmic) {
                 float in16[8];
                 for (int i = 0; i < 8; i++, mpos++) {      /* 16 kHz: linear interpolation of the 8 kHz file */

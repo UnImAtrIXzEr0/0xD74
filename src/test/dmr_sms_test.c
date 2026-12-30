@@ -181,6 +181,25 @@ int main(void)
     reset(); { uint8_t q[24] = "Hallo", e[12] = { 0x4D, 0xA2 }; int bits = 20 * 8 - 5 * 8; wr24(e + 2, ME); wr24(e + 5, 262111); e[8] = 3 << 2 | 1; e[9] = (uint8_t)bits;
         dd_put_crc(q, 20); header(o, e); for (i = 0; i < 2; i++) { o[1 + i].dt = 7; ds_bptc_enc(q + 12 * i, o[1 + i].b); } give(o, 3, -1); run(3000);
         CHECK(n_text == 1 && !strcmp(text, "Hallo") && nsent == 1 && rsp_of(0, h) && h[1] == 0xA0); }
+    /* the same in confirmed blocks, as the standard has it: rate 1/2 and 3/4; a block missing: no text, asked for again, then complete */
+    { int r, l; for (r = 0; r < 2; r++) for (l = -1; l < 4; l++) {
+        uint8_t q[64] = "Hallo, this is a text in confirmed blocks.", e[12] = { 0, 0xA0 }, x[18]; int per = r ? 16 : 10, nb = r ? 3 : 5, i, body = nb * per - 4, len = (int)strlen((char *)q); uint32_t c;
+        if (l >= nb) continue;
+        reset(); dd_put_crc(q, body); e[0] = 0x4D; e[1] = (uint8_t)(0xA0 | nb); wr24(e + 2, ME); wr24(e + 5, 262111); e[8] = 3 << 2 | 1; e[9] = (uint8_t)(8 * (body - len)); header(o, e);
+        for (i = 0; i < nb; i++) { c = ds_crc9(q + per * i, per, (uint32_t)i) ^ (r ? MASK34 : MASK12); x[0] = (uint8_t)(i << 1 | c >> 8); x[1] = (uint8_t)c; memcpy(x + 2, q + per * i, (size_t)per);
+            o[1 + i].dt = r ? 8 : 7; if (r) ds_t34_enc(x, o[1 + i].b); else ds_bptc_enc(x, o[1 + i].b); }
+        give(o, 1 + nb, l < 0 ? -1 : 1 + l); run(3000);
+        CHECK(n_text == (l < 0) && nsent == 1 && rsp_of(0, h) && h[1] == 0xA0 && h[9] == (l < 0 ? 1 << 3 : 1 << 6 | 1 << 3));
+        if (l >= 0) { give(o, 1 + nb, -1); run(3000); CHECK(nsent == 2); }
+        CHECK(n_text == 1 && !strcmp(text, "Hallo, this is a text in confirmed blocks.")); } }
+    /* plain blocks that look like confirmed ones by chance (1 in 512 each): every text is still shown, none asked for again */
+    { int t, i, lost = 0; for (t = 0; t < 4000; t++) {
+        uint8_t q[36] = { 0 }, e[12] = { 0x4D, 0xA3 }; int nc = 8 + t % 8; const int be = t & 1;      /* UTF-16BE / ISO 8859-1 */
+        reset(); for (i = 0; i < nc; i++) q[be ? 2 * i + 1 : i] = (uint8_t)('a' + rand() % 26);
+        dd_put_crc(q, 32); wr24(e + 2, ME); wr24(e + 5, 262111); e[8] = (uint8_t)((be ? 0x14 : 3) << 2 | 1); e[9] = (uint8_t)(8 * (32 - (be ? 2 * nc : nc))); header(o, e);
+        for (i = 0; i < 3; i++) { o[1 + i].dt = 7; ds_bptc_enc(q + 12 * i, o[1 + i].b); }
+        give(o, 4, -1); run(2000); lost += n_text != 1 || (int)strlen(text) != nc || nsent != 1 || !rsp_of(0, h) || h[9] != 1 << 3; }
+      CHECK(!lost); }
     /* the captured TMS forms */
     reset(); { static const uint8_t ahoj[] = { 0x00, 0x0D, 0xE0, 0x01, 0x01, 0x95, 0x44, 0x61, 0x00, 0x68, 0x00, 0x6F, 0x00, 0x6A, 0x00 }; tms(now, 5, ahoj, sizeof ahoj);
         CHECK(n_text == 1 && !strcmp(text, "ahoj")); CHECK(tx[0].st == TX_DUE && !memcmp(tx[0].p, "\x00\x04\xBF\x00\x95\x40", 6)); }

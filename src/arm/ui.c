@@ -32,6 +32,7 @@
  */
 #include <stdint.h>
 #include "dapnet.h"
+#include "../m17.h"
 
 /* ---- stock firmware (Thumb addresses |1) ---- */
 #define REDRAW_BITS   ((void (*)(uint16_t *))0xc0025a77u)  /* copy UI redraw-request bits (0xC235E1A0) */
@@ -268,6 +269,7 @@ static void publish_txcfg(uint32_t band, const urmode_t *m)
                                                     the key-up stays D-STAR. M17: text 5 */
     if (m->kind == 2 && ysftx_get()) mode |= 1u << 29;                      /* YSF TX (653): VW */
     if (m->kind == 1) mode |= tx_cc(band) << 24 | 1u << 28 | 1u << 29 | (band & 1u) << 30;     /* colour code (bit 28: valid, 0 allowed); the band (29: valid) */
+    TXCFG[14] = dmr_my_id();                                                /* whatever the target: hook.c rx_own_id */
     if (TXCFG[0] == TXCFG_MAGIC && (TXCFG[1] & ~(1u << 31)) == mode && TXCFG[2] == m->dst && TXCFG[3] == id
         && TXCFG[5] == c[0] && TXCFG[6] == c[1] && TXCFG[7] == c[2]) return;
     {   /* bit 31 (simplex channel, no walk) is tx_freq()'s (trim.c), in the DSP-control task: kept, in one step */
@@ -1007,13 +1009,14 @@ static void m17_msg(const volatile uint8_t *d)
         else if (t[0] == 'M' && t[1] == '1' && t[2] == '7' && t[3] == '-') { q = put_s(q, "M17"); t += 4; }
         for (; *t && q < ur + 8; t++) if (*t != ' ' && *t != '-') *q++ = *t;
         *q = 0;
-        {   /* type field: CAN bits 7..10, encryption bits 3..4 */
+        {   /* type field: CAN; data and encrypted calls are shown, not played */
             char msg[16];
             uint32_t ty = ((uint32_t)d[13] << 8) | d[14];
-            q = put_dec(put_s(msg, "CAN "), (ty >> 7) & 15u);
+            q = put_dec(put_s(msg, "CAN "), m17_type_can(ty));
+            int mu = m17_type_mute(ty);
             *q = 0;
-            ds_lines((ty >> 3) & 3u ? "M17 ENC" : "M17", msg, 0);
-            if ((ty >> 3) & 3u) q = put_s(q, " ENC");
+            ds_lines(mu == 2 ? "M17 ENC" : mu ? "M17 DATA" : "M17", msg, 0);
+            if (mu) q = put_s(q, mu == 2 ? " ENC" : " DATA");
             *q = 0;
             ds_call(d[12] & 1, src, "M17 ", ur, 0, msg);
         }
@@ -1313,9 +1316,9 @@ static void dapnet_page(int *shown)
 /* one line for PAGES.CSV; DSP-control task only (one line buffer): received pages here, sent ones from pager_tx.c */
 void page_csv(int band, int rate, uint32_t ric, int func, const char *type, int bad, const char *text, int n)
 {
-    static char line[220];
+    static char line[200];                      /* sdlook.c APPEND_MAX: a longer one would lose its end */
     static const char *const rate_s[3] = { "512", "1200", "2400" };
-    char *p, *e = line + sizeof line - 4;
+    char *p, *e = line + sizeof line - 3;       /* room for the closing quote, CR, LF */
     uint8_t t[6];
     int i;
     uint32_t f = BAND_FREQ(band);
@@ -1337,7 +1340,7 @@ void page_csv(int band, int rate, uint32_t ric, int func, const char *type, int 
     *p++ = '"';
     for (i = 0; i < n && p < e; i++) {
         char c = text[i];
-        if (c == '"') { *p++ = '"'; if (p >= e) break; }
+        if (c == '"') { if (p + 1 >= e) break; *p++ = '"'; }
         *p++ = (c < ' ' || c > '~') ? ' ' : c;
     }
     *p++ = '"'; *p++ = '\r'; *p++ = '\n';

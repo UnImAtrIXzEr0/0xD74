@@ -31,14 +31,47 @@ hook_sim: hook_sim.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../golay2
 chan_test: chan_test.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../golay24.c ../ysf_tx.c ../nxdn_rx.c ../nxdn_tx.c ../k5.c \
           ../pocsag_rx.c ../pocsag_tx.c ../m17_rx.c ../m17_tx.c ../m17.c ../p25_rx.c ../p25_tx.c ../arm/pos.c $(VOC) c2host.stamp
 	$(CC) $(CFLAGS) -DHOST -DPOS_HOST_TEST -I../codec2 -o $@ $(filter-out ../dsp/hook.c,$(filter %.c %.o,$^)) c2host/*.o -lm -Wl,-dead_strip
+# 15.4 s after our own transmission, when the DSP's counter comes round, a received call must go on (src/dsp/hook.c): ./tsc_test
+tsc_test: tsc_test.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../golay24.c ../ysf_tx.c ../nxdn_rx.c ../nxdn_tx.c ../k5.c \
+          ../pocsag_rx.c ../pocsag_tx.c ../m17_rx.c ../m17_tx.c ../m17.c ../p25_rx.c ../p25_tx.c ../arm/pos.c $(VOC) c2host.stamp
+	$(CC) $(CFLAGS) -DHOST -DPOS_HOST_TEST -I../codec2 -o $@ $(filter-out ../dsp/hook.c,$(filter %.c %.o,$^)) c2host/*.o -lm -Wl,-dead_strip
 # APRS addressee -> page RIC (src/arm/pager_tx.c): ./pager_addr_test
 pager_addr_test: pager_addr_test.c ../arm/pager_tx.c
 	$(CC) $(CFLAGS) -o $@ pager_addr_test.c
+page_csv.inc: ../arm/ui.c
+	sed -n '/^void page_csv(/,/^}/p' $< > $@
+# PAGES.CSV lines: length, end, quotes (src/arm/ui.c): ./page_csv_test
+page_csv_test: page_csv_test.c page_csv.inc
+	$(CC) -O1 -Wall -Wno-unused-function -o $@ $<
+mq.inc: ../arm/mmdvm.c
+	sed -n '/^#define MQ_N/,/^void mmdvm_tq_req/p' $< > $@
+	sed -n '/^void mmdvm_tq_req/,/^}/p' $< | tail -n +2 >> $@
+# frames of a long host call, terminal mode (src/arm/mmdvm.c): ./mq_test
+mq_test: mq_test.c mq.inc
+	$(CC) -O1 -Wall -Wno-unused-function -o $@ $<
 # CAT / MMDVM splitter of the ARM firmware (mmdvm_com, cut out of src/arm/mmdvm.c): ./mmdvm_com_test
 mmdvm_com.inc: ../arm/mmdvm.c
-	sed -n '/^static int cat_char/,/^}/p; /^static int frame_start/,/^}/p; /^void mmdvm_com/,/^}/p' $< > $@
+	sed -n '/^static int cat_char/,/^}/p; /^static int frame_start/,/^}/p; /^static void cat_byte/,/^}/p; /^void mmdvm_com/,/^}/p' $< > $@
 mmdvm_com_test: mmdvm_com_test.c mmdvm_com.inc
 	$(CC) -O1 -Wall -fsanitize=address,undefined -I. -o $@ $<
+# the end of an MMDVM host call without the host's end, menu 997 changed during one (src/arm/mmdvm.c and src/dsp/hook.c, both
+# sides of the shared block cut out of the sources, against each other): ./hs_end_test
+ARMF := ../arm/mmdvm.c
+hs_arm.inc: $(ARMF)
+	sed -n '/^#define HS_CALL/p; /^static uint8_t hs_quiet/p; /^static uint8_t hs_nhdr/,/^static uint16_t fifo_end/p; /^static void term_header/,/^}/p; /^static unsigned fifo_used/p; /^static void term_frame/,/^}/p' $< > $@
+	sed -n '/^static void hs_service(const volatile uint8_t \*d);/p; /^static void hs_next_go(void);/p; /^#define TERM_QUIET/p; /^uint8_t mmdvm_dsp_stat/p; /^void mmdvm_dsp_req/,/^}/p' $< >> $@
+	sed -n '/^void mmdvm_term_update(uint32_t set)$$/,/^}/p; /^enum { HSS_IDLE/,/^static volatile uint8_t hs_keying/p' $< >> $@
+	sed -n '/^uint32_t hs_cnt\[8\]/,/aborts, silence ends/p; /^static uint8_t hs_pgwait/,/^static int hs_busy/p; /^static void hs_over/,/^}/p; /^static void hs_abort/,/^}/p' $< >> $@
+	sed -n '/^void mmdvm_hs_poll(void)$$/,/^}/p; /^int mmdvm_hs_live/p; /^static void hs_begin/,/^}/p; /^static void hs_next_go(void)$$/,/^}/p; /^static void hs_header(const uint8_t \*h)$$/,/^}/p; /^static void hs_service(const volatile uint8_t \*d)$$/,/^}/p' $< >> $@
+hs_dsp.inc: ../dsp/hook.c
+	sed -n '/^COLD static void hs_deliver/,/^}/p; /^COLD static int hs_req/,/^}/p; /^COLD static void ht_pull/,/^}/p; /^COLD static void hs_tick(void)$$/,/^}/p' $< > $@
+hs_end_test: hs_end_test.c hs_arm.inc hs_dsp.inc
+	$(CC) -O1 -w -fsanitize=undefined -I. -o $@ $<
+# the same code, every access to what the tasks share a point where another one can cut in: ./hs_race_test
+hs_arm_race.inc: hs_arm.inc
+	sed 's/__asm__ volatile("" ::: "memory")/pp()/; /^static volatile uint8_t hs_next;/d; s/^static uint8_t hs_hdr\[41\], hs_state, /static uint8_t hs_hdr[41], /' $< > $@
+hs_race_test: hs_race_test.c hs_arm_race.inc hs_dsp.inc
+	$(CC) -O1 -w -I. -o $@ $<
 # DMR polarity proof with a weak signal (src/dmr_rx.c): ./pol_test
 pol_test: pol_test.c ../dmr_rx.c ../dmr_rx.h
 	$(CC) $(CFLAGS) -I.. -o $@ pol_test.c -lm
@@ -96,11 +129,17 @@ imbe_enc_test: imbe_enc_test.c $(VOC)
 	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
 ambe_params: ambe_params.c $(VOC)
 	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
+# a call too short to be played must not come out at the start of the next: ./voc_rest_test
+voc_rest_test: voc_rest_test.c $(VOC)
+	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
 voc_compare: voc_compare.c $(VOC)
 	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
 # DMR TX encoder/modulator round trip:  ./dmr_tx_test params.bin [bursts.bin [baseband.wav]]
 dmr_tx_test: dmr_tx_test.c ../dmr_tx.c ../dmr_rx.c $(VOC)
 	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
+# DMR LC error correction, header and embedded (src/dmr_rx.c): ./dmr_lc_test
+dmr_lc_test: dmr_lc_test.c ../dmr_rx.c ../dmr_rx.h ../dmr_tx.c
+	$(CC) $(CFLAGS) -DHOST -o $@ dmr_lc_test.c ../dmr_tx.c -lm
 # bursts from dmr_tx_test decoded by MMDVMHost's own classes (needs ref/MMDVMHost clone; json stub only for Log.h)
 MMH    := ../../ref/MMDVMHost
 mmdvm_check: mmdvm_check.cpp
@@ -113,8 +152,9 @@ dmr_test: dmr_test.c ../dmr_rx.c xombe_host.o
 ambe_file: ambe_file.c xombe_host.o
 	$(CC) $(CFLAGS) -o $@ $^ -lm
 clean:
-	rm -rf hook_sim pgst_gen pgst_test voc_compare dmr_test ambe_file ambe_params dmr_tx_test mmdvm_check stub ysf_tx_test ysf_mmdvm_check \
-	    p25_test p25_tx_test imbe_enc_test xe_test mmdvm_com_test mmdvm_com.inc
+	rm -rf hook_sim pgst_gen pgst_test voc_compare dmr_test ambe_file ambe_params dmr_tx_test dmr_lc_test mmdvm_check stub ysf_tx_test ysf_mmdvm_check \
+	    p25_test p25_tx_test imbe_enc_test xe_test mmdvm_com_test mmdvm_com.inc \
+	    hs_end_test hs_race_test hs_arm.inc hs_arm_race.inc hs_dsp.inc tsc_test voc_rest_test page_csv_test page_csv.inc mq_test mq.inc
 .PHONY: all clean
 # direct AMBE+2 encoder (vocoder/xe.c, xombe enc/stepped.c): stepped == xombe_enc_frame_bits, block-paced run:
 #   ./xe_test in8k.pcm [out8k.pcm]
@@ -153,7 +193,7 @@ m17_ref_check: m17_ref_check.c ../m17_tx.c ../m17.c ../k5.c ../golay24.c
 	$(CC) $(CFLAGS) -DHOST -I$(LM17) -o $@ $^ $(LM17)/m17.c $(wildcard $(LM17)/payload/*.c $(LM17)/encode/*.c \
 	    $(LM17)/math/*.c $(LM17)/phy/*.c $(LM17)/decode/*.c) -lm
 # M17 TX encoder/modulator round trip through dmr_rx (+ YSF sharing the front end) + m17_rx:
-#   ./m17_tx_test [-n noise] [-i] [-late s] [-z s] [baseband.wav]
+#   ./m17_tx_test [-n noise] [-i] [-late s] [-meta] [-type hex] [-after hex] [-z s] [baseband.wav]
 m17_tx_test: m17_tx_test.c ../m17_tx.c ../m17_rx.c ../m17.c ../k5.c ../dmr_rx.c ../ysf_rx.c ../golay24.c ../vocoder/imbe.c ../vocoder/imbe_tab.c xombe_host.o
 	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
 # Codec2 3200 (vendored subset src/codec2, LGPL-2.1): reference round trip with host libm
