@@ -11,13 +11,15 @@ see [README](README.md#what-has-been-tested).
 ### Added
 - **Codeplug editor:** a backup can be put back, from the browser's list or from a file. It becomes a list of changes to look through before
   writing. Calibration, factory data and pairings are not touched.
+- **`tools/thd74dbg.py shot --read`:** a copy of the radio's screen from a normal build, by reading only. Not tried on a radio yet.
 
 ### Changed
 - **New name: Kenwouldn't** in the installer, the build script, the codeplug editor and the README. File names, the folder
   `/KENWOOD/TH-D74/0XD74/` on the microSD and the hotspot identification stay as they were.
 - **Power-on logo:** *Kenwouldn't. So we did.*, dark on cream, in place of the `0xD74` lettering.
 - **Codeplug editor:** new colours, heading and icon to match. Warnings are now red, confirmations green.
-- **README:** what this fork changed, what was tested by whom, credits, and new pictures of the editor.
+- **README:** what this fork changed, what was tested by whom, credits, new pictures of the editor, and generated illustrations of the
+  radio's screen, marked as such.
 - **DMR:** the README now warns against transmitting on a shared two-slot repeater: the carrier stays on during the other timeslot, as it
   did before.
 

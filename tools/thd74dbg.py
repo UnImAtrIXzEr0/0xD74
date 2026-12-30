@@ -3,6 +3,8 @@
 
   thd74dbg.py [--port P] version
   thd74dbg.py shot [out.png] [--hex] [--scale N]  screenshot of the LCD (240x180) -> PNG
+  thd74dbg.py --port P shot [out.png] --read      the same from a normal build: reads the picture memory with ZR only
+                                                  (slower; keep the screen still)
   thd74dbg.py peek ADDR [N]                       hex dump N bytes (default 64)
   thd74dbg.py poke ADDR HEXBYTES                  write bytes (e.g. poke c235e32e 5f)
   thd74dbg.py key NAME [NAME ...]                 tap keys in order (press, release)
@@ -33,6 +35,7 @@ KEYS = {'mode': 0x00, 'menu': 0x01, 'ab': 0x02, 'a/b': 0x02, 'f': 0x03, 'moni': 
         'hash': 0x15, '#': 0x15, 'pf1': 0x16, 'pf2': 0x17, 'pf3': 0x18}
 KEYS.update({str(d): 0x0A + d for d in range(10)})
 W, H = 240, 180
+FB = 0xC22C7818                         # src/arm/catext.c FB: RGB565, little-endian
 
 
 def open_port(port=None):
@@ -89,8 +92,30 @@ def rgb565_to_rgb(fb, scale=1):
     return bytes(out)
 
 
-def shot(s, path, use_hex=False, scale=2):
-    if use_hex:
+def read_fb(s, tries=4):
+    """The framebuffer with ZR, which every build has. It is no snapshot: read until two passes in a row agree."""
+    def once():
+        fb = b''
+        for o in range(0, W * H * 2, 256):
+            n = min(256, W * H * 2 - o)
+            r = cmd(s, f'ZR {FB + o:08X},{n:X}')
+            if not r.startswith('ZR ') or len(r) != 3 + 2 * n:
+                raise RuntimeError(f'ZR at {FB + o:08X}: bad reply {r[:40]!r}')
+            fb += bytes.fromhex(r[3:])
+        return fb
+    last = once()
+    for _ in range(tries - 1):
+        fb = once()
+        if fb == last:
+            return fb
+        last = fb
+    raise RuntimeError(f'the screen kept changing during {tries} passes: open a still screen and try again')
+
+
+def shot(s, path, use_hex=False, scale=2, use_read=False):
+    if use_read:
+        fb = read_fb(s)
+    elif use_hex:
         fb = b''.join(bytes.fromhex(cmd(s, f'ZT {n}')[3:]) for n in range(W * H * 2 // 240))
     else:
         s.reset_input_buffer()
@@ -136,12 +161,12 @@ def main():
     if op == 'version':
         print(cmd(s, 'ZV'))
     elif op == 'shot':
-        use_hex = '--hex' in args
+        use_hex, use_read = '--hex' in args, '--read' in args
         scale = 2
-        rest = [x for x in args if x != '--hex']
+        rest = [x for x in args if x not in ('--hex', '--read')]
         if '--scale' in rest:
             i = rest.index('--scale'); scale = int(rest[i + 1]); del rest[i:i + 2]
-        shot(s, rest[0] if rest else 'captures/screen.png', use_hex, scale)
+        shot(s, rest[0] if rest else 'captures/screen.png', use_hex, scale, use_read)
     elif op == 'peek':
         addr = int(args[0], 16); n = int(args[1], 0) if len(args) > 1 else 64
         for o in range(0, n, 16):

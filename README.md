@@ -160,9 +160,27 @@ Also included:
 
 ## Screenshots
 
-The pictures of the radio's screen are jcmerg's, taken with 0xD74 V2.14 and earlier; this fork has not changed these screens and has no
-pictures of its own yet. They come from the radio's framebuffer over USB with `tools/thd74dbg.py shot` (needs a `DEBUG=1` or
-`CRASHLOG=1` build, see [Build](#build)). Callsigns, names and IDs are blanked.
+These five pictures are **generated illustrations**, neither photos nor copies of the radio's screen. The texts are the ones the
+firmware's code puts there; the font, the shapes and the colors are ours and the radio's look different. Callsign, frequencies and
+talkgroup are made up. They are drawn by `tools/readme_screens.py`.
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/gen_power_on.png" width="240"><br><sub><b>Power-on screen</b> of this fork<br>(<code>make arm LOGO="--image your.png"</code>)</sub></td>
+    <td align="center"><img src="docs/images/gen_main_dmr.png" width="240"><br><sub><b>DMR on band B</b>: talkgroup and<br>timeslot from the UR call</sub></td>
+    <td align="center"><img src="docs/images/gen_rx_dmr.png" width="240"><br><sub><b>DMR call received</b>: talkgroup name,<br>timeslot, color code, caller</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/gen_rx_m17_enc.png" width="240"><br><sub><b>Encrypted M17 call</b>:<br>shown, not played</sub></td>
+    <td align="center"><img src="docs/images/gen_rx_m17_data.png" width="240"><br><sub><b>M17 data call</b>: shown, not played<br>(new in this fork)</sub></td>
+    <td></td>
+  </tr>
+</table>
+
+The pictures below are **real copies of the radio's screen**, taken by jcmerg with 0xD74 V2.14 and earlier; this fork has not changed
+these screens. They come from the radio's framebuffer over USB with `tools/thd74dbg.py shot` (needs a `DEBUG=1` or `CRASHLOG=1` build,
+see [Build](#build); `shot --read` is meant for the normal build and has not been tried on a radio yet). Callsigns, names and IDs are
+blanked.
 
 <table>
   <tr>
@@ -199,10 +217,6 @@ pictures of its own yet. They come from the radio's framebuffer over USB with `t
     <td align="center"><img src="docs/images/menu_position.png" width="240"><br><sub><b>Position TX</b>: with [BCN], with your calls<br>or at an interval, menu 654</sub></td>
     <td align="center"><img src="docs/images/sms.png" width="240"><br><sub><b>Text message over DMR</b> to<br>BrandMeister (<code>DM262993</code>)</sub></td>
     <td align="center"><img src="docs/images/menu_ids.png" width="240"><br><sub><b>IDs</b>: DMR ID, NXDN ID and Pager RIC<br>(Configuration → System)</sub></td>
-  </tr>
-  <tr>
-    <td align="center" colspan="3"><img src="src/arm/boot_logo.png" width="240"><br><sub><b>Power-on logo</b>: the artwork,<br>not a picture of the radio
-      (<code>make arm LOGO="--image your.png"</code>)</sub></td>
   </tr>
 </table>
 
@@ -905,7 +919,7 @@ PTT steps) in memory that survives a reset; about 20 s after the next boot it is
 
 The ARM adds its own CAT commands over USB. Every build has two read-only ones: `ZV` (version) and `ZR` (read memory),
 which the codeplug editor and the installer use. `make DEBUG=1 …` and `make CRASHLOG=1 …` add the development
-commands used by `tools/thd74dbg.py`: screenshots, memory writes, key presses and SD-card file access
+commands used by `tools/thd74dbg.py`: fast screenshots, memory writes, key presses and SD-card file access
 (`src/arm/catext.c`). The release leaves them out.
 
 The power-on logo defaults to `src/arm/boot_logo.png`. To use your own, give a 240 × 180 image:
@@ -1051,7 +1065,8 @@ supports this fork.)
 * **G4KLX**, [MMDVMHost](https://github.com/g4klx/MMDVMHost), and the **M17 Project**, [libm17](https://github.com/M17-Project/libm17).
 * JMBE and OP25's imbe_vocoder, for the IMBE tables.
 
-**Lettering:** Fraunces, by The Fraunces Project Authors (SIL Open Font License).
+**Lettering:** Fraunces, by The Fraunces Project Authors, and Archivo Narrow in the generated pictures, by The Archivo
+Narrow Project Authors (both SIL Open Font License).
 
 Somebody missing, or named wrongly? Please open an issue.
 
