@@ -1315,9 +1315,9 @@ static void dapnet_page(int *shown)
 /* one line for PAGES.CSV; DSP-control task only (one line buffer): received pages here, sent ones from pager_tx.c */
 void page_csv(int band, int rate, uint32_t ric, int func, const char *type, int bad, const char *text, int n)
 {
-    static char line[220];
+    static char line[200];                      /* sdlook.c APPEND_MAX: a longer one would lose its end */
     static const char *const rate_s[3] = { "512", "1200", "2400" };
-    char *p, *e = line + sizeof line - 4;
+    char *p, *e = line + sizeof line - 3;       /* room for the closing quote, CR, LF */
     uint8_t t[6];
     int i;
     uint32_t f = BAND_FREQ(band);
@@ -1339,7 +1339,7 @@ void page_csv(int band, int rate, uint32_t ric, int func, const char *type, int 
     *p++ = '"';
     for (i = 0; i < n && p < e; i++) {
         char c = text[i];
-        if (c == '"') { *p++ = '"'; if (p >= e) break; }
+        if (c == '"') { if (p + 1 >= e) break; *p++ = '"'; }
         *p++ = (c < ' ' || c > '~') ? ' ' : c;
     }
     *p++ = '"'; *p++ = '\r'; *p++ = '\n';

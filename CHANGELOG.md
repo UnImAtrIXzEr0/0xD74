@@ -23,6 +23,7 @@ This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f4. Not tested on a r
   stayed silent until the program sent another call. Now it receives again after 2 seconds without data. Turning 997 off during a call from the program left the transmitter on until the
   time-out timer, and later calls were ignored.
 - **CAT:** a hotspot program that was stopped in the middle of a message made the radio swallow the next commands.
+- **PAGES.CSV:** a page with many quotation marks could lose the end of its line, so that the next page stood behind it in the same line.
 - **Digipeater:** very long APRS packets overwrote up to 7 bytes of memory when the radio added its own call to the path.
 - **A call that breaks off after a moment** no longer leaves a scrap of speech (up to 60 ms) that was played at the start of the next one.
 - **More stack for the task that handles calls and texts:** counted at the worst case, only about 100 bytes were left.

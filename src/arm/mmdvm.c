@@ -297,10 +297,12 @@ static void mq_put(uint8_t cmd, const uint8_t *p, unsigned n)
         mq_cnt[0]++;
     }
     if (!tq_call) {                             /* a new host call: new ring sequence, first slots now */
+        tq_seq++;                               /* first: a late request of the last call must not end this one */
+        __asm__ volatile("" ::: "memory");
         tq_call = 1; tq_eot = 0; tq_wr = 0;
         *(volatile uint32_t *)TQ = TQ_MAGIC;
         TQ[5] = 0; TQ[6] = 0; TQ[7] = 0;
-        TQ[4] = ++tq_seq;
+        TQ[4] = tq_seq;
         tq_fill(0);
         TQ[5] = 1;
     }
