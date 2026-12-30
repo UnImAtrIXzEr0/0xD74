@@ -58,11 +58,11 @@ mmdvm_com_test: mmdvm_com_test.c mmdvm_com.inc
 # sides of the shared block cut out of the sources, against each other): ./hs_end_test
 ARMF := ../arm/mmdvm.c
 hs_arm.inc: $(ARMF)
-	sed -n '/^#define HS_CALL/p; /^static uint8_t hs_quiet/p; /^static void term_header/,/^}/p; /^static void term_frame/,/^}/p' $< > $@
-	sed -n '/^static void hs_service(const volatile uint8_t \*d);/p; /^#define TERM_QUIET/p; /^uint8_t mmdvm_dsp_stat/p; /^void mmdvm_dsp_req/,/^}/p' $< >> $@
+	sed -n '/^#define HS_CALL/p; /^static uint8_t hs_quiet/p; /^static uint8_t hs_nhdr/,/^static uint16_t fifo_end/p; /^static void term_header/,/^}/p; /^static unsigned fifo_used/p; /^static void term_frame/,/^}/p' $< > $@
+	sed -n '/^static void hs_service(const volatile uint8_t \*d);/p; /^static void hs_next_go(void);/p; /^#define TERM_QUIET/p; /^uint8_t mmdvm_dsp_stat/p; /^void mmdvm_dsp_req/,/^}/p' $< >> $@
 	sed -n '/^void mmdvm_term_update(uint32_t set)$$/,/^}/p; /^enum { HSS_IDLE/,/^static volatile uint8_t hs_keying/p' $< >> $@
 	sed -n '/^uint32_t hs_cnt\[8\]/,/aborts, silence ends/p; /^static uint8_t hs_pgwait/,/^static int hs_busy/p; /^static void hs_abort/,/^}/p' $< >> $@
-	sed -n '/^void mmdvm_hs_poll(void)$$/,/^}/p; /^static void hs_header(const uint8_t \*h)$$/,/^}/p; /^static void hs_service(const volatile uint8_t \*d)$$/,/^}/p' $< >> $@
+	sed -n '/^void mmdvm_hs_poll(void)$$/,/^}/p; /^static void hs_begin/,/^}/p; /^static void hs_next_go(void)$$/,/^}/p; /^static void hs_header(const uint8_t \*h)$$/,/^}/p; /^static void hs_service(const volatile uint8_t \*d)$$/,/^}/p' $< >> $@
 hs_dsp.inc: ../dsp/hook.c
 	sed -n '/^COLD static void hs_deliver/,/^}/p; /^COLD static int hs_req/,/^}/p; /^COLD static void ht_pull/,/^}/p; /^COLD static void hs_tick(void)$$/,/^}/p' $< > $@
 hs_end_test: hs_end_test.c hs_arm.inc hs_dsp.inc

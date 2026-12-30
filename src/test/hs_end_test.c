@@ -42,7 +42,7 @@ static void hdr_crc(uint8_t *h) { (void)h; }
 #define DDRBSS
 static uint32_t clk;
 static uint32_t now_ms(void) { return clk; }
-static int ipc_quiet = 9, trm_on, hot_mode, hot_tap, ht_done;
+static int ipc_quiet = 9, trm_on, hot_mode, hot_tap, ht_done, ht_old;
 static uint8_t t_mode, trm_kind, hq_eot, hq[8][12], hq_r, hq_w, tf_lost;
 #define HQ_N 8u
 static uint32_t t_txq_r, t_txq_w, t_tx, tfq_r, tfq_w, hrq_r, hrq_w;
@@ -130,6 +130,51 @@ int main(void)
     ck("hotspot: menu 997 off during a call: released", keyed, 0);
     inject_ptt(0); mmdvm_term_update(2); step(5); hs_header(h); talk(50);
     ck("  on again: the next call goes on the air", keyed, 1);
+    term_eot_pending = 1; step(20); ht_done = 1; step(20);
+    ck("  the host's end: released", keyed, 0);
+    hs_header(h); talk(20); inject_ptt(0); step(10); ht_done = 1;      /* time-out timer in the last frame: the DSP's "last frame
+                                                                          on air" comes after the ARM dropped the call */
+    hs_header(h); talk(50);
+    ck("hotspot: the call after one cut off at its end is on the air", keyed, 1);
+    step(800);
+    ck("  the host is gone: released", keyed, 0);
+    hs_header(h); { uint8_t d[8] = { hs_seq, 0, 1 }; hs_state = HSS_KEYING; inject_ptt(1); mmdvm_dsp_req(d); }
+    ck("hotspot: the DSP ends a call the ARM still keys up: released", keyed, 0);
+    step(5); hs_header(h); hs_state = HSS_KEYING; inject_ptt(0); { uint8_t d[8] = { hs_seq, 0, 1 }; mmdvm_dsp_req(d); }
+    ck("  the same before it is on the air: the next header is taken", hs_state == HSS_ABORT && !keyed, 1);
+    { int i; uint8_t f[12] = { 0 };
+      step(5); hs_header(h); talk(20); inject_ptt(0); step(10);         /* time-out timer; the host talks on for 6 s */
+      for (i = 0; i < 300; i++) { term_frame(f); step(5); }
+      ck("hotspot: frames after a call was cut off: queue places taken", (int)fifo_used(), 0);
+      hs_header(h); talk(50);
+      ck("  the next call goes on the air", keyed, 1);
+      term_eot_pending = 1; step(20); ht_done = 1; step(20);
+      ck("  and ends", keyed, 0);
+      ptt[1] = 2; sub[1] = 3;                             /* the stock end of the last call is still going out */
+      hs_header(h); for (i = 0; i < 15; i++) { term_frame(f); step(5); }
+      ptt[1] = 0; sub[1] = 1; talk(50);
+      ck("hotspot: a call right behind the last one goes on the air", keyed, 1);
+      term_eot_pending = 1; step(20); ht_done = 1; step(20);
+      hs_header(h); talk(30); for (i = 0; i < 10; i++) term_frame(f); term_eot_pending = 1;   /* the last frames and the end ... */
+      { int n = hs_seq; uint8_t g[12] = { 9 };
+        h[5] = 7; hs_header(h); for (i = 0; i < 40; i++) { term_frame(g); }  /* ... and the next call right after them */
+        for (i = 0; i < 100 && !(HS[7] && !hq_eot); i++) step(1);
+        ck("hotspot: the next header before the last call is out: that one ends first", hs_seq == n && HS[7] == 1, 1);
+        ck("  after its own frames only", (uint16_t)(fifo_wr - fifo_rd), 40);
+        step(5); ht_done = 1; step(2);
+        ck("  then the next one starts", hs_seq == (uint8_t)(n + 1) && hs_hdr[5] == 7 && !hs_next, 1);
+        i = (int)hs_stat[1]; step(200);
+        ck("  goes on the air", keyed, 1);
+        ck("  with all its frames", (int)hs_stat[1] - i, 40);
+      }
+      term_eot_pending = 1; step(20); ht_done = 1; step(20);
+      ptt[1] = 2; sub[1] = 3; keyed = 0; hs_header(h); talk(60);
+      ck("hotspot: somebody talks on band A: the call is refused", keyed == 0 && hs_state == HSS_ABORT, 1);
+      inject_ptt(0); mmdvm_term_update(1); step(5); term_header(h); talk(20); step(800);
+      for (i = 0; i < 300; i++) { term_frame(f); step(5); }
+      ck("terminal: frames after a gap of 3 s without a header: places taken", (int)fifo_used(), 0);
+      ck("  and none of them queued", (uint16_t)(fifo_wr - fifo_rd), 0);
+    }
     printf(bad ? "%d FAILED\n" : "all passed\n", bad);
     return bad != 0;
 }

@@ -3074,6 +3074,7 @@ static uint8_t hq[HQ_N][12] DDRBSS, hq_w DDRBSS, hq_r DDRBSS, hq_eot DDRBSS;
 static uint8_t hs_sd[60] DDRBSS;
 static uint8_t ht_cur[12] DDRBSS, ht_nxt[12] DDRBSS, ht_cur_fn DDRBSS, ht_nxt_fn DDRBSS, ht_nxt_null DDRBSS;
 static uint8_t ht_on DDRBSS, ht_end DDRBSS, ht_done DDRBSS;
+static uint8_t ht_old DDRBSS;         /* a new host call is in, the key-up on air is still the last one's: not its frames */
 static int ht_rk DDRBSS;
 static uint32_t ht_end_blk DDRBSS;
 uint32_t hot_stat[8] DDRBSS;          /* debug: TX key-ups, host frames on air, nulls, ends, RX frames, RX headers,
@@ -3090,7 +3091,7 @@ COLD static int ht_keyup(void)
     for (i = 0; i < 10000 && *l1diwc; i++) ;
     ht_on = *(const volatile uint32_t *)m == HS_MAGIC && m[62] == 2 && m[63] == 1;
     if (!ht_on) return 0;
-    ht_rk = -1; ht_end = 0; ht_done = 0;
+    ht_rk = -1; ht_end = 0; ht_done = 0; ht_old = 0;
     for (i = 0; i < 60; i += 3) { hs_sd[i] = 0x68; hs_sd[i + 1] = 0x94; hs_sd[i + 2] = 0xAF; }   /* brev8(16 29 F5) */
     hot_stat[0]++;
     return 1;
@@ -3100,7 +3101,7 @@ COLD static void ht_take_next(void)
     static const uint8_t nul[12] = { 0x9E, 0x8D, 0x32, 0x88, 0x26, 0x1A, 0x3F, 0x61, 0xE8, 0x16, 0x29, 0xF5 };
     const uint8_t *f = nul;
     int i;
-    ht_nxt_null = hq_r == hq_w;
+    ht_nxt_null = ht_old || hq_r == hq_w;
     if (!ht_nxt_null) f = hq[hq_r++ % HQ_N];
     for (i = 0; i < 12; i++) ht_nxt[i] = f[i];
     ht_nxt_fn = (!ht_nxt_null && f[9] == 0x55 && f[10] == 0x2D && f[11] == 0x16) ? 0 : (uint8_t)((ht_cur_fn + 1) % 21);
@@ -3117,10 +3118,10 @@ COLD static void ht_block(void)
         for (i = 0; i < 12; i++) ht_cur[i] = ht_nxt[i];
         ht_cur_fn = ht_nxt_fn; G_FN = ht_cur_fn;        /* sync follows the host's frame 0 */
         if (ht_nxt_null) hot_stat[2]++; else hot_stat[1]++;
-        if (!ht_end && hq_eot && hq_r == hq_w) { ht_end = 1; ht_done = 1; ht_end_blk = tx_blocks; hot_stat[3]++; }
+        if (!ht_end && !ht_old && hq_eot && hq_r == hq_w) { ht_end = 1; ht_done = 1; ht_end_blk = tx_blocks; hot_stat[3]++; }
         ht_take_next();
         ht_rk = rk;
-    } else if (ht_nxt_null && hq_r != hq_w) ht_take_next();         /* a late frame still makes the next boundary */
+    } else if (ht_nxt_null && !ht_old && hq_r != hq_w) ht_take_next();         /* a late frame still makes the next boundary */
     if (rk < 10) {                                      /* the entry the generator copies at the next boundary */
         w = G_FIFO + 5 * rk;
         for (i = 0; i < 4; i++) w[i] = (uint16_t)(ht_nxt[2 * i] << 8 | ht_nxt[2 * i + 1]);
@@ -3385,7 +3386,7 @@ COLD static void hs_tick(void)
     if (m[4] != hs_seq_seen) {                    /* new call */
         hs_seq_seen = m[4]; hs_rd = 0; hs_rs = 0; hs_active = m[5];
         hs_play_ms = ms + 60u; hs_stat[0]++; hs_stat[2] = 0; hs_stat[5] = 0;
-        if (hs_active && t_mode == 2) { hq_r = hq_w; hq_eot = 0; }
+        if (hs_active && t_mode == 2) { hq_r = hq_w; hq_eot = 0; ht_done = 0; ht_old = 1; }   /* no end of a call the ARM dropped */
         else if (hs_active) { t_w = 0; t_pend = 0; t_sig = 0; t_new = 1; term_call = 1; trm_kind = 0; term_stat[0]++; }
         hs_req(ms, 0);
         return;

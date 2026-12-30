@@ -139,9 +139,17 @@ static uint8_t hs_seq, hs_wr, hs_ws;             /* hs_ws: the slot hs_wr goes t
 static uint8_t hs_quiet;                        /* DSP polls since the last host frame */
 
 #define RX_HDR_A ((volatile uint8_t *)0x80000C10u)   /* band A RX header slot (stock DSP RF header, A4 kind 0) */
+/* hotspot: the next call's header came while the last one, its end already in, was still going out. Its frames queue
+   behind the last call's; hs_next_go starts it as soon as that one is over */
+static uint8_t hs_nhdr[41], hs_neot;
+static uint16_t hs_erd;                         /* fifo_rd at the last poll of a call whose end is in */
+static volatile uint8_t hs_next;
+static volatile uint16_t hs_nat;                /* fifo_wr at its header */
+static uint16_t fifo_end(void) { return hs_next ? hs_nat : fifo_wr; }      /* the end of the running call's frames */
 static void term_header(const uint8_t *h)
 {
     unsigned i;
+    hs_next = 0;
     hs_seq++;                                  /* the DSP's requests for the last call are refused from here on */
     __asm__ volatile("" ::: "memory");
     for (i = 0; i < 41; i++) RX_HDR_A[i] = h[i];   /* the DSP announces it as the received RF header */
@@ -152,9 +160,14 @@ static void term_header(const uint8_t *h)
     __asm__ volatile("" ::: "memory");       /* all of the above before the DSP sees the call */
     HS_CALL(hs_seq);
 }
+/* places taken in the queue. Without a call nothing drains it, and what it still holds is of no use: a host sends no
+   header while it reads "full" (MMDVMHost: 4 places or less), so counting that would lock it out until a restart */
+static unsigned fifo_used(void) { return HS[5] ? (uint16_t)(fifo_wr - fifo_rd) : 0u; }
 static void term_frame(const uint8_t *p)
 {
     unsigned i;
+    /* no call (refused, dropped, ended after a long gap), or this one's end is in: a header must come first */
+    if (!HS[5] || (hs_next ? hs_neot : term_eot_pending)) { mmdvm_cnt[9]++; return; }
     if ((uint16_t)(fifo_wr - fifo_rd) >= FIFO_N) { mmdvm_cnt[9]++; return; }
     for (i = 0; i < 12; i++) fifo[fifo_wr % FIFO_N][i] = p[i];
     fifo_wr++;
@@ -215,6 +228,7 @@ void mmdvm_tx_frame(const volatile uint8_t *d)
 }
 
 static void hs_service(const volatile uint8_t *d);
+static void hs_next_go(void);
 #define TERM_QUIET 100u                         /* 2 s: a gap in the host's network is no end */
 uint8_t mmdvm_dsp_stat[8];                     /* last 0x61 payload: seq, rd, end, underruns, checksum */
 void mmdvm_dsp_req(const volatile uint8_t *d)
@@ -224,11 +238,12 @@ void mmdvm_dsp_req(const volatile uint8_t *d)
     mmdvm_cnt[11]++;
     for (i = 0; i < 8; i++) mmdvm_dsp_stat[i] = d[i];
     if (mmdvm_hot) hs_service(d);               /* hotspot: keying state machine (task 0xF) */
-    if (d[2]) { if (seq == hs_seq) HS[5] = 0; return; }       /* DSP finished the call */
-    if (seq != hs_seq || !HS[5]) return;
+    if (d[2] && seq == hs_seq) HS[5] = 0;       /* DSP finished the call */
+    if (mmdvm_hot) hs_next_go();
+    if (d[2] || seq != hs_seq || !HS[5]) return;
     {
         unsigned nslot = mmdvm_hot ? 4u : 6u, size = mmdvm_hot ? 12u : 9u;   /* hotspot slots carry slow data */
-        while ((uint8_t)(hs_wr - rd) < nslot && fifo_rd != fifo_wr) {
+        while ((uint8_t)(hs_wr - rd) < nslot && fifo_rd != fifo_end()) {
             volatile uint8_t *slot = HS + 8 + (hs_ws % nslot) * size;
             for (i = 0; i < size; i++) slot[i] = fifo[fifo_rd % FIFO_N][i];
             fifo_rd++;
@@ -240,7 +255,7 @@ void mmdvm_dsp_req(const volatile uint8_t *d)
     /* terminal mode: a host that went away without its end (program killed, cable out) must not leave band A playing
        silence, its receiver off, until the next call. The DSP asks every 20 ms while it is short of frames */
     if (mmdvm_term && fifo_rd == fifo_wr && !term_eot_pending && ++hs_quiet >= TERM_QUIET) term_eot_pending = 1;
-    if (term_eot_pending && fifo_rd == fifo_wr) HS[7] = 1;
+    if (term_eot_pending && fifo_rd == fifo_end()) HS[7] = 1;
 }                          /* debug: frames, cmds, acks, naks, bad, cat bytes, lb frames, replays */
 
 static uint8_t out[260];
@@ -426,7 +441,7 @@ static void frame(unsigned port, const uint8_t *f, unsigned len)
         /* v1: modes, state, flags, space D-Star, DMR slot 1, DMR slot 2, YSF, P25, NXDN, POCSAG. Our modes: terminal
            mode only, space in frames of the host -> radio queue */
         uint8_t on = mmdvm_term || mmdvm_hot;
-        uint16_t space = on ? (uint16_t)(FIFO_N - (uint16_t)(fifo_wr - fifo_rd)) : (uint16_t)(LB_MAX - lb_n);
+        uint16_t space = on ? (uint16_t)(FIFO_N - fifo_used()) : (uint16_t)(LB_MAX - lb_n);
         uint8_t ms = mmdvm_term ? mq_space() : 0u;
         uint8_t s[10] = { mmdvm_term ? MODES_TERM : MODE_DSTAR_BIT,
                           ((mmdvm_term && st_mode >= 2u && st_mode <= 5u) || (mmdvm_hot && st_mode == 6u)) ? st_mode : on ? 1u : st_mode,
@@ -472,7 +487,12 @@ static void frame(unsigned port, const uint8_t *f, unsigned len)
         break;
     case CMD_DSTAR_LOST:
     case CMD_DSTAR_EOT:
-        if (mmdvm_term || mmdvm_hot) { term_eot_pending = 1; break; }
+        if (mmdvm_term || mmdvm_hot) {   /* the waiting call's end, unless there is none (or it just started) */
+            hs_neot = 1;
+            __asm__ volatile("" ::: "memory");
+            if (!hs_next) term_eot_pending = 1;
+            break;
+        }
         if (lb_have_hdr || lb_n) loopback_replay(port);
         break;
 #if HANG_LOG
@@ -732,21 +752,18 @@ static void hs_abort(void)
    find a call still running and be ignored until the radio is restarted */
 void mmdvm_hs_poll(void)
 {
-    if (!mmdvm_hot && hs_state != HSS_IDLE && hs_state != HSS_ABORT) hs_abort();
+    if (!mmdvm_hot && hs_state != HSS_IDLE && hs_state != HSS_ABORT) { hs_next = 0; hs_abort(); }
 }
 
-/* Com task: DSTAR_HEADER in hotspot mode */
-static void hs_header(const uint8_t *h)
+static void hs_begin(const uint8_t *h, unsigned at, unsigned eot)   /* at: its first frame's place in the queue */
 {
     unsigned i;
-    hs_cnt[0]++;
-    if (hs_state != HSS_IDLE && hs_state != HSS_ABORT) return;   /* a call is still on air: ignore */
     hs_seq++;                                   /* as in term_header */
     __asm__ volatile("" ::: "memory");
     for (i = 0; i < 41; i++) hs_hdr[i] = h[i];
     hdr_crc(hs_hdr);
-    fifo_rd = fifo_wr;
-    term_eot_pending = 0;
+    fifo_rd = (uint16_t)at;
+    term_eot_pending = (uint8_t)eot;
     hs_quiet = 0; hs_wait = 0; hs_eotwait = 0; hs_pgwait = 0;
     hs_wr = 0; hs_ws = 0;
     pghot_mode0();                              /* a host that changes over without SET_MODE */
@@ -754,6 +771,26 @@ static void hs_header(const uint8_t *h)
     hs_state = HSS_REQ;
     __asm__ volatile("" ::: "memory");
     HS_CALL(hs_seq);                            /* the DSP polls (0x61) at once: hs_service keys up */
+}
+/* DSP-control task after each poll of a call, Com task from hs_header: the last call is over, start the waiting one */
+static void hs_next_go(void)
+{
+    if (!hs_next || (hs_state != HSS_IDLE && hs_state != HSS_ABORT)) return;
+    hs_next = 0;
+    hs_begin(hs_nhdr, hs_nat, hs_neot);
+}
+/* Com task: DSTAR_HEADER in hotspot mode */
+static void hs_header(const uint8_t *h)
+{
+    unsigned i;
+    hs_cnt[0]++;
+    if (hs_state == HSS_IDLE || hs_state == HSS_ABORT) { hs_next = 0; hs_begin(h, fifo_wr, 0); return; }
+    if (!term_eot_pending || hs_next) return;   /* a call is still on air: ignore */
+    for (i = 0; i < 41; i++) hs_nhdr[i] = h[i];
+    hs_nat = fifo_wr; hs_neot = 0;
+    __asm__ volatile("" ::: "memory");
+    hs_next = 1;
+    hs_next_go();                               /* that call ended just now: no poll comes any more */
 }
 
 /* task 0xF, every DSP poll of a hotspot call (~20 ms) */
@@ -764,8 +801,10 @@ static void hs_service(const volatile uint8_t *d)
     if (d[0] != hs_seq) return;
     switch (hs_state) {
     case HSS_REQ:
+        if (d[2]) { hs_abort(); break; }        /* ended before it was keyed: nobody would release it */
         /* band A still sends the pager burst or is not back in DV: the call waits (its frames queue in the FIFO) */
-        if (pghot_busy()) hs_pgwait = HS_PG_SETTLE;
+        /* ... or the last call's end is still going out: half a second for it. Somebody who talks keeps the band */
+        if (pghot_busy() || (!idle && hs_wait < HS_PG_SETTLE)) hs_pgwait = HS_PG_SETTLE;
         if (hs_pgwait && (DISP_SEL & 1u) == 0u && hs_wait < HS_PG_POLLS
             && (BAND_CLASS(0) != 3u || !idle || hs_pgwait > HS_PG_SETTLE - HS_PG_REST)) {
             hs_wait++; hs_pgwait--;
@@ -781,15 +820,19 @@ static void hs_service(const volatile uint8_t *d)
         hs_state = HSS_KEYING; hs_cnt[1]++;
         break;
     case HSS_KEYING:
-        if (tx) { hs_state = HSS_ON_AIR; hs_quiet = 0; hs_eotwait = 0; hs_cnt[2]++; break; }
-        if (++hs_wait > 10) { hs_cnt[5]++; hs_abort(); }   /* the UI refused */
-        break;
+        if (!tx) {                              /* the UI refused, or the DSP ended the call (it asks no more then) */
+            if (d[2] || ++hs_wait > 10) { hs_cnt[5]++; hs_abort(); }
+            break;
+        }
+        hs_state = HSS_ON_AIR; hs_quiet = 0; hs_eotwait = 0; hs_cnt[2]++;
+        /* fall through: this message may be the end already */
     case HSS_ON_AIR:
         if (!tx) { hs_abort(); break; }                          /* TOT, the user's PTT, a TX error */
         if (d[2]) { inject_ptt(0); hs_state = HSS_IDLE; hs_cnt[3]++; break; }   /* last frame on air */
         if (!term_eot_pending) {
             if (++hs_quiet >= 50) { term_eot_pending = 1; hs_cnt[7]++; }       /* host silent for 1 s */
-        } else if (++hs_eotwait > 100) hs_abort();                             /* no end from the DSP in 2 s */
+        } else if (fifo_rd != hs_erd) { hs_erd = fifo_rd; hs_eotwait = 0; }    /* its last frames still go out */
+        else if (++hs_eotwait > 100) hs_abort();                               /* no end from the DSP in 2 s */
         break;
     default:
         break;

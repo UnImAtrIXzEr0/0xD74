@@ -32,6 +32,13 @@ This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f4. Not tested on a r
 - **MMDVM terminal and hotspot mode (997):** when the hotspot program stopped or lost its connection in the middle of a call, band A
   stayed silent until the program sent another call. Now it receives again after 2 seconds without data. Turning 997 off during a call from the program left the transmitter on until the
   time-out timer, and later calls were ignored.
+- **MMDVM hotspot mode (997):** after a call that was cut off right at its end (time-out timer, PTT, menu 997), the next call could leave
+  the transmitter on until the time-out timer.
+- **MMDVM hotspot mode (997):** when a call from the program was refused or cut off and the program went on sending for more than 5 seconds,
+  the radio reported its queue as full from then on, and MMDVMHost sent no further call until the radio was restarted.
+- **MMDVM hotspot mode (997):** a call that had to wait more than 2 seconds for a pager burst was cut off after the program's end mark.
+- **MMDVM hotspot mode (997):** a call that came right behind the last one was refused, or went out under the last call's header, because the
+  transmitter was still ending that one. Now it waits for its turn.
 - **CAT:** a hotspot program that was stopped in the middle of a message made the radio swallow the next commands.
 - **PAGES.CSV:** a page with many quotation marks could lose the end of its line, so that the next page stood behind it in the same line.
 - **MMDVM terminal mode (997):** in long calls from the program, D-STAR voice had three wrong frames (60 ms) every 5 seconds. In the
