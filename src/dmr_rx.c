@@ -42,6 +42,7 @@
 #endif
 #endif
 #define DUE_AFTER      600u                  /* samples after sync end until burst complete */
+#define PEND_LATE      (DMR_RB - 780 - 600)  /* a burst starts 780 before its sync's end: this long after due, the ring overwrites it */
 
 static const signed char rW[36] = {0,1,0,1,0,1, 0,1,0,1,0,1, 0,1,0,1,0,1, 0,1,0,1,0,2, 0,2,0,2,0,2, 0,2,0,2,0,2};
 static const signed char rX[36] = {23,10,22,9,21,8, 20,7,19,6,18,5, 17,4,16,3,15,2, 14,1,13,0,12,10, 11,9,10,8,9,7, 8,6,7,5,6,4};
@@ -802,7 +803,11 @@ void dmr_rx_process(dmr_rx_t *rx, const int16_t *x, int n)
         int best = -1;
         for (i = 0; i < DMR_MAXPEND; i++) {
             dmr_pend_t *p = &rx->pend[i];
-            if (p->used && (int32_t)(rx->t - p->due) >= 0 &&
+            int32_t late = (int32_t)(rx->t - p->due);
+            /* decoding was off (an M17 call on the other band): no old LC, no noise. Burst A's sync, 540 later, still has the
+               levels for B..F: only its second step is dropped */
+            if (p->used && late > (p->burst || p->st ? PEND_LATE : PEND_LATE + 540)) p->used = 0;
+            if (p->used && late >= 0 &&
                 (best < 0 || p->st > rx->pend[best].st || (p->st == rx->pend[best].st && (p->burst < rx->pend[best].burst ||
                  (p->burst == rx->pend[best].burst && (int32_t)(p->due - rx->pend[best].due) < 0)))))
                 best = i;

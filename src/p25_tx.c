@@ -2,7 +2,7 @@
  * P25 Phase 1 voice transmitter, see p25_tx.h.
  */
 #include "p25_tx.h"
-#include "dmr_rrc.h"
+#include "p25_shape.h"
 #include "vocoder/imbe_enc.h"
 
 enum { DU_HDU = 0x0, DU_TDU = 0x3, DU_LDU1 = 0x5, DU_LDU2 = 0xA };
@@ -212,7 +212,7 @@ void p25_tx_start(p25_tx_t *t)
     t->count = 0; t->stop_req = 0; t->ldu2 = 0; t->live = 0;
     t->duid = -1; t->nsym = 0; t->sym = 0; t->slot = 9;
     if (!t->nac) t->nac = P25_TX_NAC_DEFAULT;
-    for (i = 0; i < 9; i++) t->hist[i] = 0;
+    for (i = 0; i < P25_TX_HIST; i++) t->hist[i] = 0;
     t->sub = 0;
     t->n_frames = 0; t->n_vframes = 0;
 }
@@ -230,14 +230,14 @@ void p25_tx_render(p25_tx_t *t, int16_t *out, int n)
         float acc = 0, y;
         if (t->sub == 0) {
             float v = 0.0f;
-            for (j = 8; j > 0; j--) t->hist[j] = t->hist[j - 1];
+            for (j = P25_TX_HIST - 1; j > 0; j--) t->hist[j] = t->hist[j - 1];
             if (t->phase != P25_TX_IDLE && t->phase != P25_TX_DONE) {
                 int d = p25_tx_next_dibit(t);
                 v = d == 1 ? 3.0f : d == 0 ? 1.0f : d == 2 ? -1.0f : d == 3 ? -3.0f : 0.0f;
             }
             t->hist[0] = v;
         }
-        for (j = 0; j < 9 && t->sub + 10 * j < DMR_RRC_NTAPS; j++) acc += dmr_rrc_taps[t->sub + 10 * j] * t->hist[j];
+        for (j = 0; j < P25_TX_HIST && t->sub + 10 * j < P25_SHAPE_NTAPS; j++) acc += p25_shape_taps[t->sub + 10 * j] * t->hist[j];
         y = acc * g;
         out[i] = (int16_t)(y > 32767.0f ? 32767 : y < -32768.0f ? -32768 : (int)y);
         if (++t->sub == 10) t->sub = 0;

@@ -15,8 +15,18 @@ This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f4. Not tested on a r
 - **M17:** encrypted calls and data are no longer played as noise. The display shows `M17 ENC` or `M17 DATA`.
 - **M17:** when the end of one call and the start of the next were both lost, the second one was shown under the first one's name.
 - **DMR:** caller and talkgroup are now read with bit errors too. With a TG filter, calls with a weak signal stayed silent.
+- **DMR:** with a TG filter on a repeater with both timeslots busy, the wanted call could stay silent for its first bursts when the
+  other slot fell quiet.
+- **DMR:** after an M17 call on the other band, old bursts were decoded from samples long overwritten: noise, or an old call's data.
+- **P25:** after a call that broke off without its end, a quiet channel no longer reads as new calls without end, and the next
+  call's start is no longer lost.
+- **YSF:** a damaged frame early in a VW call no longer costs 60 ms of voice.
+- **Text messages over DMR:** ETSI short data sent in confirmed blocks was neither shown nor acknowledged. Texts from BrandMeister and
+  Motorola radios come in another form and always worked.
 - **Text messages over DMR:** a received text of more than 160 characters lost its end without a sign; now it ends in `...`. Two long
   texts that differ only behind the cut are no longer taken for a repeat, so the second one is shown too.
+- **P25:** the transmitter now uses the standard's filter, so other radios read our signal with less error. The receiver
+  adapts to the sender's filter, a standard radio's or a hotspot's.
 - **Dropout after your own digital call:** 15 seconds after it, and at every multiple of that, a digital call being received was
   interrupted for almost half a second.
 - **MMDVM terminal and hotspot mode (997):** when the hotspot program stopped or lost its connection in the middle of a call, band A
