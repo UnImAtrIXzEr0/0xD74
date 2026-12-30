@@ -27,6 +27,8 @@ This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f4. Not tested on a r
   texts that differ only behind the cut are no longer taken for a repeat, so the second one is shown too.
 - **P25:** the transmitter now uses the standard's filter, so other radios read our signal with less error. The receiver
   adapts to the sender's filter, a standard radio's or a hotspot's.
+- **NXDN:** the transmitter's filter is now closer to the specification's: a standard radio reads our signal with less error and
+  the adjacent channel gets less of it. The largest deviation is as before.
 
 ## V2.15 (2026-12-27)
 

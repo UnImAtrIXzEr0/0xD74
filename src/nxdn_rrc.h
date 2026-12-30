@@ -1,5 +1,5 @@
 /* Root-raised-cosine pulse: 2400 sym/s @ 48 kHz (20 sps), alpha 0.2, +/-4 symbols,
-   unity DC gain (NXDN48 transmit shaping; generated like dmr_rrc.h). */
+   unity DC gain (NXDN48 receive filter; generated like dmr_rrc.h). */
 #define NXDN_RRC_SPS   20
 #define NXDN_RRC_NTAPS 161
 static const float nxdn_rrc_taps[NXDN_RRC_NTAPS] = {
