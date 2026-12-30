@@ -5,7 +5,11 @@ you update: see [Flash](README.md#flash).
 
 ## Unreleased
 
+This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f1. Not tested on a radio.
+
 ### Fixed
+- **A stray `0xE0` byte on the USB or Bluetooth port** no longer swallows CAT commands while menu 997 is Off.
+- **Installer:** it no longer reports success when the radio did not confirm the last step of a flash.
 - **Text messages over DMR:** a received text of more than 160 characters lost its end without a sign; now it ends in `...`. Two long
   texts that differ only behind the cut are no longer taken for a repeat, so the second one is shown too.
 
