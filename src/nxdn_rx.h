@@ -3,7 +3,7 @@
  * TH-D74 DSP project.
  *
  * Own light front end (the shared DMR one costs ~1000 cycles/sample): the 48 kHz
- * discriminator samples go through the 2400 sym/s receive filter (RRC, alpha 0.2, times the inverse sinc: nxdn_shape.h) that is
+ * discriminator samples go through a 2400 sym/s RRC (alpha 0.2) matched filter that is
  * evaluated only every 4th sample -> 12 kHz, 5 samples/symbol; the 10-symbol frame sync
  * word (FSW, zero-mean) is correlated on that; fractional symbol timing comes from a
  * parabola through the sync fit and symbols are read by linear interpolation.

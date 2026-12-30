@@ -3,8 +3,7 @@
  */
 #include "nxdn_tx.h"
 #include "nxdn_rx.h"
-#define NXDN_SHAPE_TX
-#include "nxdn_shape.h"
+#include "nxdn_rrc.h"
 #include "dmr_tx.h"
 #include "k5.h"
 
@@ -174,7 +173,7 @@ static float next_sym(nxdn_tx_t *t)
 
 void nxdn_tx_render(nxdn_tx_t *t, int16_t *out, int n)
 {
-    float g = t->amp * ((float)NXDN_SHAPE_SPS / 3.0f);
+    float g = t->amp * ((float)NXDN_RRC_SPS / 3.0f);
     int i, j;
     for (i = 0; i < n; i++) {
         float acc = 0, y;
@@ -182,11 +181,11 @@ void nxdn_tx_render(nxdn_tx_t *t, int16_t *out, int n)
             for (j = 8; j > 0; j--) t->hist[j] = t->hist[j - 1];
             t->hist[0] = (t->phase == NXDN_TX_IDLE) ? 0.0f : next_sym(t);
         }
-        for (j = 0; j < 9 && t->sub + NXDN_SHAPE_SPS * j < NXDN_SHAPE_NTAPS; j++)
-            acc += nxdn_tx_taps[t->sub + NXDN_SHAPE_SPS * j] * t->hist[j];
+        for (j = 0; j < 9 && t->sub + NXDN_RRC_SPS * j < NXDN_RRC_NTAPS; j++)
+            acc += nxdn_rrc_taps[t->sub + NXDN_RRC_SPS * j] * t->hist[j];
         y = acc * g;
         out[i] = (int16_t)(y > 32767.0f ? 32767 : y < -32768.0f ? -32768 : (int)y);
-        if (++t->sub == NXDN_SHAPE_SPS) t->sub = 0;
+        if (++t->sub == NXDN_RRC_SPS) t->sub = 0;
     }
 }
 

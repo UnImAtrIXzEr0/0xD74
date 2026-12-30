@@ -14,9 +14,6 @@ This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f4. Not tested on a r
   extra data (position, text) all the time.
 - **M17:** encrypted calls and data are no longer played as noise. The display shows `M17 ENC` or `M17 DATA`.
 - **M17:** when the end of one call and the start of the next were both lost, the second one was shown under the first one's name.
-- **NXDN:** the transmitter and the receiver now use the filters of the NXDN specification; a part of both was missing. Other
-  radios read our signal with less error, and theirs decodes with fewer errors here. Between this version and older 0xD74
-  versions NXDN gets a little worse, so update both.
 - **DMR:** caller and talkgroup are now read with bit errors too. With a TG filter, calls with a weak signal stayed silent.
 - **DMR:** with a TG filter on a repeater with both timeslots busy, the wanted call could stay silent for its first bursts when the
   other slot fell quiet.

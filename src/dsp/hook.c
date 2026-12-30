@@ -2445,8 +2445,7 @@ static ysf_tx_t ytx DDRBSS;
 #endif
 #ifndef TX_NXDN_DEV
 #define TX_NXDN_DEV (1050.0f / 1944.0f * 1050.0f / 1150.0f)   /* NXDN48 outer +-1050 Hz (inner +-350) vs DMR +-1944 Hz;
-                                          HackRF: the plain ratio gave 1150 Hz on air (2026-12-11; nxdn_file
-                                          itself read 2.6 % high then) */
+                                          HackRF: the plain ratio gave 1150 Hz on air (2026-12-11) */
 #endif
 static nxdn_tx_t ntx DDRBSS;
 

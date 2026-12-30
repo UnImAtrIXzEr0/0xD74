@@ -4,7 +4,7 @@
  *   preamble -> header frames (FACCH1 VCALL x2, SACCH idle, non-superframe) ->
  *   voice frames (SACCH superframe carrying VCALL, 4 x 72-bit AMBE+2) ->
  *   terminator frames (FACCH1 TX_REL x2)
- * -> 2400 sym/s 4FSK, RRC (alpha 0.2) times sinc shaped (nxdn_shape.h) 48 kHz baseband for the FM modulator.
+ * -> 2400 sym/s 4FSK, RRC (alpha 0.2) shaped 48 kHz baseband for the FM modulator.
  *
  * Encoding is the inverse of nxdn_rx.c and follows G4KLX MMDVMHost (NXDNLICH,
  * NXDNSACCH, NXDNFACCH1, NXDNAudio, NXDNCRC; GPL-2.0-or-later); independent C rewrite.
