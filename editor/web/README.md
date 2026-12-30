@@ -11,7 +11,9 @@ TH-D74 over USB with Web Serial.
 2. Connect the radio with USB and turn it on normally. Choose **Read radio** (or first **Connect radio**): the browser
    asks which device to use, choose the TH-D74. It asks once per site.
 3. Edit, then **Write to radio**. Before it writes, the browser keeps a backup of what it read: the last 10 are under
-   **Backups**, each can be deleted or downloaded (`before-write-YYYY-MM-DD-HHMMSS.od74`).
+   **Backups**, each can be restored, deleted or downloaded (`before-write-YYYY-MM-DD-HHMMSS.od74`).
+4. If a write breaks off, choose **Read again and keep my changes**, then write again. To go back instead, read the radio
+   and restore the backup made before that write (one marked *half written* is not the one to go back to).
 
 Everything happens in the page. The codeplug is not sent anywhere.
 
@@ -40,6 +42,7 @@ BrandMeister is the page's only connection to the internet (the page's CSP allow
 | `editor.js` | the editor's state, writing with checks, the page's API (was `editor.py`'s `State`) |
 | `codeplug.js` | the codeplug format and every editing rule (a port of `editor/codeplug.py`) |
 | `radio.js` | the radio over Web Serial: ID / ZR reads and the PC programming mode |
+| `transfer.js` | the order of a write, so that it may break off anywhere; keeping edits over a new read; restoring a backup |
 | `databases.js` | the name files for the SD card: the lists, the file format, copying (as `tools/dmrdb.py`) |
 | `menu.js` | made from `../menu.json` by `make_menu_js.py`: run it after changing that file |
 | `0xd74-editor.html` | the whole editor in one file, made by `make_single.mjs` (`node editor/web/make_single.mjs`): run it after changing any of the above |
@@ -47,7 +50,7 @@ BrandMeister is the page's only connection to the internet (the page's CSP allow
 ## Tests
 
 ```sh
-node --test editor/web/test/*.mjs                      # the checks of editor/test_codeplug.py, ported
+node --test editor/web/test/*.mjs                      # the checks of editor/test_codeplug.py, ported, and transfer.js
 .venv/bin/python editor/web/test/gen_fixtures.py "$TMPDIR/editorjs/fixtures.json"
 EDITORJS_FIXTURES="$TMPDIR/editorjs/fixtures.json" node --test editor/web/test/*.mjs
 ```

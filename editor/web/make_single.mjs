@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, '0xd74-editor.html');
-const ORDER = ['menu', 'codeplug', 'radio', 'editor', 'databases', 'app'];       // each after the modules it imports
+const ORDER = ['menu', 'codeplug', 'radio', 'transfer', 'editor', 'databases', 'app'];       // each after the modules it imports
 
 function wrap(name, src, names) {
   const body = src.split('\n').map(line => {

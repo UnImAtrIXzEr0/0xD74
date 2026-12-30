@@ -4,7 +4,7 @@
 <!-- Made by make_single.mjs from index.html and the modules next to it: do not edit here. -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-tIwwvTUk0nHvTVDJ4Sl/+hCWZr3C80+hAo4vRWpKols='; style-src 'unsafe-inline'; img-src data:; connect-src https://api.brandmeister.network; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-U0HUbBEyyWOUnPr3CY+HU2K27bw7API03dB1QZve01s='; style-src 'unsafe-inline'; img-src data:; connect-src https://api.brandmeister.network; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>0xD74 codeplug</title>
 <style>
@@ -201,9 +201,10 @@ td input.cell.wide { width: 30em; } td input.cell:disabled { opacity: .55; } .li
 </form></dialog>
 <dialog id="bdlg" aria-labelledby="bt"><h2 id="bt">Backups</h2>
   <p>What the radio held before each write, newest first. This browser keeps the last 10; they never leave this
-  computer. Download one to keep it for good, or to open it here. A backup holds everything on the radio, also your
-  callsign, IDs and Bluetooth pairings: on a shared computer, delete them when you are done.</p><ul id="blist"></ul>
-  <footer><button id="bdel">Delete all</button><span></span><button id="bclose" class="main">Close</button></footer></dialog>
+  computer. <b>Restore</b> puts one back: read the radio first, then only what differs is written, after you have seen it. Calibration, factory data and
+  Bluetooth pairings stay as they are. Download one to keep it for good. A backup holds everything on the radio, also your
+  callsign, IDs and Bluetooth pairings: on a shared computer, delete them when you are done.</p><p class="err" id="berr" role="alert" hidden></p><ul id="blist"></ul>
+  <footer><button id="bdel">Delete all</button><button id="bopen">Restore from a file</button><input id="bfile" type="file" hidden><span></span><button id="bclose" class="main">Close</button></footer></dialog>
 <dialog id="ndlg" aria-labelledby="nt"><h2 id="nt">Names for the SD card</h2>
   <p>With these files on its microSD card, the radio shows callsigns and names in place of DMR and NXDN IDs and talkgroup numbers. Get the ones you want, then copy them.</p>
   <p class="err" id="nerr" role="alert" hidden></p>
@@ -1114,7 +1115,7 @@ function menu_text(img, m) {
 function menu_ranges(m) {
   const t = m.type, a = m.addr ?? null;
   if (t === 'aprscall') return [[0x1200, 0x1209]];
-  if (t === 'od74') return m.id === '996' || m.id === '997' ? [[0x10EC, 0x10EE]] : [[a, a + 8]];
+  if (t === 'od74') return m.id === '996' || m.id === '997' ? [[0x10EC, 0x10EE]] : [[a, a + (RUBRIC_IDS.includes(m.id) ? 12 : 8)]];
   return [[a, a + m.size]];
 }
 
@@ -1766,6 +1767,286 @@ class Programming {
 
 return { Programming, Radio, RadioError, SerialLink, Stale, USB_FILTER, sleep };
 })();
+// ---- transfer.js
+M.transfer = (() => {
+// Getting changes from one codeplug onto another: the order in which they go to the radio, so that it can lose the
+// connection after any block (steps), and the edits themselves (carry: read again and keep them, or restore a backup).
+const cp = M.codeplug;
+const { CodeplugError } = M.codeplug;
+
+const u16 = (b, a) => b[a] | b[a + 1] << 8;
+const put = (out, src, a, n) => out.set(src.subarray(a, a + n), a);
+const blockOf = a => a - a % 256;
+const LIST_NAME = { rpt: 'repeater list', csl: 'callsign list' };
+/** the 256-byte blocks a D-STAR list lives in, its head and tail included */
+function list_blocks(kind) {
+  const [addr, n, , ht] = cp.KINDS[kind], out = new Set([blockOf(ht)]);
+  for (let i = 0; i < n; i++) out.add(blockOf(addr(i)));
+  return [...out].sort((a, b) => a - b);
+}
+/** kind's entries, head and tail, from one codeplug to another */
+function list_copy(to, from, kind) {
+  const [addr, n, size, ht] = cp.KINDS[kind];
+  put(to, from, ht, 4);
+  for (let i = 0; i < n; i++) put(to, from, addr(i), size);
+}
+
+/** whether kind's entries, or its head and tail, differ */
+function list_differs(a, b, kind) {
+  const [addr, n, size, ht] = cp.KINDS[kind];
+  if (!cp.sameBytes(a, b, ht, ht, 4)) return true;
+  for (let i = 0; i < n; i++) if (!cp.sameBytes(a, b, addr(i), addr(i), size)) return true;
+  return false;
+}
+
+/** a list as the radio builds it at power-on (0xC0084882 repeaters, 0xC0082F68 callsigns): from the head along the next
+ * links to 0xFFFF. It looks at neither the tail, nor the previous links, nor entries that are not linked in. null: a
+ * link out of range or a loop, for which it shows no repeaters, or erases all callsigns. */
+function walk(img, kind) {
+  const [addr, n, size, ht] = cp.KINDS[kind], order = [], seen = new Set();
+  for (let i = u16(img, ht); i !== 0xFFFF; i = u16(img, addr(i) + size - 2)) {
+    if (i >= n || seen.has(i)) return null;
+    seen.add(i); order.push(i);
+  }
+  return order;
+}
+
+/** the entries of goal that can stay where they are: the longest run of them that chain has in the same order */
+function staying(chain, goal) {
+  const at = new Map(goal.map((x, k) => [x, k])), a = chain.filter(x => at.has(x)).map(x => at.get(x));
+  const len = [], from = [];
+  let best = -1;
+  a.forEach((v, k) => {
+    len[k] = 1; from[k] = -1;
+    for (let m = 0; m < k; m++) if (a[m] < v && len[m] >= len[k]) { len[k] = len[m] + 1; from[k] = m; }
+    if (best < 0 || len[k] > len[best]) best = k;
+  });
+  const out = new Set();
+  for (let k = best; k >= 0; k = from[k]) out.add(goal[a[k]]);
+  return out;
+}
+
+/** the block writes that turn held into want, as [address, bytes]. After each of them the radio may stop: it then holds
+ * no deleted channel that is still in use, and two lists that it can walk to the end, with every entry that both have
+ * but the one just being moved.
+ *
+ * In a list, first the links pass over the removed entries, then the entries that remain get their new data (so that no
+ * callsign is there twice unless entries swap theirs). Then each new or moved entry is taken out of the walk,
+ * written with its link to the next one, and only then linked in behind its new neighbour. What the walk does not look
+ * at comes last: the previous links, the tail, the bytes of removed entries. A block holds three or four entries and
+ * is written again when a later step needs another one of them. */
+function steps(held, want) {
+  const work = Uint8Array.from(held), out = [];
+  const send = a => {
+    const b = blockOf(a), last = out.at(-1), data = work.slice(b, b + 256);
+    if (last && last[0] === b) last[1] = data;                    // the block just written: one write does both
+    else out.push([b, data]);
+  };
+  const set = (a, n) => { if (!cp.sameBytes(work, want, a, a, n)) { put(work, want, a, n); send(a); } };
+
+  for (let n = 0; n < cp.ALL; n++) {
+    const f = cp.FLAGS + 4 * n;
+    if (work[f] !== 0xFF && want[f] === 0xFF) set(f, 4);
+  }
+  const lists = new Set(Object.keys(cp.KINDS).flatMap(list_blocks));
+  for (const a of cp.blocks(work, want)) if (!lists.has(a)) set(a, 256);
+  for (const [kind, [addr, n, size, ht]] of Object.entries(cp.KINDS)) {
+    if (!list_differs(work, want, kind)) continue;
+    const goal = walk(want, kind);
+    if (!goal) throw new CodeplugError(`The ${LIST_NAME[kind]} links are broken.`);
+    let chain = walk(work, kind);
+    if (!chain) { work.fill(0xFF, ht, ht + 4); send(ht); chain = []; }      // broken on the radio: empty while it is mended
+    /** entry i (undefined: the head) linked to entry to (undefined: the end) */
+    const link = (i, to = 0xFFFF) => {
+      const p = i === undefined ? ht : addr(i) + size - 2;
+      work[p] = to & 255; work[p + 1] = to >> 8;
+      send(p);
+    };
+    const wanted = new Set(goal), next = i => u16(work, i === undefined ? ht : addr(i) + size - 2);
+    chain = chain.filter(i => wanted.has(i));
+    for (let k = -1; k < chain.length; k++) if (next(chain[k]) !== (chain[k + 1] ?? 0xFFFF)) link(chain[k], chain[k + 1]);
+    const call = (x, i) => kind === 'csl' ? cp.text(x.subarray(addr(i) + 16, addr(i) + 24)).trimEnd() : i;
+    for (let left = chain.filter(i => !cp.sameBytes(work, want, addr(i), addr(i), size - 4)); left.length;) {
+      const held = new Map(left.map(i => [call(work, i), i]));               // first one whose new callsign no other still has
+      const i = left.find(j => (held.get(call(want, j)) ?? j) === j) ?? left[0];
+      set(addr(i), size - 4); left = left.filter(j => j !== i);
+    }
+    const stay = staying(chain, goal);
+    goal.forEach((i, g) => {
+      if (stay.has(i)) return;
+      const k = chain.indexOf(i);
+      if (k >= 0) { link(chain[k - 1], chain[k + 1]); chain.splice(k, 1); }
+      const p = g ? chain.indexOf(goal[g - 1]) : -1;
+      put(work, want, addr(i), size - 4); link(i, chain[p + 1]); link(chain[p], i);
+      chain.splice(p + 1, 0, i);
+    });
+    for (let i = 0; i < n; i++) set(addr(i), size);
+    set(ht, 4);
+  }
+  for (const a of cp.blocks(work, want)) set(a, 256);
+  return out;
+}
+
+// 654 Position TX: an interval (1-5) makes the radio transmit by itself; the page does not show it, so it is not carried
+const interval = x => { const v = (cp.pair(x, 0x1780) || 0) >>> 6 & 7; return v <= 5 ? v : 0; };
+
+/** a channel in use that the editor itself could have made, as far as the radio may transmit or stumble over it */
+function sound(img, n) {
+  const c = cp.channel(img, n), ok = f => f >= 100_000 && f <= 524_000_000 && f % 10 === 0, f = cp.FLAGS + 4 * n;
+  return !c || (ok(c.freq) && ok(c.tx) && (n >= cp.CHANNELS || img[f + 2] < cp.GROUPS) && c.step !== '?' && /^[ -~]*$/.test(c.name));
+}
+
+/** the edits that led from base to mine, put on top of cur. Returns {img, over, lost}: over names what cur had changed
+ * too (the edit replaces it), lost what could not be carried over. whole: the D-STAR lists that
+ * differ are not merged, mine replaces cur's (after a write that broke off, cur's are half written).
+ * check: mine is a file from elsewhere, so its data must keep the editor's rules (restore: carry(radio,
+ * backup, radio)); what only differs in bytes nobody sees stays as it is.
+ * Only what the editor can edit is touched: never calibration, factory data, pairings, logs, or bits of a setting's
+ * bytes that are not the setting's. */
+function carry(base, mine, cur, { whole = false, check = false } = {}) {
+  const over = [], lost = [];
+  let img = Uint8Array.from(cur);
+  const same = (a, b, ranges) => ranges.every(([p, k]) => cp.sameBytes(a, b, p, p, k));
+  const bytes = (ranges, label) => {
+    if (same(base, mine, ranges)) return;
+    if (ranges.some(r => !same(cur, base, [r]) && !same(cur, mine, [r]))) over.push(label);       // (part by part: a write may have been cut off)
+    for (const [p, k] of ranges) put(img, mine, p, k);
+  };
+  /** check: get(img) through set(img, value), which throws for a value the radio does not have */
+  const value = (label, get, set) => {
+    const w = get(mine);
+    if (w === get(img)) return;
+    try {
+      const next = set(img, w);
+      if (get(next) !== w) throw new CodeplugError('not the same');
+      img = next;
+    } catch (e) { if (!(e instanceof CodeplugError || e instanceof TypeError)) throw e; lost.push(label); }
+  };
+
+  const unused = (x, n) => x[cp.FLAGS + 4 * n] === 0xFF;          // whatever its record and name still hold
+  for (const n of cp.changed(base, mine)) {
+    if (unused(base, n) && unused(mine, n)) continue;
+    if (check && !sound(mine, n)) lost.push(`channel ${cp.label(n)}`);
+    else bytes(cp.parts(n), `channel ${cp.label(n)}`);
+  }
+  for (let g = 0; g < cp.GROUPS; g++) {
+    if (check) value(`group ${g}`, x => cp.group_name(x, g) || `GRP-${g}`, (x, v) => cp.set_group(x, g, v));
+    else bytes([[cp.GROUP_NAMES + 16 * g, 16]], `group ${g}`);
+  }
+  for (const [sec, d] of Object.entries(cp.LISTS)) {
+    for (let i = 0; i < d.count; i++) {
+      for (const f of d.fields) {
+        const r = [[f.addr(i), f.size + (f.kind === 'fm' ? 1 : 0)]], label = `${d.title} ${d.row(i)} ${f.label}`;
+        if (!same(base, mine, r) && [mine, cur].some(x => cp.list_locked(x, sec, i, f.key))) lost.push(label);
+        else if (check) value(label, x => cp.list_value(x, sec, i, f), (x, v) => cp.set_list(x, sec, i, f.key, v));
+        else bytes(r, label);
+      }
+    }
+    if (!d.pick) continue;
+    const label = `${d.title}: in use`;
+    if (check) value(label, x => cp.lists(x)[sec].pick, (x, v) => cp.set_list(x, sec, null, 'pick', v));
+    else bytes([[d.pick[0], 1]], label);
+  }
+  for (const m of cp.MENU) {
+    const [b, w, c] = [base, mine, cur].map(x => JSON.stringify(cp.menu_value(x, m))), label = `${m.menu} ${m.label}`;
+    if (m.id === '654' && w === '1' && interval(mine) && interval(mine) !== interval(cur) && interval(mine) !== interval(base))
+      lost.push(`${label}: its interval, which is only set in the radio`);
+    if (b === w || c === w) continue;
+    let next = null;
+    try { next = cp.set_menu(img, m.id, JSON.parse(w)); } catch { /* a value the radio's own menu does not have */ }
+    if (!next && !check && m.type !== 'od74') {                   // the radio's own data, however odd
+      next = Uint8Array.from(img);
+      for (const [p, q] of cp.menu_ranges(m)) put(next, mine, p, q - p);
+    }
+    if (!next || JSON.stringify(cp.menu_value(next, m)) !== w) { lost.push(`${label} (${cp.menu_text(mine, m)})`); continue; }
+    if (c !== b) over.push(label);
+    img = next;
+  }
+  for (const [kind, [a, n]] of Object.entries(cp.RPT_NAMES)) {
+    for (let j = 0; j < n; j++) {
+      const p = a + 16 * j, label = `repeater ${kind} ${j}`;
+      if (!check) { bytes([[p, 16]], label); continue; }
+      value(label, x => cp.text(x.subarray(p, p + 16)), (x, v) => {
+        const o = Uint8Array.from(x), s = cp._str(v, 'Name', 16, 'latin');
+        o.fill(0, p, p + 16); o.set(Uint8Array.from(s, c => c.charCodeAt(0)), p);
+        return o;
+      });
+    }
+  }
+  for (const kind of Object.keys(cp.KINDS)) {
+    if (!list_differs(base, mine, kind)) continue;
+    if (whole) list_copy(img, mine, kind); else img = carry_list(base, mine, cur, img, kind, lost, check);
+  }
+  return { img, over, lost };
+}
+
+/** one D-STAR list for carry(); img: cur with the edits so far */
+function carry_list(base, mine, cur, img, kind, lost, check) {
+  const [addr, n, size, ht, used, free] = cp.KINDS[kind], name = LIST_NAME[kind], key = kind === 'csl' ? 16 : 32;
+  const body = size - 4;                                        // an entry without its links
+  const at = (x, i) => x.subarray(addr(i), addr(i) + size);
+  const label = (x, i) => { const r = at(x, i); return `${name} ${cp.text(r.subarray(key, key + 8)).trim()} ${cp.text(r.subarray(0, 16)).trim()}`.trimEnd(); };
+  const call = (x, i) => cp.text(at(x, i).subarray(16, 24)).trimEnd();
+  const same = (a, i, b, j) => cp.sameBytes(a, b, addr(i), addr(j), body);
+  const out = Uint8Array.from(img);
+  let goal;
+  try {
+    goal = cp.chain(mine, kind);
+    if (kind === 'csl' && new Set(goal.map(i => call(mine, i))).size !== goal.length) throw new CodeplugError('It has a callsign twice.');
+    const far = check && kind === 'rpt' && goal.find(i => !same(base, i, mine, i) && cp.repeater(mine, i).freq >= 1_300_000_000);
+    if (far || far === 0) throw new CodeplugError(`The frequency of entry ${far} is out of range.`);
+  } catch (e) {
+    if (!(e instanceof CodeplugError)) throw e;
+    lost.push(`${name} (${e.message})`); return img;
+  }
+  if (!list_differs(cur, base, kind) || !list_differs(cur, mine, kind)) { list_copy(out, mine, kind); return out; }
+
+  // Someone edited the list on the radio meanwhile: entry by entry
+  let order;
+  try { order = cp.chain(cur, kind); } catch (e) {
+    if (!(e instanceof CodeplugError)) throw e;
+    lost.push(`${name}: all changes (the radio's list is damaged)`); return img;
+  }
+  const was = (walk(base, kind) || []).filter(i => used(at(base, i)));
+  const taken = (i, c) => kind === 'csl' && order.some(j => j !== i && call(out, j) === c);
+  const old = new Set(was), now = new Set(goal);
+  for (const i of was) {
+    if (now.has(i)) continue;
+    if (!order.includes(i)) continue;                           // deleted there too
+    if (!same(cur, i, base, i)) { lost.push(`delete ${label(base, i)}`); continue; }
+    out.set(free, addr(i)); order = order.filter(j => j !== i);
+  }
+  for (const i of goal) {
+    if (!old.has(i) || same(base, i, mine, i)) continue;
+    if (!order.includes(i) || !(same(cur, i, base, i) || same(cur, i, mine, i)) || taken(i, call(mine, i))) { lost.push(`change ${label(mine, i)}`); continue; }
+    put(out, mine, addr(i), body);
+  }
+  const place = new Map(was.filter(i => order.includes(i)).map(i => [i, i])), theirs = new Set(place.keys()), last = goal.findLastIndex(i => old.has(i));     // the entries here: where they are there
+  for (const [g, i] of goal.entries()) {
+    if (old.has(i)) continue;
+    const twin = order.find(j => !theirs.has(j) && same(out, j, mine, i));
+    if (twin !== undefined) { place.set(i, twin); theirs.add(twin); continue; }       // added there too
+    let j = order.includes(i) ? 0 : i;
+    while (j < n && order.includes(j)) j++;
+    if (j >= n || taken(-1, call(mine, i))) { lost.push(`add ${label(mine, i)}`); continue; }
+    out.set(at(mine, i), addr(j)); place.set(i, j); theirs.add(j);
+    // behind the nearest entry before it here that is still there; at the end if it is among the last here
+    let p = -1;
+    for (let q = g - 1; q >= 0 && p < 0; q--) p = order.indexOf(place.get(goal[q]));
+    if (g > last) order.push(j); else order.splice(p + 1, 0, j);
+  }
+  const kept = a => a.filter(i => old.has(i) && now.has(i)).join();
+  const here = goal.filter(i => old.has(i) && place.has(i)), among = new Set(here);
+  if (kept(was) !== kept(goal) && (here.join() !== order.filter(i => among.has(i)).join() || !here.every(i => same(out, i, mine, i)))) lost.push(`${name}: the new order`);
+  cp._relink(out, kind, order);
+  return out;
+}
+
+/** the backup was made from another radio: the serial numbers (0x4FFE0, CAT command AE) differ */
+function other_radio(a, b) { return !cp.sameBytes(a, b, 0x4FFE0, 0x4FFE0, 16); }
+
+return { LIST_NAME, carry, list_blocks, list_copy, list_differs, other_radio, steps, walk };
+})();
 // ---- editor.js
 M.editor = (() => {
 // The editor's state: a port of State and write_channels of the former editor/editor.py, for the browser. The page talks to it
@@ -1773,6 +2054,7 @@ M.editor = (() => {
 const cp = M.codeplug;
 const { CodeplugError } = M.codeplug;
 const { Programming, Radio, RadioError, SerialLink, Stale, USB_FILTER } = M.radio;
+const { carry, list_blocks, list_copy, list_differs, LIST_NAME, other_radio, steps, walk } = M.transfer;
 
 const MIRROR = 0xC0C00000;
 const BLOCK = 100;
@@ -1794,24 +2076,36 @@ function deepEqual(a, b) {
   return ka.length === kb.length && ka.every(k => Object.prototype.hasOwnProperty.call(b, k) && deepEqual(a[k], b[k]));
 }
 
-/** writes the blocks that differ. base: what the radio must still hold where it was edited; throws before writing
- * anything if it does not. Returns what the radio holds afterwards in those blocks, as Map(address -> bytes). */
+const CHANGED = "The radio's data has changed since you read it. Nothing was written.";
+
+/** writes the blocks that differ, in the order of steps(): a write that is cut off leaves nothing on the radio that it
+ * cannot read. base: what the radio must still hold where it was edited, and in all of a D-STAR list that was edited;
+ * throws before writing anything if it does not. Returns what the radio holds afterwards in the blocks that differ, as
+ * Map(address -> bytes). */
 async function write_channels(radio, base, img, progress = () => {}) {
   const todo = cp.blocks(base, img);
   if (!todo.length) throw new CodeplugError('There are no changes to write.');
+  const lists = Object.keys(cp.KINDS).filter(k => list_differs(base, img, k));
+  const look = [...new Set([...todo, ...lists.flatMap(list_blocks)])];
   const p = await Programming.enter(radio);
   let wrote = false;
-  const plan = new Map();
+  const plan = new Map(), held = Uint8Array.from(base);
   try {
-    for (const a of todo) {
-      const m = cp.merge(a, base.subarray(a, a + 256), img.subarray(a, a + 256), await p.read(a));
-      plan.set(a, m);
-      if (m === null) throw new Stale("The radio's data has changed since you read it. Nothing was written.");
+    for (const a of look) {
+      const cur = await p.read(a);
+      held.set(cur, a);
+      const m = cp.merge(a, base.subarray(a, a + 256), img.subarray(a, a + 256), cur);
+      if (m === null) throw new Stale(CHANGED);
+      if (todo.includes(a)) plan.set(a, m);
     }
-    for (const [i, a] of todo.entries()) {
+    if (lists.some(k => list_differs(base, held, k))) throw new Stale(CHANGED);
+    const want = Uint8Array.from(held);
+    for (const [a, m] of plan) want.set(m, a);
+    const writes = steps(held, want);
+    for (const [i, [a, data]] of writes.entries()) {
       wrote = true;
-      await p.write(a, plan.get(a));
-      progress((i + 1) / todo.length);
+      await p.write(a, data);
+      progress((i + 1) / writes.length);
     }
     for (const a of todo) {
       if (!cp.sameBytes(await p.read(a), plan.get(a))) throw new RadioError('A block read back differently from what was written.');
@@ -1819,8 +2113,12 @@ async function write_channels(radio, base, img, progress = () => {}) {
     return plan;
   } catch (e) {
     if (wrote) {
-      throw new RadioError(`${e && e.message !== undefined ? e.message : String(e)} Some changes may be on the radio. ` +
-        'Read the radio again to see what it holds; the backup made before writing has the old data.');
+      const x = new RadioError((known(e) ? e.message : `The connection to the radio was lost (${errName(e)}). If the radio does not restart by itself, turn it off and on.`) +
+        ' Some changes may be on the radio, others not. ' +
+        'Read it again: your changes are kept, and writing them again finishes the job. To go back instead, read it ' +
+        'again and restore the backup made before writing (Backups).');
+      x.partial = true;
+      throw x;
     }
     throw e;
   } finally {
@@ -1842,6 +2140,20 @@ function pySlice(x, y, n) {
   return [a, Math.max(a, b)];
 }
 
+/** what a carry() did beyond keeping the edits, for the user */
+function told({ over, lost }) {
+  const list = a => a.slice(0, 12).join('; ') + (a.length > 12 ? `; and ${a.length - 12} more` : '');
+  return (over.length ? ` Also changed on the radio meanwhile, yours replaces it: ${list(over)}.` : '') +
+    (lost.length ? ` Not taken over: ${list(lost)}.` : '');
+}
+
+/** one D-STAR list for the list of changes. A list with broken links shows what the radio makes of it. */
+function shown(img, d, kind) {
+  if (!d[kind === 'rpt' ? 'rpt_error' : 'csl_error']) return d[kind === 'rpt' ? 'repeaters' : 'callsigns'];
+  const [addr, , size, , used] = cp.KINDS[kind];
+  return (walk(img, kind) || []).filter(i => used(img.subarray(addr(i), addr(i) + size))).map(i => cp[kind === 'rpt' ? 'repeater' : 'callsign'](img, i));
+}
+
 class State {
   /** serial: navigator.serial (or a stand-in); download(name, bytes, type): saves a file for the user;
    * openLink(port): a SerialLink-like connection to the radio */
@@ -1854,6 +2166,8 @@ class State {
     this.img = null;                      // the codeplug being edited
     this.base = null;                     // as read from the radio or the file
     this.from_radio = false;
+    this.cut = null;                      // {base, img} of a write that broke off: the radio holds some of it, until it is read
+    this.unfinished = false;              // ... and since: until the next complete write
     this.source = '';
     this.job = { state: 'idle', done: 0, error: '' };
     this.running = null;                  // the read or write in progress (a promise)
@@ -1949,7 +2263,8 @@ class State {
 
   /** what the radio held, as a file */
   backup_file() { this.download(this.backup_name(), this.base, 'application/octet-stream'); }
-  backup_name() { return stamp('before-write-%Y-%m-%d-%H%M%S.od74'); }
+  /** ...-unfinished: what a write that broke off left behind, not a state to go back to */
+  backup_name() { return stamp('before-write-%Y-%m-%d-%H%M%S') + (this.unfinished ? '-unfinished' : '') + '.od74'; }
 
   /** every write: the browser keeps what the radio held (Backups). file: it is saved as a file instead, here, while the
    *  click still lets the page save one; a later download could be blocked without a word */
@@ -1966,6 +2281,7 @@ class State {
   async write(keep) {
     let r = null, nobackup = false;
     try {
+      if (this.cut) throw new Stale('The last write broke off, so the radio no longer holds what was read. Read it again: your changes are kept.');
       const port = await this.findPort();
       if (!port) throw new RadioError('No radio found. Nothing was written. Connect it with USB, turn it on, and try again.');
       r = new Radio(await this.openLink(port));
@@ -1979,12 +2295,14 @@ class State {
       const img = Uint8Array.from(this.img);
       for (const [a, d] of held) img.set(d, a);
       this.img = this.base = img;
+      this.cut = null; this.unfinished = false;
       this.source = 'Radio, written ' + stamp('%H:%M');
       this.job = { state: 'idle', done: 1, error: '', note: 'Written and checked. The radio is restarting.' };
     } catch (e) {
-      if (known(e)) this.job = { state: 'idle', done: 0, error: e.message, stale: e instanceof Stale, nobackup };
+      if (e && e.partial) this.cut = { base: this.base, img: this.img };
+      if (known(e)) this.job = { state: 'idle', done: 0, error: e.message, stale: e instanceof Stale || !!e.partial, nobackup };
       else this.job = { state: 'idle', done: 0, error: `The connection to the radio was lost (${errName(e)}). ` +
-        'Turn the radio off and on, then read it again to see what it holds.' };
+        'Turn the radio off and on, then read it again: your changes are kept.', stale: true };
     } finally {
       if (r) { try { await r.close(); } catch { /* gone */ } }
     }
@@ -2015,17 +2333,63 @@ class State {
         len += n;
         this.job.done = len / cp.IMAGE_SIZE;
       }
-      const edits = keep && this.img !== null ? cp.changed(this.base, this.img) : [];
-      const mine = this.img;
+      const edited = this.img !== null && !cp.sameBytes(this.base, this.img), cut = keep ? this.cut : null;
+      // What a write that broke off touched is set back to what it was before, then the edits as they are now go on top.
+      // Nobody has to know how far it got: an edit undone or changed since does not stay on the radio unseen, a list it
+      // touched becomes the page's as a whole, and every difference from the radio is in the list of changes.
+      const undo = cut ? carry(cut.img, cut.base, img, { whole: true }) : { img, over: [], lost: [] };
+      const c = keep && edited ? carry(this.base, this.img, undo.img) : { img: Uint8Array.from(undo.img), over: [], lost: [] };
+      // a write on top of half a write: its lists may have been broken before. Unless the edits mend them they stay as they are
+      let broken = false;
+      if (cut) for (const kind of Object.keys(cp.KINDS)) {
+        try { cp.chain(c.img, kind); } catch (e) {
+          if (!(e instanceof CodeplugError)) throw e;
+          broken = true;
+          if (!list_differs(c.img, img, kind)) continue;
+          list_copy(c.img, img, kind);
+          c.lost.push(e.message.replace(/^The (.*) (links|has) .*$/, '$1') + ' (it was broken before that write)');
+        }
+      }
+      if (cut) {
+        const all = carry(cut.base, cut.img, img, { whole: true });              // (it may have broken off before the first or after the last block)
+        if (undo.lost.length > 0 || !cp.sameBytes(undo.img, img)) this.unfinished = all.lost.length > 0 || !cp.sameBytes(all.img, img);       // (else nothing was stored: as it was)
+        if (cp.menu_value(c.img, cp.MENU_BY_ID.get('654')) !== 1) undo.lost = undo.lost.filter(x => !x.startsWith('654 '));       // off: no interval to miss
+      }
       this.load(img, 'Radio, read ' + stamp('%H:%M'), true);
-      if (edits.length) this.img = cp.copy_channels(mine, this.base, edits);
-      this.job = { state: 'idle', done: 1, error: '', note: edits.length ? 'Radio read again. Your changes are kept: check them, then write.' : '' };
+      this.job = { state: 'idle', done: 1, error: '', note: '' };
+      this.img = c.img; this.cut = null;
+      if (cut || (keep && edited)) {
+        const lost = [...new Set([...undo.lost, ...c.lost])], over = [...new Set([...undo.over, ...c.over])], none = cp.sameBytes(c.img, img);
+        const lists = cut ? Object.keys(cp.KINDS).filter(k => list_differs(cut.base, cut.img, k) && list_differs(c.img, img, k)).map(k => LIST_NAME[k]) : [];
+        this.job.note = 'Radio read again. ' + (edited
+          ? !none ? 'Your changes are kept: check them, then write.' : lost.length ? 'There is nothing to write.' : 'It already holds all your changes.'
+          : none ? lost.length ? 'There is nothing to write.' : 'It holds nothing of the write that broke off.' : 'The changes listed take back what the write that broke off left' + (broken ? '.' : ': write them.')) + told({ over, lost }) +
+          (lists.length && !broken ? ` The ${lists.join(' and the ')} in the page ${lists.length > 1 ? 'replace' : 'replaces'} the radio's: if you changed ${lists.length > 1 ? 'one' : 'it'} on the radio since, see the changes listed.` : '') +
+          (broken ? ' Restore a backup to repair the list: nothing in the lists can be written before.' : '');
+        this.job.warn = lost.length > 0;
+      }
     } catch (e) {
       if (known(e)) this.job = { state: 'idle', done: 0, error: e.message };
       else this.job = { state: 'idle', done: 0, error: `The connection to the radio was lost (${errName(e)}).` };
     } finally {
       if (r) { try { await r.close(); } catch { /* gone */ } }
     }
+  }
+
+  /** put a backup's data over what the radio holds, as edits: they are listed, checked and written like any others.
+   * Unsaved edits are replaced. */
+  restore(bytes) {
+    if (this.job.state !== 'idle') this.busy();
+    if (!this.from_radio) throw new CodeplugError('Read the radio first. A backup is compared with what the radio holds, and only the differences are written.');
+    if (this.cut) throw new CodeplugError('The last write broke off, so the radio no longer holds what was read. Read it again, then restore the backup.');
+    cp.decode(bytes);
+    const c = carry(this.base, bytes, this.base, { check: true });
+    this.img = c.img;
+    const n = this.changes().length;
+    return { ok: true, warn: c.lost.length > 0 || other_radio(this.base, bytes),
+      note: (n ? `${n} ${n === 1 ? 'difference' : 'differences'} from the backup: check, then choose Write to radio.`
+        : c.lost.length ? 'There is nothing to write.' : 'The radio already holds everything from this backup that the editor writes.') +
+        (other_radio(this.base, bytes) ? ' This backup was made from another radio.' : '') + told(c) };
   }
 
   view() {
@@ -2041,6 +2405,7 @@ class State {
     const out = [];
     for (const n of cp.changed(this.base, this.img)) {
       const old = cp.channel(this.base, n), nw = cp.channel(this.img, n);
+      if (!old && !nw) { out.push({ section: 'channel', n, kind: 'Clear', label: `what is left of channel ${cp.label(n)}, which is not in use`, was: '' }); continue; }
       out.push({ section: 'channel', n, kind: !old ? 'Add' : !nw ? 'Delete' : 'Change',
         label: `channel ${cp.label(n)} ${(nw || old).name}`,
         was: old && nw && old.name !== nw.name ? old.name : '' });
@@ -2067,17 +2432,22 @@ class State {
       }
     });
     const ob = cp.dstar_lists(this.base), oi = cp.dstar_lists(this.img);
-    for (const [key, kind, title] of [['repeaters', 'rpt', 'repeater'], ['callsigns', 'csl', 'callsign list entry']]) {
+    for (const [kind, title, all] of [['rpt', 'repeater', 'repeaters'], ['csl', 'callsign list entry', 'callsign list entries']]) {
+      const lo = shown(this.base, ob, kind), ln = shown(this.img, oi, kind);
       const show = r => `${cp.strip(r.call)} ${r.name}`;
-      const old = new Map(ob[key].map(r => [r.i, r])), nw = new Map(oi[key].map(r => [r.i, r]));
+      const old = new Map(lo.map(r => [r.i, r])), nw = new Map(ln.map(r => [r.i, r]));
+      const before = out.length;
       for (const i of [...new Set([...old.keys(), ...nw.keys()])].sort((a, b) => a - b)) {
         if (!old.has(i) || !nw.has(i) || !deepEqual(old.get(i), nw.get(i))) {
           const k = !old.has(i) ? 'Add' : !nw.has(i) ? 'Delete' : 'Change';
-          out.push({ section: kind, n: i, kind: k, label: `${title} ${show(nw.get(i) || old.get(i))}`, was: '' });
+          out.push({ section: kind, n: i, kind: k, label: `${title} ${show(nw.get(i) || old.get(i))}`,
+            was: k === 'Change' && show(old.get(i)) !== show(nw.get(i)) ? show(old.get(i)) : '' });
         }
       }
-      if (!deepEqual(ob[key].filter(r => nw.has(r.i)).map(r => r.i), oi[key].filter(r => old.has(r.i)).map(r => r.i)))
-        out.push({ section: kind, n: null, kind: 'Reorder', label: `${title}s`, was: '' });
+      if (!deepEqual(lo.filter(r => nw.has(r.i)).map(r => r.i), ln.filter(r => old.has(r.i)).map(r => r.i)))
+        out.push({ section: kind, n: null, kind: 'Reorder', label: all, was: '' });
+      if (out.length === before && list_differs(this.base, this.img, kind))        // nothing to see, but bytes to write
+        out.push({ section: kind, n: null, kind: 'Repair', label: `the links of the ${all}`, was: '' });
     }
     for (const [kind, names] of Object.entries(oi.rpt_names)) {
       names.forEach((b, j) => {
@@ -2122,7 +2492,7 @@ class State {
     });
   }
 
-  /** POST path with a JSON text, or the file's bytes for /api/open. Throws Error(message). */
+  /** POST path with a JSON text, or the file's bytes for /api/open and /api/restore. Throws Error(message). */
   post(path, body = '') {
     return this.answer(() => {
       const raw = body instanceof ArrayBuffer ? new Uint8Array(body) : body;
@@ -2131,16 +2501,17 @@ class State {
         try { return JSON.parse(typeof raw === 'string' ? raw : new TextDecoder().decode(raw)); } catch (e) { throw new CodeplugError(e.message); }
       };
       const empty = typeof raw === 'string' ? raw === '' : raw.length === 0;
-      const q = path === '/api/open' ? null : ['/api/read', '/api/write', '/api/revert'].includes(path) && empty ? {} : json();
+      const q = path === '/api/open' || path === '/api/restore' ? null : ['/api/read', '/api/write', '/api/revert'].includes(path) && empty ? {} : json();
       const opt = k => q !== null && typeof q === 'object' && Object.prototype.hasOwnProperty.call(q, k) ? q[k] : null;
       const req = k => {
         if (q === null || typeof q !== 'object' || Array.isArray(q)) throw new TypeError('not a dict');
         if (!Object.prototype.hasOwnProperty.call(q, k)) throw new TypeError(`KeyError: ${k}`);
         return q[k];
       };
-      if (path !== '/api/open' && (q === null || typeof q !== 'object' || Array.isArray(q))) throw new TypeError('not a dict');
+      if (path !== '/api/open' && path !== '/api/restore' && (q === null || typeof q !== 'object' || Array.isArray(q))) throw new TypeError('not a dict');
       if (path === '/api/read') this.start_read(cp.truthy(opt('keep')));
       else if (path === '/api/write') this.start_write(q.file === true);
+      else if (path === '/api/restore') return this.restore(raw instanceof Uint8Array ? raw : new TextEncoder().encode(raw));
       else if (path === '/api/channel') this.edit(req('n'), req('form'));
       else if (path === '/api/group') this.edit_group(req('g'), req('name'));
       else if (path === '/api/repeater') this.apply(cp.set_repeater, opt('i'), req('form'));
@@ -2340,7 +2711,8 @@ function keep(name, data) {                                 // rejects when the 
   return backups(async s => {
     s.put({ name, time: Date.now(), data: copy });
     const keys = (await req(s.getAllKeys())).sort();        // names sort by time: before-write-YYYY-MM-DD-HHMMSS
-    for (const k of keys.slice(0, Math.max(0, keys.length - KEEP))) s.delete(k);
+    const first = keys.filter(k => k !== name).sort((a, b) => b.includes('unfinished') - a.includes('unfinished'));   // the half-written ones go first
+    for (const k of first.slice(0, Math.max(0, keys.length - KEEP))) s.delete(k);
   });
 }
 const ED = new State({ serial: ('serial' in navigator && window.isSecureContext) ? navigator.serial : null, download,
@@ -2488,7 +2860,7 @@ function lists() {
 const dchg = (sec, i) => S.changes.some(x => x.section === sec && x.n === i);
 const dpost = async (p, o) => { try { await json(p, o); await refresh(); } catch (x) { say(x.message); } };
 function callsigns() {
-  $('cslerr').textContent = S.csl_error; $('cslerr').hidden = !S.csl_error;
+  $('cslerr').textContent = S.csl_error && S.csl_error + ' To repair it, restore a backup (Backups).'; $('cslerr').hidden = !S.csl_error;
   $('cundo').hidden = !S.changes.some(x => x.section === 'csl');
   $('crows').replaceChildren(...S.callsigns.map((c, k) => {
     const tr = el('tr', null, dchg('csl', c.i) ? 'edited' : ''); tr.append(el('td', String(k + 1), 'num'));
@@ -2501,7 +2873,7 @@ function callsigns() {
 }
 const DUP = ['Off', 'Minus', 'Plus'];
 function repeaters() {
-  $('rpterr').textContent = S.rpt_error; $('rpterr').hidden = !S.rpt_error;
+  $('rpterr').textContent = S.rpt_error && S.rpt_error + ' To repair it, restore a backup (Backups).'; $('rpterr').hidden = !S.rpt_error;
   $('rundo').hidden = !S.changes.some(x => x.section === 'rpt'); $('nundo').hidden = !S.changes.some(x => x.section === 'rptnames');
   const q = $('rq').value.trim().toLowerCase(), N = S.rpt_names;
   const list = S.repeaters.map((r, k) => [r, k]).filter(([r]) => !q || [r.name, r.sub, r.call, r.gw, mhz(r.freq), N.area[r.area], N.country[r.country]].some(v => (v || '').toLowerCase().includes(q)));
@@ -2559,7 +2931,7 @@ async function watch() {
   if (watching) return; watching = true; const w = ['read', 'open', 'write', 'add']; w.forEach(i => $(i).disabled = true); $('prog').hidden = false;
   try {
     let j; while ((j = await api('/api/job')).state !== 'idle') { $('prog').value = j.done; await new Promise(r => setTimeout(r, 250)); }
-    watching = false; say(j.error || j.note, !j.error); $('again').hidden = !j.stale; $('nobak').hidden = !j.nobackup; await refresh();
+    watching = false; say(j.error || j.note, !j.error && !j.warn); $('again').hidden = !j.stale; $('nobak').hidden = !j.nobackup; await refresh();
   } catch (e) { say(e.message); }
   watching = false; $('read').disabled = $('open').disabled = $('add').disabled = false; $('prog').hidden = true; $('prog').value = 0;
 }
@@ -2578,14 +2950,23 @@ const showBackups = async () => {
   all.sort((a, b) => b.name.localeCompare(a.name));
   if (!all.length) ul.append(el('li', 'None yet. The editor keeps one here each time it writes to the radio.'));
   for (const b of all) {
-    const li = el('li', new Date(b.time).toLocaleString() + ' '), get = el('button', 'Download');
+    const li = el('li', new Date(b.time).toLocaleString() + (b.name.includes('unfinished') ? ' (half written: a write had broken off before) ' : ' ')), get = el('button', 'Download');
     get.onclick = () => download(b.name, b.data, 'application/octet-stream');
     const del = el('button', 'Delete'); del.setAttribute('aria-label', `Delete the backup of ${new Date(b.time).toLocaleString()}`);
     del.onclick = () => forget(`Delete the backup of ${new Date(b.time).toLocaleString()}? It cannot be restored.`, s => s.delete(b.name));
-    li.append(get, ' ', del); ul.append(li);
+    const put = el('button', 'Restore'); put.setAttribute('aria-label', `Restore the backup of ${new Date(b.time).toLocaleString()}`);
+    put.onclick = () => restore(b.data);
+    li.append(put, ' ', get, ' ', del); ul.append(li);
   }
-  $('bdel').hidden = !all.length;
+  $('bdel').hidden = !all.length; $('berr').hidden = true;
 };
+// a backup becomes changes to what was read from the radio: listed under Write to radio, checked and written like any others
+const restore = async data => {
+  if (S?.from_radio && S.changes.length && !confirm(`Your ${S.changes.length} unsaved changes are replaced by the backup's. Go on?`)) return;
+  try { const r = await post('/api/restore', data); $('bdlg').close(); await refresh(); say(r.note, !r.warn); } catch (e) { $('berr').textContent = e.message; $('berr').hidden = false; }
+};
+$('bopen').onclick = () => $('bfile').click();
+$('bfile').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; if (f.size > 1.3e6) { $('berr').textContent = 'That file is too large to be a codeplug.'; $('berr').hidden = false; return; } restore(new Uint8Array(await f.arrayBuffer())); };
 const forget = async (question, fn) => {
   if (!confirm(question)) return;
   try { await backups(s => { fn(s); }); } catch { alert('The browser did not delete it.'); }

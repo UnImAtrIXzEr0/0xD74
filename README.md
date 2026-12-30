@@ -518,6 +518,8 @@ silently: wait for the TX indicator before you talk. The display stays lit for t
 > other timeslot, where a DMR radio has to switch its transmitter off (ETSI TS 102 361-1, 10.2.3.1.1). It can block whoever talks
 > there. The timing inside our own slot has only been set against a hotspot. Your own hotspot, as long as nobody else transmits
 > to it, and direct calls between radios are fine. So is listening to a repeater.
+> Texts and positions count too: with a DMR ID set (menu 993) the radio confirms every text to that ID by itself, without PTT. Without
+> an ID it sends no DMR at all, so take the ID out before you listen to a repeater.
 
 For testing, use parrots (DMR 9990 private call, YSF parrot, NXDN TG 10, M17 echo, P25 TG 10) rather than live talkgroups.
 
@@ -647,12 +649,22 @@ or put the card into the computer. Choose the card or drag its icon onto the pag
 the links and choose them.
 
 **What it does to your radio.** It writes through the radio's own PC programming mode. Before writing it saves a backup
-of what it read: the browser keeps the last 10 (button **Backups**, where each can be downloaded or deleted). It writes only the bytes you changed, and only if the radio still holds what was read there.
+of what it read: the browser keeps the last 10 (button **Backups**, where each can be restored, downloaded or deleted). It writes only the bytes you changed, and only if the radio still holds what was read there.
 Channels and the two D-STAR lists must be exactly as read, or nothing is written: read again, and the editor keeps your
-edits. After writing it reads everything back.
+edits, of every kind. If the radio changed the same thing meanwhile, or an edit no longer fits, it says so. After writing it reads everything back.
 
-The repeater and callsign lists are linked lists; the radio empties the repeater list, or erases the callsign list, if
-their links are broken. The editor checks both before every write and refuses to write lists the radio would reject.
+The repeater and callsign lists are linked lists; the radio shows no repeaters, or erases the callsign list, if their
+links run in a loop or out of the list. The editor checks both before every write and refuses to write lists the radio would reject.
+It writes them in an order that keeps them readable after every block. If a write breaks off (cable, battery), at most the
+entry being moved is missing for the time being: with the page still open, read again, and write again to finish. A list that the write
+touched then counts as it is in the page: what you changed in it on the radio since shows up in the list of changes. Otherwise
+restore the backup.
+
+**Restoring a backup.** Read the radio, then choose **Backups** and **Restore**, or **Restore from a file** for a codeplug you
+saved. The differences become changes like your own: look through them, undo what you don't want, and write. Channels,
+groups, lists and settings come back. The editor names what it does not take over, such as a frequency
+out of range or an interval in menu 654. The learned part of the TX trim and everything the editor does not edit stay as they are.
+
 It never writes the calibration, the factory data, Bluetooth pairings or the radio's logs.
 
 Lengths, characters and choices are the firmware's own, read from its editors and run in an emulator.
@@ -665,8 +677,8 @@ repeater or a duplex hotspot ignores a direct call; Pi-Star then logs "non repea
   secret access code, the time zone and group link.
 - The weather channels are shown only. The repeater list has no CSV import or export yet.
 - It opens its own files only, not MCP-D74's `.d74` files, and it writes only changes to what it has just read from the
-  radio. It can't put a whole old backup back yet, so keep a copy of your radio's data made with MCP-D74 or the SD card
-  export too.
+  radio. A restored backup covers what the editor can edit, not the position memories, Bluetooth pairings and the like: keep
+  a copy of your radio's data made with MCP-D74 or the SD card export too.
 - It is tested in Chrome on macOS. Edge, and Linux and Windows, should work.
 
 Everything stays in the page: the codeplug is not sent anywhere. Codeplug files and backups contain your callsign and

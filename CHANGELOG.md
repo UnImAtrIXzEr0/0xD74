@@ -7,6 +7,10 @@ you update: see [Flash](README.md#flash).
 
 This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f4. Not tested on a radio.
 
+### Added
+- **Codeplug editor:** a backup can be put back, from the browser's list or from a file. It becomes a list of changes to look through before
+  writing. Calibration, factory data and pairings are not touched.
+
 ### Fixed
 - **A stray `0xE0` byte on the USB or Bluetooth port** no longer swallows CAT commands while menu 997 is Off.
 - **Installer:** it no longer reports success when the radio did not confirm the last step of a flash.
@@ -55,6 +59,12 @@ This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f4. Not tested on a r
 - **Digipeater:** very long APRS packets overwrote up to 7 bytes of memory when the radio added its own call to the path.
 - **A call that breaks off after a moment** no longer leaves a scrap of speech (up to 60 ms) that was played at the start of the next one.
 - **More stack for the task that handles calls and texts:** counted at the worst case, only about 100 bytes were left.
+- **Codeplug editor:** a change to the pager rubrics (670 to 679) could not be written ("changes ... which the editor does not write").
+- **Codeplug editor:** *Read radio* with unsaved changes kept only those to channels; settings, group names, lists and repeater names were lost
+  without a word. All are kept now, and it names what the radio had changed too and what no longer fits.
+- **Codeplug editor:** a write that broke off could leave a repeater or callsign list cut short on the radio, which the editor then refused to edit.
+  The blocks now go out in an order that keeps both lists whole, and writing again finishes the job. Before writing a changed list the editor
+  reads all of it (it used to look at the changed blocks only).
 
 ## V2.15 (2026-12-27)
 

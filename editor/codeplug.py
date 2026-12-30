@@ -705,7 +705,7 @@ def menu_ranges(m):
     if t == 'aprscall':
         return [(0x1200, 0x1209)]
     if t == 'od74':
-        return [(0x10EC, 0x10EE)] if m['id'] in ('996', '997') else [(a, a + 8)]
+        return [(0x10EC, 0x10EE)] if m['id'] in ('996', '997') else [(a, a + (12 if m['id'] in RUBRIC_IDS else 8))]
     return [(a, a + m['size'])]
 
 
