@@ -40,14 +40,14 @@ pager_addr_test: pager_addr_test.c ../arm/pager_tx.c
 	$(CC) $(CFLAGS) -o $@ pager_addr_test.c
 # CAT / MMDVM splitter of the ARM firmware (mmdvm_com, cut out of src/arm/mmdvm.c): ./mmdvm_com_test
 mmdvm_com.inc: ../arm/mmdvm.c
-	sed -n '/^static int cat_char/,/^}/p; /^static int frame_start/,/^}/p; /^void mmdvm_com/,/^}/p' $< > $@
+	sed -n '/^static int cat_char/,/^}/p; /^static int frame_start/,/^}/p; /^static void cat_byte/,/^}/p; /^void mmdvm_com/,/^}/p' $< > $@
 mmdvm_com_test: mmdvm_com_test.c mmdvm_com.inc
 	$(CC) -O1 -Wall -fsanitize=address,undefined -I. -o $@ $<
 # the end of an MMDVM host call without the host's end, menu 997 changed during one (src/arm/mmdvm.c and src/dsp/hook.c, both
 # sides of the shared block cut out of the sources, against each other): ./hs_end_test
 ARMF := ../arm/mmdvm.c
 hs_arm.inc: $(ARMF)
-	sed -n '/^static uint8_t hs_quiet/p; /^static void term_header/,/^}/p; /^static void term_frame/,/^}/p' $< > $@
+	sed -n '/^#define HS_CALL/p; /^static uint8_t hs_quiet/p; /^static void term_header/,/^}/p; /^static void term_frame/,/^}/p' $< > $@
 	sed -n '/^static void hs_service(const volatile uint8_t \*d);/p; /^#define TERM_QUIET/p; /^uint8_t mmdvm_dsp_stat/p; /^void mmdvm_dsp_req/,/^}/p' $< >> $@
 	sed -n '/^void mmdvm_term_update(uint32_t set)$$/,/^}/p; /^enum { HSS_IDLE/,/^static volatile uint8_t hs_keying/p' $< >> $@
 	sed -n '/^uint32_t hs_cnt\[8\]/,/aborts, silence ends/p; /^static uint8_t hs_pgwait/,/^static int hs_busy/p; /^static void hs_abort/,/^}/p' $< >> $@

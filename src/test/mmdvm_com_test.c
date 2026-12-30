@@ -126,6 +126,15 @@ int main(void)
         }
         runs++; if (bad_) { fails++; printf("FAIL killed mid-frame: %u\n", bad_); } else printf("ok   host killed mid-frame, then CAT; host stalled, frame whole\n");
     }
+    {   /* a stray E0, then a command typed by hand, 2 s between the keys */
+        static const uint8_t t[4] = { 0xE0, 'I', 'D', '\r' };
+        memset(asm_, 0, sizeof asm_); out_n = cat_n = frames_n = 0; out[0] = cat[0] = frames[0] = 0;
+        for (i = 0; i < 4; i++) {
+            struct { uint16_t len; uint8_t port, pad, d[256]; } m;
+            m.len = 1; m.port = 1; m.d[0] = t[i]; dsp_ms += 2000u; mmdvm_com((uint8_t *)&m);
+        }
+        runs++; if (strcmp(out, "ID\r")) { fails++; printf("FAIL typed after a stray: %s\n", out); } else printf("ok   typed slowly after a stray\n");
+    }
     printf("%d runs, %d failed\n", runs, fails);
     return fails != 0;
 }

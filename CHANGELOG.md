@@ -20,7 +20,7 @@ This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f4. Not tested on a r
 - **Dropout after your own digital call:** 15 seconds after it, and at every multiple of that, a digital call being received was
   interrupted for almost half a second.
 - **MMDVM terminal and hotspot mode (997):** when the hotspot program stopped or lost its connection in the middle of a call, band A
-  stayed silent until the radio was restarted. Turning 997 off during a call from the program left the transmitter on until the
+  stayed silent until the program sent another call. Now it receives again after 2 seconds without data. Turning 997 off during a call from the program left the transmitter on until the
   time-out timer, and later calls were ignored.
 - **CAT:** a hotspot program that was stopped in the middle of a message made the radio swallow the next commands.
 - **Digipeater:** very long APRS packets overwrote up to 7 bytes of memory when the radio added its own call to the path.

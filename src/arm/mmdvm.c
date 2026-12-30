@@ -126,6 +126,9 @@ uint8_t mmdvm_term;                             /* terminal mode in effect (menu
 uint8_t mmdvm_hot;                              /* hotspot mode in effect (menu 997 or mmdvm_term_force) */
 uint8_t mmdvm_term_force;                       /* debug/tests: poke 1 (terminal) or 2 (hotspot) to force a mode */
 #define HS ((volatile uint8_t *)0x80001F40u)
+/* a new call: its number [4] and "active" [5] in one store. The DSP must not see the number without the flag, nor the
+   DSP-control task the flag with the old number (the last call's end would clear it) */
+#define HS_CALL(seq) (*(volatile uint16_t *)(HS + 4) = (uint16_t)((uint8_t)(seq) | 0x100u))
 #define HS_MAGIC 0x53484D4Du                   /* "MMHS" */
 #define FIFO_N 256u
 static uint8_t fifo[FIFO_N][12];                 /* MMDVM DSTAR_DATA: 9 AMBE + 3 slow data */
@@ -144,8 +147,7 @@ static void term_header(const uint8_t *h)
     hs_wr = 0; hs_quiet = 0;
     HS[6] = 0; HS[7] = 0;
     *(volatile uint32_t *)HS = HS_MAGIC;
-    HS[5] = 1;                                 /* before the number: the DSP reads both only when that is new */
-    HS[4] = ++hs_seq;
+    HS_CALL(++hs_seq);
 }
 static void term_frame(const uint8_t *p)
 {
@@ -517,6 +519,15 @@ static int frame_start(uint8_t len, uint8_t cmd)
         || (cmd == CMD_P25_HDR && len == 3u + 1u + 99u) || (cmd == CMD_P25_LDU && len == 3u + 1u + 54u);
 }
 
+/* a byte held back from an earlier chunk goes to the CAT line buffer after all */
+static void cat_byte(uint8_t port, uint8_t c)
+{
+    static struct { uint16_t len; uint8_t port, pad, d[4]; } h;
+    h.len = 1; h.port = port; h.d[0] = c;
+    CAT_LINEBUF((uint8_t *)&h);
+    mmdvm_cnt[5]++;
+}
+
 /* A frame comes in one go. The start of one that a host left behind when it was killed must not swallow the CAT commands
    of the next program: after a pause the rest is no longer expected */
 #define FRAME_MS 1000u
@@ -530,7 +541,12 @@ void mmdvm_com(uint8_t *m)
     unsigned port = m[2] & 1u, i, k = 0;
     uint8_t *d = m + 4;
     uint32_t now = DSP_MS;
-    if (asm_[port].n && now - last[port] > FRAME_MS) { asm_[port].n = asm_[port].want = 0; mmdvm_cnt[4]++; }
+    if (asm_[port].n && now - last[port] > FRAME_MS) {
+        if (asm_[port].n == 2 && !asm_[port].want && !mmdvm_term && !mmdvm_hot
+            && asm_[port].buf[1] >= 'A' && asm_[port].buf[1] <= 'Z')
+            cat_byte(m[2], asm_[port].buf[1]);                     /* a stray E0, then a command typed by hand */
+        asm_[port].n = asm_[port].want = 0; mmdvm_cnt[4]++;
+    }
     last[port] = now;
     for (i = 0; i < len; i++) {
         uint8_t c = d[i];
@@ -551,12 +567,7 @@ void mmdvm_com(uint8_t *m)
                 uint8_t held = asm_[port].buf[1];
                 asm_[port].n = 0; mmdvm_cnt[4]++;
                 if (i) d[k++] = held;                              /* E0 or the held byte came in this chunk: room */
-                else {                                             /* both came before it: pass the held byte first */
-                    static struct { uint16_t len; uint8_t port, pad, d[4]; } h;
-                    h.len = 1; h.port = m[2]; h.d[0] = held;
-                    CAT_LINEBUF((uint8_t *)&h);
-                    mmdvm_cnt[5]++;
-                }
+                else cat_byte(m[2], held);                         /* both came before it: pass the held byte first */
                 catlog[catlog_n++ & 511u] = held;
                 i--;                                               /* c again, at a frame boundary (it may be an E0) */
                 continue;
@@ -731,8 +742,7 @@ static void hs_header(const uint8_t *h)
     HS[6] = 0; HS[7] = 0;
     *(volatile uint32_t *)HS = HS_MAGIC;
     hs_state = HSS_REQ;
-    HS[5] = 1;                                  /* before the number, as term_header */
-    HS[4] = ++hs_seq;                           /* the DSP polls (0x61) at once: hs_service keys up */
+    HS_CALL(++hs_seq);                          /* the DSP polls (0x61) at once: hs_service keys up */
 }
 
 /* task 0xF, every DSP poll of a hotspot call (~20 ms) */
