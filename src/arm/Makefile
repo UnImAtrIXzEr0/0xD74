@@ -9,7 +9,7 @@ VERSION ?= V2.15-f5
 VERSION_HEX := $(shell printf '%-15.15s' '$(VERSION)' | od -An -tx1 | tr -d ' \n')
 
 # power-on logo: full screen 240x180 (logo.c + tools/boot_logo.py --full). LOGO is boot_logo.py's source
-# option: default boot_logo.png (0xD74, 480x360 -> 240x180); LOGO="--image /path/logo.png" (240x180) or
+# option: default boot_logo.png (240x180, as shown); LOGO="--image /path/logo.png" (240x180) or
 # LOGO="--text N0CALL" to override; LOGO= keeps the stock KENWOOD logo
 LOGO ?= --image boot_logo.png
 LOGO_BIN ?= ../../build/logo_full.raw

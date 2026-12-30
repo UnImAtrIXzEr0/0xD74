@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="src/arm/boot_logo.png" alt="0xD74 power-on logo" width="480">
+  <img src="src/arm/boot_logo.png" alt="Power-on logo: Kenwouldn't. So we did." width="240">
 </p>
 
 <h1 align="center">0xD74</h1>
@@ -892,7 +892,7 @@ programming mode, with a power-cycle in between. The order doesn't matter.
    ```sh
    make flash-arm PORT=/dev/cu.usbmodemXXXX
    ```
-4. Turn the radio off, then **on normally**. You should see the 0xD74 power-on logo, and
+4. Turn the radio off, then **on normally**. You should see the power-on logo (*Kenwouldn't. So we did.*), and
    **Menu → Configuration → System → 991 Version** should show **V2.15-f5**.
 
 Notes:
@@ -987,4 +987,5 @@ Copyright (C) 2026 cspencer49519 and the contributors of OpenD74 (https://github
 GPL-2.0-or-later), on which 0xD74 is based.<br>
 Copyright (C) 2026 jcmerg and the contributors of 0xD74.
 
-The power-on logo artwork (`src/arm/boot_logo.png`, set in Source Code Pro, SIL Open Font License) is part of 0xD74.
+The power-on logo artwork (`src/arm/boot_logo.png`, set in Fraunces, SIL Open Font License) belongs to this fork. It replaces
+0xD74's own logo (`docs/logo.svg`, set in Source Code Pro, SIL Open Font License).

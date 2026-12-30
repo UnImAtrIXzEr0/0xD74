@@ -12,6 +12,7 @@ This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f5. Not tested on a r
   writing. Calibration, factory data and pairings are not touched.
 
 ### Changed
+- **Power-on logo:** *Kenwouldn't. So we did.*, dark on cream, in place of the `0xD74` lettering.
 - **DMR:** the README now warns against transmitting on a shared two-slot repeater: the carrier stays on during the other timeslot, as it
   did before.
 
