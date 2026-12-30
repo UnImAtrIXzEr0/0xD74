@@ -20,8 +20,10 @@ import thd74flash as tf                                                 # noqa: 
 
 class Radio:
     """state off/normal/prog; plan = what the user does each time the program waits for the radio to change."""
-    def __init__(self, plan, state="normal", ident="TH-D74", fv="1.11", lose=0, cut=None, marker=True, deny=0, why=""):
+    def __init__(self, plan, state="normal", ident="TH-D74", fv="1.11", lose=0, cut=None, marker=True, deny=0, why="", boots=99):
         self.deny, self.why = deny, why         # each new port refuses to open for this many seconds, with this error
+        self.boots = boots                      # with boots=n only at the n-th start of the radio (1: as it is found)
+        self.nboot = 0
         self.plan, self.state, self.ident, self.fv, self.lose, self.cut = list(plan), state, ident, fv, lose, cut
         self.marker = marker
         self.flash = bytearray(b"\xff" * 0x1000000)
@@ -31,6 +33,10 @@ class Radio:
         self.state, self.key, self.hello, self.session, self.buf, self.out = state, 0, False, False, b"", b""
         self.seg = (0, 0)
         self.since = install.time.monotonic()
+        self.nboot += 1
+
+    def refuses(self):
+        return self.deny if self.boots in (99, self.nboot) else 0
 
     def write(self, d):
         if self.state == "normal":
@@ -108,7 +114,7 @@ class Port:
     def __init__(self, port, *a, **k):
         if R.state == "off":
             raise serial.SerialException("no such port")
-        if install.time.monotonic() - R.since < R.deny:
+        if install.time.monotonic() - R.since < R.refuses():
             raise serial.SerialException(R.why)
 
     def write(self, d): R.write(d)
@@ -134,7 +140,7 @@ class Clock:
 
     def sleep(self, s):
         self.now += s
-        if self.now - R.since < R.deny:     # the user does not act while the port is refused
+        if self.now - R.since < R.refuses():     # the user does not act while the port is refused
             return
         self.idle += 1
         if self.idle % 12 == 0 and R.plan:
@@ -145,7 +151,7 @@ class Clock:
             raise AssertionError("waits forever")
 
 
-def run(name, expect, answers=("yes",), argv=(), **k):
+def run(name, expect, answers=("yes",), argv=(), once="", **k):
     global R
     clock = Clock()
     install.time = tf.time = clock
@@ -161,7 +167,7 @@ def run(name, expect, answers=("yes",), argv=(), **k):
         except install.Stop as e:
             end = str(e)
     text = out.getvalue() + end
-    ok = all(e in text for e in expect)
+    ok = all(e in text for e in expect) and (not once or text.count(once) == 1)
     img = {"DATA_00E0": bytes(R.flash[0xE00000:0xF00000]), "FIRMWARE": bytes(R.flash[0x200000:0x480000])}
     if end == "finished":
         want = WANT["stock" if "--stock" in argv else "new"]
@@ -205,6 +211,8 @@ res = [
     run("another model", ["not a TH-D74"], plan=[], ident="TH-D75"),
     run("the port may not be opened at first", DONE, plan=GOOD, deny=3, why=DENIED),
     run("the port is busy at first", DONE, plan=GOOD, deny=3, why=BUSY),
+    run("part 2: the port stays busy, then Enter: part 1 is not written again", ["go on with part 2"] + DONE,
+        plan=GOOD[:4] + GOOD[2:], deny=20, why=BUSY, boots=5, answers=("yes", ""), once="Part 1 of 2 is installed"),
     run("no permission at all", ["You may not use sim"] if sys.platform.startswith("linux") else ["Another program"], plan=[],
         deny=1e9, why=DENIED),
     run("another program keeps the port", ["Another program is using"], plan=[], deny=1e9, why=BUSY),

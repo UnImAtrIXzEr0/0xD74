@@ -20,6 +20,8 @@ This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f5. Not tested on a r
 - **Installer:** it no longer reports success when the radio did not confirm the last step of a flash.
 - **Installer on Linux:** it no longer stops with "You may not use /dev/ttyACM..." when the radio changes to programming mode and the
   system has not released the new port yet. It tries again for 6 seconds.
+- **Installer:** if the port cannot be used before part 2, it waits for you and goes on with part 2. It used to stop, and part 1 had to be
+  written again.
 - **M17:** joining a call in progress, or getting back into it after a fade, could fail to the end of the call when the sender changes its
   extra data (position, text) all the time.
 - **M17:** encrypted calls and data are no longer played as noise. The display shows `M17 ENC` or `M17 DATA`.

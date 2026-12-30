@@ -778,6 +778,7 @@ tells you when to press what, and installs both parts. It takes about 3 minutes.
 - **Try it without touching the radio:** `python3 install.py --check`
 - The first run may download `pyserial`, Python's serial port library, into `.venv` in this folder.
 - On Linux your user must be in the group that owns the port (`dialout` on Debian and Ubuntu), and `python3-venv` must be installed.
+  Stop the modem manager for the installation (`sudo systemctl stop ModemManager`): it looks at every new port for some seconds.
 - The radio must be on V1.11 (or any OpenD74 or 0xD74 version). The installer checks this.
 - Tested on a TH-D74E (and a TH-D74A for the OpenD74 base) from macOS, Linux and Windows (`py build.py`, `py install.py`). `--stock` on a real radio is untested.
 

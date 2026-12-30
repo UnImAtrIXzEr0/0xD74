@@ -268,7 +268,12 @@ def install(files, images, ready):
             if ready:
                 port, ready = find_port(), False
             else:
-                port = wait_programming(restart)
+                try:
+                    port = wait_programming(restart)
+                except Stop as e:           # the port: no reason to leave, and to write part 1 again next time
+                    ask(f"\n{e}\nThen press Enter to go on with part {n} (Ctrl+C ends the program). ")
+                    restart = True
+                    continue
             restart = True
             print("Installing. Do not turn the radio off or unplug it.", flush=True)
             try:
