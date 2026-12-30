@@ -1,6 +1,7 @@
 /* Host test for m17_tx / m17_rx: an M17 voice call rendered to 48 kHz baseband and received by
  * dmr_rx (front end) + m17_rx: LSF callsigns, stream frames, Codec2 payload bytes compared with what was sent.
- *   m17_tx_test [-n noise_rms] [-i] [-late seconds] [-z seconds] [baseband.wav] */
+ *   m17_tx_test [-n noise_rms] [-i] [-late seconds] [-meta] [-z seconds] [baseband.wav]
+ *   -meta: the sender changes META with every superframe, as position or text in it does */
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -78,14 +79,16 @@ int main(int argc, char **argv)
     int16_t b[24];
     int blocks = 0, stopped = 0, fails = 0, ai = 1;
     double late = 0, zs = 0;
+    int meta = 0;
     while (ai < argc && argv[ai][0] == '-') {
         if (!strcmp(argv[ai], "-n") && ai + 1 < argc) { noise_rms = atof(argv[ai + 1]); ai += 2; }
         else if (!strcmp(argv[ai], "-late") && ai + 1 < argc) { late = atof(argv[ai + 1]); ai += 2; }
         else if (!strcmp(argv[ai], "-z") && ai + 1 < argc) { zs = atof(argv[ai + 1]); ai += 2; }
         else if (!strcmp(argv[ai], "-i")) { invert = 1; ai++; }
+        else if (!strcmp(argv[ai], "-meta")) { meta = 1; ai++; }
         else if (!strcmp(argv[ai], "-1")) { one_stage = 1; ai++; }
         else if (!strcmp(argv[ai], "-c2") && ai + 1 < argc) { c2f = fopen(argv[ai + 1], "rb"); ai += 2; }
-        else { fprintf(stderr, "usage: m17_tx_test [-n noise] [-i] [-late s] [-z s] [baseband.wav]\n"); return 2; }
+        else { fprintf(stderr, "usage: m17_tx_test [-n noise] [-i] [-late s] [-meta] [-z s] [baseband.wav]\n"); return 2; }
     }
     dmr_rx_init(&fe, 0, 0, 0); fe.dmr_off = 0;
     ysf_rx_init(&ys, &fe, 0, 0, 0);
@@ -109,6 +112,10 @@ int main(int argc, char **argv)
     m17_tx_start(&tx);
     for (;;) {
         if (!stopped && ns >= NV) { m17_tx_stop(&tx); stopped = 1; }
+        if (meta && tx.phase == M17_TX_STREAM && tx.si >= M17_SYMS && tx.fn && tx.fn % 6 == 0) {
+            tx.lsf.meta[0] = (uint8_t)(tx.fn / 6); tx.lsf.meta[3] ^= 0x5A; tx.lsf.meta[12] = (uint8_t)(tx.fn / 6);
+            m17_lsf_set_crc(&tx.lsf);
+        }
         m17_tx_render(&tx, b, 24);
         if (na + 24 <= sizeof all / 2) { memcpy(all + na, b, sizeof b); na += 24; }
         rx_on = blocks * 24 / 48000.0 >= late;

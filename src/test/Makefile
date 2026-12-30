@@ -153,7 +153,7 @@ m17_ref_check: m17_ref_check.c ../m17_tx.c ../m17.c ../k5.c ../golay24.c
 	$(CC) $(CFLAGS) -DHOST -I$(LM17) -o $@ $^ $(LM17)/m17.c $(wildcard $(LM17)/payload/*.c $(LM17)/encode/*.c \
 	    $(LM17)/math/*.c $(LM17)/phy/*.c $(LM17)/decode/*.c) -lm
 # M17 TX encoder/modulator round trip through dmr_rx (+ YSF sharing the front end) + m17_rx:
-#   ./m17_tx_test [-n noise] [-i] [-late s] [-z s] [baseband.wav]
+#   ./m17_tx_test [-n noise] [-i] [-late s] [-meta] [-z s] [baseband.wav]
 m17_tx_test: m17_tx_test.c ../m17_tx.c ../m17_rx.c ../m17.c ../k5.c ../dmr_rx.c ../ysf_rx.c ../golay24.c ../vocoder/imbe.c ../vocoder/imbe_tab.c xombe_host.o
 	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
 # Codec2 3200 (vendored subset src/codec2, LGPL-2.1): reference round trip with host libm

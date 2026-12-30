@@ -177,8 +177,10 @@ M17_COLD static void service_frame(m17_rx_t *m)
         m->lich_mask |= 1 << cnt;
         if (m->lich_mask == 0x3F && !m->in_call) {
             m17_lsf_t *l = (m17_lsf_t *)m->lich_buf;
-            if (m17_lsf_crc_ok(l)) { m->lsf = *l; m->pol = m->fg > 0 ? -1 : 1; set_call(m, 1); }
-            m->lich_mask = 0;
+            /* a bad CRC keeps the chunks: the next one replaces its old version, so the last six are tried at every
+               frame. Emptied, the buffer filled at the same phase each time, and with META changing every superframe
+               (position, text) every try mixed two LSFs: silence until the end of the call */
+            if (m17_lsf_crc_ok(l)) { m->lsf = *l; m->pol = m->fg > 0 ? -1 : 1; set_call(m, 1); m->lich_mask = 0; }
         }
         if (!m->in_call && errs > 2) { m->stage = 0; m->n_drop++; return; }   /* random words pass 4 Golay checks
                                                                                 ~9% of the time: no Viterbi/polarity */
