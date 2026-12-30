@@ -143,18 +143,29 @@ def find_port():
     return ports[0] if ports else None
 
 
+# Each time the radio starts, its port is new: Linux shows it a moment before the user may open it (udev sets the group), and
+# a modem manager may look at it first. So a refusal only counts after this many seconds.
+PORT_WAIT = 6
+
+
 def talk(port, *commands):
     """Replies of a normally running radio; None = silent (programming mode, or still starting)."""
     import serial
-    try:
-        s = serial.Serial(port, 9600, timeout=0.7, write_timeout=2)
-    except (OSError, serial.SerialException) as e:
-        if not find_port():
-            return None
-        if "ermission" in str(e) and sys.platform.startswith("linux"):
-            raise Stop(f"You may not use {port}. Run  sudo usermod -aG dialout $USER  then log out and in again.")
-        raise Stop("Another program is using the radio. Close it (codeplug editor, terminal, hotspot program) "
-                   "and try again.")
+    end = time.monotonic() + PORT_WAIT
+    while True:
+        try:
+            s = serial.Serial(port, 9600, timeout=0.7, write_timeout=2)
+            break
+        except (OSError, serial.SerialException) as e:
+            if find_port() != port:
+                return None
+            if time.monotonic() < end:
+                time.sleep(0.2)
+                continue
+            if "ermission" in str(e) and sys.platform.startswith("linux"):
+                raise Stop(f"You may not use {port}. Run  sudo usermod -aG dialout $USER  then log out and in again.")
+            raise Stop("Another program is using the radio. Close it (codeplug editor, terminal, hotspot program) "
+                       "and try again.")
     try:
         s.reset_input_buffer()
         out = []

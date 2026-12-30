@@ -18,6 +18,8 @@ This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f5. Not tested on a r
 ### Fixed
 - **A stray `0xE0` byte on the USB or Bluetooth port** no longer swallows CAT commands while menu 997 is Off.
 - **Installer:** it no longer reports success when the radio did not confirm the last step of a flash.
+- **Installer on Linux:** it no longer stops with "You may not use /dev/ttyACM..." when the radio changes to programming mode and the
+  system has not released the new port yet. It tries again for 6 seconds.
 - **M17:** joining a call in progress, or getting back into it after a fade, could fail to the end of the call when the sender changes its
   extra data (position, text) all the time.
 - **M17:** encrypted calls and data are no longer played as noise. The display shows `M17 ENC` or `M17 DATA`.

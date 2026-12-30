@@ -20,7 +20,8 @@ import thd74flash as tf                                                 # noqa: 
 
 class Radio:
     """state off/normal/prog; plan = what the user does each time the program waits for the radio to change."""
-    def __init__(self, plan, state="normal", ident="TH-D74", fv="1.11", lose=0, cut=None, marker=True):
+    def __init__(self, plan, state="normal", ident="TH-D74", fv="1.11", lose=0, cut=None, marker=True, deny=0, why=""):
+        self.deny, self.why = deny, why         # each new port refuses to open for this many seconds, with this error
         self.plan, self.state, self.ident, self.fv, self.lose, self.cut = list(plan), state, ident, fv, lose, cut
         self.marker = marker
         self.flash = bytearray(b"\xff" * 0x1000000)
@@ -29,6 +30,7 @@ class Radio:
     def boot(self, state):
         self.state, self.key, self.hello, self.session, self.buf, self.out = state, 0, False, False, b"", b""
         self.seg = (0, 0)
+        self.since = install.time.monotonic()
 
     def write(self, d):
         if self.state == "normal":
@@ -106,6 +108,8 @@ class Port:
     def __init__(self, port, *a, **k):
         if R.state == "off":
             raise serial.SerialException("no such port")
+        if install.time.monotonic() - R.since < R.deny:
+            raise serial.SerialException(R.why)
 
     def write(self, d): R.write(d)
     def reset_input_buffer(self): R.out = b""
@@ -130,6 +134,8 @@ class Clock:
 
     def sleep(self, s):
         self.now += s
+        if self.now - R.since < R.deny:     # the user does not act while the port is refused
+            return
         self.idle += 1
         if self.idle % 12 == 0 and R.plan:
             step = R.plan.pop(0)
@@ -141,9 +147,9 @@ class Clock:
 
 def run(name, expect, answers=("yes",), argv=(), **k):
     global R
-    R = Radio(**k)
     clock = Clock()
     install.time = tf.time = clock
+    R = Radio(**k)
     a = list(answers)
     builtins.input = lambda t="": (print(t), a.pop(0))[1]
     out = io.StringIO()
@@ -180,6 +186,8 @@ serial.Serial = Port
 list_ports.comports = lambda: [] if R.state == "off" else [Info]
 GOOD = ["off", "prog", "off", "prog", "off", "normal"]
 DONE = ["running 0xD74 " + od74patch.read(install.PATCH)[0]["version"]]
+DENIED = "[Errno 13] could not open port sim: [Errno 13] Permission denied: 'sim'"
+BUSY = "[Errno 16] could not open port sim: [Errno 16] Device or resource busy: 'sim'"
 res = [
     run("normal install", DONE, plan=GOOD),
     run("radio connected later", DONE, plan=["normal"] + GOOD, state="off"),
@@ -195,6 +203,11 @@ res = [
     run("back to stock", ["Kenwood's firmware again"], plan=GOOD, argv=["--stock"]),
     run("older firmware", ["runs firmware 1.10"], plan=[], fv="1.10"),
     run("another model", ["not a TH-D74"], plan=[], ident="TH-D75"),
+    run("the port may not be opened at first", DONE, plan=GOOD, deny=3, why=DENIED),
+    run("the port is busy at first", DONE, plan=GOOD, deny=3, why=BUSY),
+    run("no permission at all", ["You may not use sim"] if sys.platform.startswith("linux") else ["Another program"], plan=[],
+        deny=1e9, why=DENIED),
+    run("another program keeps the port", ["Another program is using"], plan=[], deny=1e9, why=BUSY),
     run("user says no", ["Nothing was changed"], plan=[], answers=("no",)),
 ]
 sys.exit(0 if all(res) else 1)
