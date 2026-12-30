@@ -5,7 +5,8 @@ you update: see [Flash](README.md#flash).
 
 ## Unreleased
 
-This fork of 0xD74 is now called **Kenwouldn't** (UnImAtrIXzEr0/kenwouldnt) and shows its version as V2.15-f5. Not tested on a radio.
+This fork of 0xD74 is now called **Kenwouldn't** (UnImAtrIXzEr0/kenwouldnt) and shows its version as V2.15-f5. What was tested on a radio and what was not:
+see [README](README.md#what-has-been-tested).
 
 ### Added
 - **Codeplug editor:** a backup can be put back, from the browser's list or from a file. It becomes a list of changes to look through before
@@ -15,6 +16,8 @@ This fork of 0xD74 is now called **Kenwouldn't** (UnImAtrIXzEr0/kenwouldnt) and 
 - **New name: Kenwouldn't** in the installer, the build script, the codeplug editor and the README. File names, the folder
   `/KENWOOD/TH-D74/0XD74/` on the microSD and the hotspot identification stay as they were.
 - **Power-on logo:** *Kenwouldn't. So we did.*, dark on cream, in place of the `0xD74` lettering.
+- **Codeplug editor:** new colours, heading and icon to match. Warnings are now red, confirmations green.
+- **README:** what this fork changed, what was tested by whom, credits, and new pictures of the editor.
 - **DMR:** the README now warns against transmitting on a shared two-slot repeater: the carrier stays on during the other timeslot, as it
   did before.
 
