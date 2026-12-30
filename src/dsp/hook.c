@@ -2449,8 +2449,9 @@ static ysf_tx_t ytx DDRBSS;
 #define TX_NXDN_NTERM 2
 #endif
 #ifndef TX_NXDN_DEV
-#define TX_NXDN_DEV (1050.0f / 1944.0f * 1050.0f / 1150.0f)   /* NXDN48 outer +-1050 Hz (inner +-350) vs DMR +-1944 Hz;
-                                          HackRF: the plain ratio gave 1150 Hz on air (2026-12-11) */
+#define TX_NXDN_DEV (1050.0f / 1944.0f / 1.14f)   /* NXDN48 outer +-1050 Hz (inner +-350) vs DMR +-1944 Hz. 1.14: with half
+                                          of the sinc (nxdn_shape.h) a receiver reads this much more than the steady level,
+                                          the specification's as well as a plain FM one (computed, src/test/shape_test.py) */
 #endif
 static nxdn_tx_t ntx DDRBSS;
 
@@ -3512,11 +3513,18 @@ COLD static void tx_voice(void *ctx, char d[49])
 COLD static void tx_imbe(void *ctx, char d[88]) { int i; (void)ctx; for (i = 0; i < 88; i++) d[i] = imbe_null[i]; }
 #endif
 
-/* DV mode: amplitude = factor x measured peak of the stock D-STAR GMSK output (+-1200 Hz nominal;
-   DMR outer symbol = +-1944 Hz = 1.62x). The stock generator keeps running underneath. */
+/* DV mode: amplitude = factor x peak of the stock D-STAR GMSK output (+-1200 Hz; a radio with stock V1.11 measured 1200 to
+   1203 Hz on all four power levels, 2026-12-30); DMR outer symbol = +-1944 Hz = 1.62x. The stock generator keeps running
+   underneath. */
 #ifndef TX_DV_K
-#define TX_DV_K 1.68f, 1.68f, 1.68f, 1.68f, 1.9f, 1.9f, 1.9f, 1.9f
+#define TX_DV_K 1.62f, 1.62f, 1.62f, 1.62f, 1.62f, 1.62f, 1.62f, 1.62f
 #endif
+/* The peak itself is always the same: +-8192, a filter with sum 32767 and a gain of 9812 / 32768, all three constants in the
+   stock image (no adjustment, band or menu: those come after our output). Measured during the call it is too low at first:
+   the preamble's 1010... reaches 0.88 of it, and it lasts longer (132 ms) than TX_PRE_BLOCKS. A level outside the two is
+   not this generator's: then the measured peak counts, as before */
+#define TX_DV_PEAK 2453u
+#define TX_REF(p) ((p) >= TX_DV_PEAK * 85u / 100u && (p) <= TX_DV_PEAK * 102u / 100u ? TX_DV_PEAK : (p))
 /* DC added to the DMR baseband (x stock D-STAR peak): shifts the carrier to cancel the radio-to-hotspot
    frequency offset (hotspot debug fit 2026-11-25: about -550 Hz, ~0.47 x D-STAR peak) */
 #ifndef TX_DV_DC
@@ -3541,7 +3549,7 @@ static const float m17_sw_dc[8]  = { M17_SW_DC };
 #endif
 static const float tx_dv_dc[8] = { TX_DV_DC };
 
-#define TX_PRE_BLOCKS 200                 /* 100 ms of stock D-STAR first: measure its peak */
+#define TX_PRE_BLOCKS 200                 /* 100 ms of stock D-STAR first (it was: to measure its peak) */
 #ifdef TX_MEASURE
 /* measurement: odd settings keep stock D-STAR on air for 2 s first (key-up transient vs DMR start);
    DC staircase in symbol units (1 = amp/3 = 648 Hz nominal), 4 wake bursts (240 ms) per step,
@@ -4721,7 +4729,7 @@ COLD static void tx_common(int16_t *out, int dv)
             while ((int32_t)(now - own_ts2_tsc) > (int32_t)(TSC_PER_60MS * 16u)) own_ts2_tsc += TSC_PER_60MS * 16u;
             own_end_ms = clk_ms;
         }
-        dtx.amp = tx_dv_k[tx_setting] * (float)tx_peak;
+        dtx.amp = tx_dv_k[tx_setting] * (float)TX_REF(tx_peak);
         ytx.amp = dtx.amp * TX_YSF_DEV;
         ntx.amp = dtx.amp * TX_NXDN_DEV;
         mtx.amp = dtx.amp * TX_M17_DEV;
@@ -4820,7 +4828,7 @@ COLD static void tx_common(int16_t *out, int dv)
 #ifdef TX_MEAS_STAIR
         tx_dc = (int)(tx_meas_dc[((dtx.count > 0 ? dtx.count - 1 : 0) / 4) % 6] * dtx.amp * (1.0f / 3.0f));
 #else
-        tx_dc = (int)(tx_dv_dc[tx_setting] * (float)tx_peak);
+        tx_dc = (int)(tx_dv_dc[tx_setting] * (float)TX_REF(tx_peak));
 #endif
 #ifdef M17_SWEEP
         if (tx_kind == 4) tx_dc = (int)(m17_sw_dc[tx_setting & 7] * (float)tx_peak);
