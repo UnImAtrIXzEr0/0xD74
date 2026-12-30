@@ -804,7 +804,9 @@ void dmr_rx_process(dmr_rx_t *rx, const int16_t *x, int n)
         for (i = 0; i < DMR_MAXPEND; i++) {
             dmr_pend_t *p = &rx->pend[i];
             int32_t late = (int32_t)(rx->t - p->due);
-            if (p->used && late > PEND_LATE) p->used = 0;     /* decoding was off (an M17 call on the other band): no old LC, no noise */
+            /* decoding was off (an M17 call on the other band): no old LC, no noise. Burst A's sync, 540 later, still has the
+               levels for B..F: only its second step is dropped */
+            if (p->used && late > (p->burst || p->st ? PEND_LATE : PEND_LATE + 540)) p->used = 0;
             if (p->used && late >= 0 &&
                 (best < 0 || p->st > rx->pend[best].st || (p->st == rx->pend[best].st && (p->burst < rx->pend[best].burst ||
                  (p->burst == rx->pend[best].burst && (int32_t)(p->due - rx->pend[best].due) < 0)))))
