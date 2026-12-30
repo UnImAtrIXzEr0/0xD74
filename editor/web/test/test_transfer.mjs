@@ -364,7 +364,7 @@ test('the radio changed a list after a write that broke off', async () => {
   for (let at = 1; at <= total; at++) for (const [name, op] of Object.entries(ops)) {
     const b = start(), what = `cut before ${at}, ${name}`; b.next = { kind: 'cable before', at }; await b.go('/api/write');
     b.mem = op(radio(b.mem)); const j = await b.go('/api/read', { keep: true }), got = calls(b.st.img); cp.check(b.st.img);
-    assert.ok(!j.warn && !/yours replaces/.test(j.note), what + j.note);
+    assert.ok(!/yours replaces|Not taken over/.test(j.note) && !!j.warn === /callsign list changed on the radio after/.test(j.note), what + j.note);
     if (name === 'move') assert.equal(got[0], 'REF002AL', what);
     assert.ok(got.includes('REF077AL') === (name === 'add') && got.includes('REF099AL') === (name === 'rename') && got.includes('REF010AL') === (name !== 'delete'), what + got);
     assert.ok(cp.callsign(b.st.img, 7).name === 'seven' && got.includes('DCS001AL') && !got.includes('REF005AL'), what + got);
@@ -375,9 +375,38 @@ test('the radio changed a list after a write that broke off', async () => {
   }
 });
 
+test('moves that break off, whatever the radio does with what is not linked in', () => {
+  const img = cp.set_repeater(radioImage(), null, { ...cp.repeater(radioImage(), 3), freq: '439.4' });                 // with a repeater that is there twice
+  // power-on: nothing in the memory changes; the links back are made anew; or what is not linked in is freed as well
+  const power = (mem, how) => {
+    const out = Uint8Array.from(mem);
+    if (how) for (const kind of ['csl', 'rpt']) {
+      const o = boot(mem, kind), [addr, n, size, , used, free] = cp.KINDS[kind];
+      if (how === 2) for (let i = 0; i < n; i++) if (!o.includes(i) && used(out.subarray(addr(i), addr(i) + size))) out.set(free, addr(i));
+      cp._relink(out, kind, o);
+    }
+    return out;
+  };
+  for (const kind of ['csl', 'rpt']) for (const [i, d] of [[13, -1], [13, -9], [0, 1], [0, 9], [6, 3], [12, 1]]) {
+    const want = cp.list_move(img, kind, i, d), cut = { base: img, img: want };
+    for (const mem of states(img, want)) for (const how of [0, 1, 2]) {
+      const cur = power(mem, how), undo = carry(want, img, cur, { cut }), redo = carry(img, want, undo.img), what = `${kind} ${i} ${d} ${how}`;
+      assert.deepEqual([undo.unsure, undo.lost, undo.over, redo.lost, redo.over], [[], [], [], [], []], what);
+      assert.deepEqual([cp.chain(undo.img, kind), cp.chain(redo.img, kind)], [cp.chain(img, kind), cp.chain(want, kind)], what);
+    }
+  }
+});
+
+test('an entry added in the middle stays there, and a copy is added', () => {
+  const img = radioImage(), theirs = cp.set_repeater(cp.set_callsign(img, 9, { name: 'theirs', call: 'REF099AL', comment: '' }), 9, { ...cp.repeater(img, 9), freq: '439.4', name: 'theirs' });
+  const added = cp.set_callsign(img, null, { name: 'x', call: 'DCS001AL', comment: '' }), mine = cp.list_move(added, 'csl', 14, -6);
+  let c = carry(img, mine, theirs); assert.deepEqual(c.lost, []); assert.deepEqual(cp.chain(c.img, 'csl'), cp.chain(mine, 'csl'));
+  c = carry(img, cp.set_repeater(img, null, { ...cp.repeater(img, 3), freq: '439.4' }), theirs); assert.deepEqual(c.lost, []); assert.equal(cp.chain(c.img, 'rpt').length, 15);
+});
+
 test('only an entry added, and the radio adds one in the same place', () => {
   const img = radioImage(), want = cp.set_callsign(img, null, { name: 'x', call: 'DCS001AL', comment: '' }), cut = { base: img, img: want };
-  const theirs = csl(img, 77), undo = carry(want, img, theirs, { cut }); assert.deepEqual([undo.lost, undo.over], [[], []]); assert.ok(eq(undo.img, theirs));
+  const theirs = csl(img, 77), undo = carry(want, img, theirs, { cut }); assert.deepEqual([undo.lost, undo.over, undo.unsure], [[], [], ['callsign list']]); assert.ok(eq(undo.img, theirs));
 });
 
 test('a list that was broken before a write that broke off', async () => {

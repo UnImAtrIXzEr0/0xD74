@@ -4,7 +4,7 @@
 <!-- Made by make_single.mjs from index.html and the modules next to it: do not edit here. -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-zrzrTKnVSL41kHaC3/GL4iPl6+FMnesG9QwCuYXqO6c='; style-src 'unsafe-inline'; img-src data:; connect-src https://api.brandmeister.network; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-QqBoi6ceYzFiZMp7CiWtmqg04kNHgelJq08fU1tV3g4='; style-src 'unsafe-inline'; img-src data:; connect-src https://api.brandmeister.network; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>0xD74 codeplug</title>
 <style>
@@ -1896,14 +1896,14 @@ function sound(img, n) {
   return !c || (ok(c.freq) && ok(c.tx) && (n >= cp.CHANNELS || img[f + 2] < cp.GROUPS) && c.step !== '?' && /^[ -~]*$/.test(c.name));
 }
 
-/** the edits that led from base to mine, put on top of cur. Returns {img, over, lost}: over names what cur had changed
+/** the edits that led from base to mine, put on top of cur. Returns {img, over, lost, unsure}: over names what cur had changed
  * too (the edit replaces it), lost what could not be carried over. cut: {base, img} of a write that broke off before cur was
  * read, and base and mine are its two ends. check: mine is a file from elsewhere, so its data must keep the editor's rules (restore: carry(radio,
  * backup, radio)); what only differs in bytes nobody sees stays as it is.
  * Only what the editor can edit is touched: never calibration, factory data, pairings, logs, or bits of a setting's
  * bytes that are not the setting's. */
 function carry(base, mine, cur, { cut = null, check = false } = {}) {
-  const over = [], lost = [];
+  const over = [], lost = [], unsure = [];
   let img = Uint8Array.from(cur);
   const same = (a, b, ranges) => ranges.every(([p, k]) => cp.sameBytes(a, b, p, p, k));
   const bytes = (ranges, label) => {
@@ -1972,32 +1972,52 @@ function carry(base, mine, cur, { cut = null, check = false } = {}) {
       });
     }
   }
-  for (const kind of Object.keys(cp.KINDS)) img = carry_list(base, mine, cur, img, kind, lost, over, cut, check);
-  return { img, over, lost };
+  for (const kind of Object.keys(cp.KINDS)) img = carry_list(base, mine, cur, img, kind, lost, over, unsure, cut, check);
+  return { img, over, lost, unsure };
 }
 
-/** the state of the list kind, among those the write from cut.base to cut.img goes through, that cur is closest to */
+/** whether the radio shows the same list for both: the same entries in the same order. What it does in its memory with
+ * entries that are not linked in, and with the links back, does not count. */
+function same_walk(a, b, kind) {
+  const [addr, n, size, ht] = cp.KINDS[kind];
+  let i = u16(a, ht), j = u16(b, ht);
+  for (let k = 0; k <= n; k++) {
+    if (i !== j) return false;
+    if (i >= n) return true;
+    if (!cp.sameBytes(a, b, addr(i), addr(i), size - 4)) return false;
+    i = u16(a, addr(i) + size - 2); j = u16(b, addr(j) + size - 2);
+  }
+  return true;                                                  // the same loop
+}
+
+/** where the write from cut.base to cut.img stopped, as cur's list kind has it: [the list then, sure]. sure: cur has just
+ * that list. Otherwise it was changed on the radio since, and this is the state it is closest to. */
 function stopped(cut, cur, kind) {
   const [addr, n, size, ht] = cp.KINDS[kind], work = Uint8Array.from(cut.base), all = steps(cut.base, cut.img);
+  if (same_walk(work, cur, kind)) return [work, true];
   // counted in entries and links, not bytes: a changed name says as much as a new entry
   const differ = (a, k) => cp.sameBytes(work, cur, a, a, k) ? 0 : 1;
   const off = i => i < 0 ? differ(ht, 2) + differ(ht + 2, 2) : differ(addr(i), size - 4) + differ(addr(i) + size - 4, 2) + differ(addr(i) + size - 2, 2);
   const far = Array.from({ length: n + 1 }, (_, i) => off(i - 1));                // [0]: head and tail
   const there = new Map([[blockOf(ht), [-1]]]);                                    // the entries in each block
   for (let i = 0; i < n; i++) { const b = blockOf(addr(i)); if (there.has(b)) there.get(b).push(i); else there.set(b, [i]); }
+  const old = new Map();                                        // block: what it has held so far
   let sum = far.reduce((a, b) => a + b, 0), best = sum, at = 0;
-  all.forEach(([b, d], k) => {
-    work.set(d, b);
+  for (const [k, [b, d]] of all.entries()) {
+    const seen = old.get(b) || [work.slice(b, b + 256)], now = cur.subarray(b, b + 256);
+    const proof = cp.sameBytes(now, d, 0, 0, 256) && !seen.some(x => cp.sameBytes(now, x, 0, 0, 256));     // this block was stored, so all before it were
+    old.set(b, [...seen, d]); work.set(d, b);
+    if (there.has(b) && same_walk(work, cur, kind)) return [work, true];
     for (const i of there.get(b) || []) { const o = off(i); sum += o - far[i + 1]; far[i + 1] = o; }
-    if (sum < best) { best = sum; at = k + 1; }
-  });
+    if (proof || sum < best) { best = sum; at = k + 1; }
+  }
   const out = Uint8Array.from(cut.base);
   for (const [b, d] of all.slice(0, at)) out.set(d, b);
-  return out;
+  return [out, false];
 }
 
 /** one D-STAR list for carry(); img: cur with the edits so far */
-function carry_list(base, mine, cur, img, kind, lost, over, cut, check) {
+function carry_list(base, mine, cur, img, kind, lost, over, unsure, cut, check) {
   const [addr, n, size, ht, used, free] = cp.KINDS[kind], name = LIST_NAME[kind], key = kind === 'csl' ? 16 : 32;
   if (!list_differs(base, mine, kind)) return img;
   const body = size - 4;                                        // an entry without its links
@@ -2006,20 +2026,18 @@ function carry_list(base, mine, cur, img, kind, lost, over, cut, check) {
   const call = (x, i) => cp.text(at(x, i).subarray(16, 24)).trimEnd();
   const same = (a, i, b, j) => cp.sameBytes(a, b, addr(i), addr(j), body);
   const out = Uint8Array.from(img);
+  const damaged = (() => { try { cp.chain(cur, kind); return false; } catch (e) { if (e instanceof CodeplugError) return true; throw e; } })();
   // Where the write broke off is known from the radio's list. If the radio walks it the same way, nobody else changed it
   let untouched = false;
   if (cut) {
-    const was = stopped(cut, cur, kind);
-    untouched = String(walk(was, kind)) === String(walk(cur, kind));
-    for (let i = 0; untouched && i < n; i++) untouched = same(was, i, cur, i);
-    base = was;                                                 // what differs from it was changed on the radio
-    if (!list_differs(base, mine, kind)) return img;
+    [base, untouched] = stopped(cut, cur, kind);                // what differs from it was changed on the radio
+    if (!untouched) unsure.push(name);
+    if (!list_differs(base, mine, kind) || (untouched && !damaged && same_walk(cur, mine, kind))) return img;
   }
   // The radio still holds the list as it was read, or as a write of these edits left it (every entry is an old or a new
   // one, and the links do not fit together): all of mine
-  const damaged = (() => { try { cp.chain(cur, kind); return false; } catch (e) { if (e instanceof CodeplugError) return true; throw e; } })();
-  let whole = !list_differs(cur, base, kind) || !list_differs(cur, mine, kind) || damaged || untouched;
-  for (let i = 0; whole && i < n; i++) whole = [base, mine, ...cut ? [cut.base, cut.img] : []].some(x => cp.sameBytes(cur, x, addr(i), addr(i), body));
+  let whole = !list_differs(cur, base, kind) || !list_differs(cur, mine, kind) || (damaged && !(cut && walk(cur, kind))) || untouched;
+  for (let i = 0; whole && !untouched && i < n; i++) whole = [base, mine, ...cut ? [cut.base, cut.img] : []].some(x => cp.sameBytes(cur, x, addr(i), addr(i), body));
 
   let goal;
   try {
@@ -2063,12 +2081,18 @@ function carry_list(base, mine, cur, img, kind, lost, over, cut, check) {
     if (!order.includes(p) || !(same(cur, p, base, i) || same(cur, p, mine, i)) || taken(p, call(mine, i))) { lost.push(`change ${label(mine, i)}`); continue; }
     out.set(at(mine, i).subarray(0, body), addr(p));
   }
-  for (const i of goal) {
-    if (old.has(i) || order.some(j => same(out, j, mine, i))) continue;       // (added there too)
+  const theirs = new Set(was.map(place)), last = goal.findLastIndex(i => old.has(i)), put_at = new Map(was.map(i => [i, place(i)]));
+  for (const [g, i] of goal.entries()) {
+    if (old.has(i)) continue;
+    const twin = order.find(j => !theirs.has(j) && same(out, j, mine, i));
+    if (twin !== undefined) { theirs.add(twin); put_at.set(i, twin); continue; }       // added there too
     let j = order.includes(i) ? 0 : i;
     while (j < n && order.includes(j)) j++;
     if (j >= n || taken(-1, call(mine, i))) { lost.push(`add ${label(mine, i)}`); continue; }
-    out.set(at(mine, i), addr(j)); order.push(j);
+    out.set(at(mine, i), addr(j)); theirs.add(j); put_at.set(i, j);
+    // behind the entry it follows here; at the end if it is among the last here
+    const p = g ? order.indexOf(put_at.get(goal[g - 1])) : -1;
+    if (g > last || (g && p < 0)) order.push(j); else order.splice(p + 1, 0, j);
   }
   const kept = a => a.filter(i => old.has(i) && now.has(i)).join();
   if (kept(was) !== kept(goal)) lost.push(`${name}: the new order`);
@@ -2370,7 +2394,7 @@ class State {
       const edited = this.img !== null && !cp.sameBytes(this.base, this.img), cut = keep ? this.cut : null;
       // what a write that broke off left on the radio is taken back first, then the edits as they are now go on top: an
       // edit that was undone or changed since then does not stay on the radio unseen
-      const undo = cut ? carry(cut.img, cut.base, img, { cut }) : { img, over: [], lost: [] };
+      const undo = cut ? carry(cut.img, cut.base, img, { cut }) : { img, over: [], lost: [], unsure: [] };
       const c = keep && edited ? carry(this.base, this.img, undo.img) : { img: Uint8Array.from(undo.img), over: [], lost: [] };
       // a write on top of half a write: its lists may have been broken before. Unless the edits mend them they stay as they are
       let broken = false;
@@ -2385,7 +2409,9 @@ class State {
       }
       if (cut) {
         const all = carry(cut.base, cut.img, img, { cut });              // (it may have broken off before the first or after the last block)
-        if (undo.lost.length > 0 || !cp.sameBytes(undo.img, img)) this.unfinished = all.lost.length > 0 || !cp.sameBytes(all.img, img);       // (else nothing was stored: as it was)
+        const known = x => !undo.unsure.some(k => x.startsWith(k));
+        undo.lost = undo.lost.filter(known); undo.over = undo.over.filter(known);        // (named as a whole instead)
+        if (undo.lost.length > 0 || undo.unsure.length > 0 || !cp.sameBytes(undo.img, img)) this.unfinished = all.lost.length > 0 || !cp.sameBytes(all.img, img);       // (else nothing was stored: as it was)
         if (cp.menu_value(c.img, cp.MENU_BY_ID.get('654')) !== 1) undo.lost = undo.lost.filter(x => !x.startsWith('654 '));       // off: no interval to miss
       }
       this.load(img, 'Radio, read ' + stamp('%H:%M'), true);
@@ -2395,9 +2421,10 @@ class State {
         const lost = [...new Set([...undo.lost, ...c.lost])], over = [...new Set([...undo.over, ...c.over])], none = cp.sameBytes(c.img, img);
         this.job.note = 'Radio read again. ' + (edited
           ? !none ? 'Your changes are kept: check them, then write.' : lost.length ? 'There is nothing to write.' : 'It already holds all your changes.'
-          : none ? lost.length ? 'There is nothing to write.' : 'It holds nothing of the write that broke off.' : 'The changes listed take back what the write that broke off left' + (broken ? '.' : ': write them.')) + told({ over, lost }) +
+          : none ? lost.length || undo.unsure.length ? 'There is nothing to write.' : 'It holds nothing of the write that broke off.' : 'The changes listed take back what the write that broke off left' + (broken ? '.' : ': write them.')) + told({ over, lost }) +
+          (undo.unsure.length ? ` The ${undo.unsure.join(' and the ')} changed on the radio after the write that broke off: look through ${undo.unsure.length > 1 ? 'them' : 'it'} before you write.` : '') +
           (broken ? ' Restore a backup to repair the list: nothing in the lists can be written before.' : '');
-        this.job.warn = lost.length > 0;
+        this.job.warn = lost.length > 0 || undo.unsure.length > 0;
       }
     } catch (e) {
       if (known(e)) this.job = { state: 'idle', done: 0, error: e.message };
