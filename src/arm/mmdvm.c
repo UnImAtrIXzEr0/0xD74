@@ -126,9 +126,10 @@ uint8_t mmdvm_term;                             /* terminal mode in effect (menu
 uint8_t mmdvm_hot;                              /* hotspot mode in effect (menu 997 or mmdvm_term_force) */
 uint8_t mmdvm_term_force;                       /* debug/tests: poke 1 (terminal) or 2 (hotspot) to force a mode */
 #define HS ((volatile uint8_t *)0x80001F40u)
-/* a new call: its number [4] and "active" [5] in one store. The DSP must not see the number without the flag, nor the
-   DSP-control task the flag with the old number (the last call's end would clear it) */
-#define HS_CALL(seq) (*(volatile uint16_t *)(HS + 4) = (uint16_t)((uint8_t)(seq) | 0x100u))
+/* a new call: its number [4], "active" [5], no frames [6], no end [7], in one store. The DSP must not see the number
+   without the flag, nor the last call with the new call's counter (it would play an old slot), nor the DSP-control task
+   the flag with the old number (the last call's end would clear it) */
+#define HS_CALL(seq) (*(volatile uint32_t *)(HS + 4) = (uint8_t)(seq) | 0x100u)
 #define HS_MAGIC 0x53484D4Du                   /* "MMHS" */
 #define FIFO_N 256u
 static uint8_t fifo[FIFO_N][12];                 /* MMDVM DSTAR_DATA: 9 AMBE + 3 slow data */
@@ -141,13 +142,13 @@ static uint8_t hs_quiet;                        /* DSP polls since the last host
 static void term_header(const uint8_t *h)
 {
     unsigned i;
+    hs_seq++;                                  /* the DSP's requests for the last call are refused from here on */
+    __asm__ volatile("" ::: "memory");
     for (i = 0; i < 41; i++) RX_HDR_A[i] = h[i];   /* the DSP announces it as the received RF header */
     fifo_rd = fifo_wr;                         /* drop leftovers of an earlier call */
     term_eot_pending = 0;
     hs_wr = 0; hs_ws = 0; hs_quiet = 0;
-    HS[6] = 0; HS[7] = 0;
     *(volatile uint32_t *)HS = HS_MAGIC;
-    hs_seq++;
     __asm__ volatile("" ::: "memory");       /* all of the above before the DSP sees the call */
     HS_CALL(hs_seq);
 }
@@ -740,6 +741,8 @@ static void hs_header(const uint8_t *h)
     unsigned i;
     hs_cnt[0]++;
     if (hs_state != HSS_IDLE && hs_state != HSS_ABORT) return;   /* a call is still on air: ignore */
+    hs_seq++;                                   /* as in term_header */
+    __asm__ volatile("" ::: "memory");
     for (i = 0; i < 41; i++) hs_hdr[i] = h[i];
     hdr_crc(hs_hdr);
     fifo_rd = fifo_wr;
@@ -747,10 +750,8 @@ static void hs_header(const uint8_t *h)
     hs_quiet = 0; hs_wait = 0; hs_eotwait = 0; hs_pgwait = 0;
     hs_wr = 0; hs_ws = 0;
     pghot_mode0();                              /* a host that changes over without SET_MODE */
-    HS[6] = 0; HS[7] = 0;
     *(volatile uint32_t *)HS = HS_MAGIC;
     hs_state = HSS_REQ;
-    hs_seq++;
     __asm__ volatile("" ::: "memory");
     HS_CALL(hs_seq);                            /* the DSP polls (0x61) at once: hs_service keys up */
 }

@@ -36,6 +36,8 @@ This fork (UnImAtrIXzEr0/0xD74) shows its version as V2.15-f4. Not tested on a r
 - **PAGES.CSV:** a page with many quotation marks could lose the end of its line, so that the next page stood behind it in the same line.
 - **MMDVM terminal mode (997):** in long calls from the program, D-STAR voice had three wrong frames (60 ms) every 5 seconds. In the
   other modes the same happened less often, when the program sent more than 16 frames ahead.
+- **MMDVM terminal mode (997):** when the program started a new call while the last one was still running, 20 ms of old voice could
+  be played.
 - **MMDVM terminal mode (997):** your own D-STAR call could start with 20 ms of the one before.
 - **DMR:** with a TG filter and a private call on one band, and an NXDN or M17 channel selected on the other, private calls to your own ID
   were not heard.
