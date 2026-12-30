@@ -101,6 +101,9 @@ voc_compare: voc_compare.c $(VOC)
 # DMR TX encoder/modulator round trip:  ./dmr_tx_test params.bin [bursts.bin [baseband.wav]]
 dmr_tx_test: dmr_tx_test.c ../dmr_tx.c ../dmr_rx.c $(VOC)
 	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
+# DMR LC error correction, header and embedded (src/dmr_rx.c): ./dmr_lc_test
+dmr_lc_test: dmr_lc_test.c ../dmr_rx.c ../dmr_rx.h ../dmr_tx.c
+	$(CC) $(CFLAGS) -DHOST -o $@ dmr_lc_test.c ../dmr_tx.c -lm
 # bursts from dmr_tx_test decoded by MMDVMHost's own classes (needs ref/MMDVMHost clone; json stub only for Log.h)
 MMH    := ../../ref/MMDVMHost
 mmdvm_check: mmdvm_check.cpp
@@ -113,7 +116,7 @@ dmr_test: dmr_test.c ../dmr_rx.c xombe_host.o
 ambe_file: ambe_file.c xombe_host.o
 	$(CC) $(CFLAGS) -o $@ $^ -lm
 clean:
-	rm -rf hook_sim pgst_gen pgst_test voc_compare dmr_test ambe_file ambe_params dmr_tx_test mmdvm_check stub ysf_tx_test ysf_mmdvm_check \
+	rm -rf hook_sim pgst_gen pgst_test voc_compare dmr_test ambe_file ambe_params dmr_tx_test dmr_lc_test mmdvm_check stub ysf_tx_test ysf_mmdvm_check \
 	    p25_test p25_tx_test imbe_enc_test xe_test mmdvm_com_test mmdvm_com.inc
 .PHONY: all clean
 # direct AMBE+2 encoder (vocoder/xe.c, xombe enc/stepped.c): stepped == xombe_enc_frame_bits, block-paced run:

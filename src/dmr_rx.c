@@ -175,23 +175,31 @@ RX_SMALL static int cc_pass(dmr_rx_t *rx)
     return 0;
 }
 
+/* Hamming correction of one word (a row or column of a block code): the syndrome of a single error at each place.
+   All 16 with mask 31 = (16,11,4), the first 15 with mask 15 = (15,11,3), places 2..14 with mask 15 = (13,9,3) (ETSI TS
+   102 361-1 B.3). 0 = was right, 1 = one bit corrected, -1 = more errors than that */
+static const unsigned char ham_syn[16] = { 25, 11, 31, 7, 14, 21, 26, 13, 19, 22, 28, 1, 2, 4, 8, 16 };
+RX_SMALL static int ham_fix(unsigned char *w, int step, const unsigned char *h, int n, unsigned mask)
+{
+    unsigned s = 0;
+    int i;
+    for (i = 0; i < n; i++) s ^= h[i] & (0u - w[i * step]);
+    s &= mask;
+    if (!s) return 0;
+    for (i = 0; i < n; i++) if ((h[i] & mask) == s) { w[i * step] ^= 1; return 1; }
+    return -1;
+}
+
 /* the full embedded LC (ETSI TS 102 361-1 B.2.1): 128 bits column-wise into 8 rows of 16, rows 0..6 Hamming
-   (16,11,4), row 7 column parity; 72 LC bits + a 5-bit checksum (sum of the 9 LC bytes mod 31). Errored words are
-   rejected, as the header LCs are. Only voice LCs (FLCO 0 group, 3 private) go out: talker alias / GPS do not */
+   (16,11,4), row 7 column parity; 72 LC bits + a 5-bit checksum (sum of the 9 LC bytes mod 31). One error in each row is
+   corrected; the column parity and the checksum then have to be right (dmr_lc_test: about one wrong LC in a million at 8 % errors).
+   Only voice LCs (FLCO 0 group, 3 private) go out: talker alias / GPS do not */
 RX_COLD static void emb_lc(dmr_rx_t *rx, int s, uint32_t ts)
 {
-    static const unsigned char h[5][11] = {         /* data bits of each Hamming(16,11,4) parity bit */
-        {1,1,1,1,0,1,0,1,1,0,0}, {0,1,1,1,1,0,1,0,1,1,0}, {0,0,1,1,1,1,0,1,0,1,1},
-        {1,1,1,0,1,0,1,1,0,0,1}, {1,0,1,0,0,1,1,0,1,1,1} };
     unsigned char r[128], by[9];
     unsigned i, b = 0, k, sum = 0, crc = 0;
     for (i = 0; i < 128; i++) { r[b] = rx->emb[s][i]; b += 16; if (b > 127) b -= 127; }
-    for (i = 0; i < 112; i += 16)
-        for (k = 0; k < 5; k++) {
-            unsigned j, p = r[i + 11 + k];
-            for (j = 0; j < 11; j++) p ^= h[k][j] & r[i + j];
-            if (p) { rx->n_elc_bad++; return; }
-        }
+    for (i = 0; i < 112; i += 16) if (ham_fix(r + i, 1, ham_syn, 16, 31) < 0) { rx->n_elc_bad++; return; }
     for (i = 0; i < 16; i++) {
         unsigned p = 0;
         for (k = 0; k < 128; k += 16) p ^= r[i + k];
@@ -330,7 +338,9 @@ static void burst_out(dmr_rx_t *rx, dmr_pend_t *p)
  * BPTC(196,96): de-interleave index (a*181) % 196, data bits at 4..11, 16..26, ..., 121..131.
  * RS(12,9) over GF(256) (poly 0x11D), syndromes at alpha^1..alpha^3 must be zero after
  * removing the CRC mask (0x969696 header, 0x999999 terminator). Validated on hotspot
- * captures (tools/dmr_lc.py). No Hamming correction yet: errored bursts are rejected. */
+ * captures (tools/dmr_lc.py). While the RS check fails, the 13 x 15 bits behind bit 0 are corrected, columns Hamming
+ * (13,9,3), then rows 0..8 (15,11,3), and it is tried again, BPTC_PASSES times at most. */
+#define BPTC_PASSES 4
 static unsigned char gf_exp[512] RX_COLDDATA, gf_log[256] RX_COLDDATA, bptc_idx[196] RX_COLDDATA;
 static int lc_tables_ok;
 
@@ -350,22 +360,27 @@ static unsigned char s_bits[216] RX_COLDDATA;
 RX_COLD static void decode_lc(dmr_rx_t *rx, const unsigned char *bits, int dt)
 {
     static const unsigned char ranges[9][2] = {{4,11},{16,26},{31,41},{46,56},{61,71},{76,86},{91,101},{106,116},{121,131}};
-    unsigned char raw[196], by[12];
-    int i, r, k = 0, j;
-    for (i = 0; i < 98; i++) { raw[i] = bits[i]; raw[98 + i] = bits[118 + i]; }
-    for (i = 0; i < 12; i++) by[i] = 0;
-    for (r = 0; r < 9; r++)
-        for (i = ranges[r][0]; i <= ranges[r][1]; i++, k++)
-            if (raw[bptc_idx[i]]) by[k >> 3] |= (unsigned char)(0x80 >> (k & 7));
-    {
-        unsigned m = dt == 1 ? 0x96 : 0x99, syn = 0;
-        by[9] ^= m; by[10] ^= m; by[11] ^= m;
-        for (j = 1; j <= 3; j++) {
-            unsigned sum = 0;
-            for (i = 0; i < 12; i++) sum = gmul(sum, gf_exp[j]) ^ by[i];
+    unsigned char m[196], by[12];
+    unsigned mask = dt == 1 ? 0x96 : 0x99, syn, sum;
+    int i, r, k, j, pass, bad;
+    for (i = 0; i < 196; i++) { j = bptc_idx[i]; m[i] = bits[j < 98 ? j : j + 20]; }
+    for (pass = 0; ; pass++) {
+        for (i = 0; i < 12; i++) by[i] = 0;
+        for (r = 0, k = 0; r < 9; r++)
+            for (i = ranges[r][0]; i <= ranges[r][1]; i++, k++)
+                if (m[i]) by[k >> 3] |= (unsigned char)(0x80 >> (k & 7));
+        by[9] ^= mask; by[10] ^= mask; by[11] ^= mask;
+        for (j = 1, syn = 0; j <= 3; j++) {
+            for (i = 0, sum = 0; i < 12; i++) sum = gmul(sum, gf_exp[j]) ^ by[i];
             syn |= sum;
         }
-        if (syn) { rx->n_lc_bad++; return; }
+        if (!syn) break;
+        bad = 0;
+        if (pass < BPTC_PASSES) {
+            for (i = 0; i < 15; i++) bad |= ham_fix(m + 1 + i, 15, ham_syn + 2, 13, 15);
+            for (i = 0; i < 9; i++) bad |= ham_fix(m + 1 + i * 15, 1, ham_syn, 15, 15);
+        }
+        if (!bad) { rx->n_lc_bad++; return; }     /* enough passes, or all words right and the LC still wrong */
     }
     rx->n_lc_ok++;
     rx->lc_so = by[2];

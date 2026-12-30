@@ -48,6 +48,7 @@ captures/
 src/test/ambe_params
 src/test/csbk_wave
 src/test/dmr_tx_test
+src/test/dmr_lc_test
 src/test/ysf_tx_test
 src/test/ysf_mmdvm_check
 src/test/pocsag_tx_test
