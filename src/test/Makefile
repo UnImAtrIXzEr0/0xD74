@@ -34,6 +34,11 @@ chan_test: chan_test.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../gola
 # APRS addressee -> page RIC (src/arm/pager_tx.c): ./pager_addr_test
 pager_addr_test: pager_addr_test.c ../arm/pager_tx.c
 	$(CC) $(CFLAGS) -o $@ pager_addr_test.c
+# CAT / MMDVM splitter of the ARM firmware (mmdvm_com, cut out of src/arm/mmdvm.c): ./mmdvm_com_test
+mmdvm_com.inc: ../arm/mmdvm.c
+	sed -n '/^static int cat_char/,/^}/p; /^static int frame_start/,/^}/p; /^void mmdvm_com/,/^}/p' $< > $@
+mmdvm_com_test: mmdvm_com_test.c mmdvm_com.inc
+	$(CC) -O1 -Wall -fsanitize=address,undefined -I. -o $@ $<
 # DMR polarity proof with a weak signal (src/dmr_rx.c): ./pol_test
 pol_test: pol_test.c ../dmr_rx.c ../dmr_rx.h
 	$(CC) $(CFLAGS) -I.. -o $@ pol_test.c -lm
@@ -109,7 +114,7 @@ ambe_file: ambe_file.c xombe_host.o
 	$(CC) $(CFLAGS) -o $@ $^ -lm
 clean:
 	rm -rf hook_sim pgst_gen pgst_test voc_compare dmr_test ambe_file ambe_params dmr_tx_test mmdvm_check stub ysf_tx_test ysf_mmdvm_check \
-	    p25_test p25_tx_test imbe_enc_test xe_test
+	    p25_test p25_tx_test imbe_enc_test xe_test mmdvm_com_test mmdvm_com.inc
 .PHONY: all clean
 # direct AMBE+2 encoder (vocoder/xe.c, xombe enc/stepped.c): stepped == xombe_enc_frame_bits, block-paced run:
 #   ./xe_test in8k.pcm [out8k.pcm]

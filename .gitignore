@@ -32,6 +32,8 @@ build/
 src/test/dmr_test
 src/test/hook_sim
 src/test/chan_test
+src/test/mmdvm_com_test
+src/test/mmdvm_com.inc
 src/test/pol_test
 src/test/smslog_test
 src/test/voc_compare
