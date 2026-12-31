@@ -20,9 +20,24 @@ static void vsrc(void *c, char d[49])
     for (int i = 0; i < 49; i++) d[i] = (char)rnd();
     memcpy(sent[ns < NV + 63 ? ns : NV + 63], d, 49); ns++;
 }
+#include "fmchan.h"
+static fmchan_t fmc; static double cn_db = -1; static int cn_seed = 1;     /* -cn dB [-seed n]: through an FM channel with noise */
+static int cn_right, cn_wrong, cn_recv; static long cn_e27, cn_e22, cn_muted;
 static void vcb(void *c, const char d[49], int e)
 {
     (void)c; (void)e;
+    if (cn_db >= 0) {   /* frames get lost: the nearest of the next 40 sent; bit errors of the 27 bits sent three times and of the 22 sent once */
+        int k, best = -1, bd = 99, i;
+        for (k = nr; k < ns && k < nr + 40; k++) { int dd = 0; for (i = 0; i < 49; i++) dd += d[i] != sent[k][i]; if (dd < bd) { bd = dd; best = k; } }
+        cn_recv++;
+        if (e) cn_muted++;
+        if (best < 0 || bd > 14) { cn_wrong++; return; }
+        for (i = 0; i < 27; i++) cn_e27 += d[i] != sent[best][i];
+        for (i = 27; i < 49; i++) cn_e22 += d[i] != sent[best][i];
+        if (bd) cn_wrong++; else cn_right++;
+        nr = best + 1;
+        return;
+    }
     if (nr < ns && !memcmp(d, sent[nr], 49)) { nmatch++; if (first_ok < 0) first_ok = nr; }
     nr++;
 }
@@ -166,6 +181,8 @@ static int test_vd1(int skip_hdr, double noise, FILE *ff)
     return fails;
 }
 
+static rs_t rs; static double ppm;
+static int16_t pull1(void *c) { int16_t v; ysf_tx_render((ysf_tx_t *)c, &v, 1); return v; }
 int main(int argc, char **argv)
 {
     static dmr_rx_t fe; static ysf_rx_t ys; static ysf_tx_t tx;
@@ -173,7 +190,13 @@ int main(int argc, char **argv)
     unsigned na = 0;
     int16_t b[24];
     int blocks = 0, stopped = 0, fails = 0;
-    FILE *ff = argc > 1 ? fopen(argv[1], "wb") : 0;
+    FILE *ff;
+    while (argc > 2 && argv[1][0] == '-') {
+        if (!strcmp(argv[1], "-cn")) cn_db = atof(argv[2]); else if (!strcmp(argv[1], "-seed")) cn_seed = atoi(argv[2]); else if (!strcmp(argv[1], "-ppm")) { ppm = atof(argv[2]); rs_init(&rs, ppm); } else break;
+        argv += 2; argc -= 2;
+    }
+    ff = argc > 1 ? fopen(argv[1], "wb") : 0;
+    if (cn_db >= 0) { fmchan_init(&fmc, cn_db, 2700.0, 8000.0, (uint32_t)cn_seed); seed = 1000u + (uint32_t)cn_seed; }
 
     /* frames for the MMDVMHost checker: one pass of the frame builder with its own voice source */
     if (ff) {
@@ -199,7 +222,9 @@ int main(int argc, char **argv)
     ysf_tx_start(&tx);
     for (;;) {
         if (!stopped && ns >= NV) { ysf_tx_stop(&tx); stopped = 1; }
+        if (ppm != 0) for (int q = 0; q < 24; q++) b[q] = rs_next(&rs, pull1, &tx); else
         ysf_tx_render(&tx, b, 24);
+        if (cn_db >= 0) for (int q = 0; q < 24; q++) b[q] = fmchan(&fmc, b[q]);
         if (na + 24 <= sizeof all / 2) { memcpy(all + na, b, sizeof b); na += 24; }
         dmr_rx_process(&fe, b, 24); ysf_rx_block(&ys); while (ysf_rx_service(&ys));
         blocks++;
@@ -217,6 +242,11 @@ int main(int argc, char **argv)
            ys.n_vframes, ys.n_vch_errs);
     printf("calls: hdr %d late %d term %d src '%s' dst '%s'\n", ncall[0], ncall[1], ncall[2], got_src, got_dst);
     printf("voice: %d of %d sent frames received bit-exact (rx %d, first match at %d)\n", nmatch, ns, nr, first_ok);
+    if (cn_db >= 0) {
+        printf("C/N %.1f dB: %d right %d wrong of %d\n", cn_db, cn_right, cn_wrong, ns);
+        printf("BER %ld %ld %d %ld fich %u %u\n", cn_e27, cn_e22, cn_recv - (cn_wrong - (cn_recv - cn_right - cn_wrong < 0 ? 0 : 0)), cn_muted, ys.n_fich_ok, ys.n_fich_bad);
+        return 0;
+    }
     if (ys.n_hdr != 3) { printf("FAIL: headers\n"); fails++; }
     if (ys.n_term != 2) { printf("FAIL: terminators\n"); fails++; }
     if (ys.n_fich_bad || ys.n_csd_bad) { printf("FAIL: FICH/CSD errors\n"); fails++; }

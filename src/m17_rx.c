@@ -175,9 +175,17 @@ M17_COLD void m17_rx_block(m17_rx_t *m)
     dmr_rx_t *fe = m->fe;
     if (m->active) {
         while (m->nsym < M17_PLD_SYMS) {
-            uint32_t tt = m->ts + (uint32_t)(m->nsym + 1) * DMR_SPS;
-            if ((int32_t)(fe->t - 1 - tt) < 0) break;
-            m->sv[m->nsym++] = DMR_YAT(fe, tt);
+            /* the sender's symbols fall between our samples (m->tfr) and its clock runs on through the frame (m->trate):
+               the value there, on the line through the two samples around it */
+            float dr = m->tfr + m->trate * (float)(m->nsym + 1) * (1.0f / (float)M17_SYMS), fr, v0;
+            int id = (int)dr;
+            uint32_t tt;
+            if ((float)id > dr) id--;
+            fr = dr - (float)id;
+            tt = m->ts + (uint32_t)(m->nsym + 1) * DMR_SPS + (uint32_t)id;
+            if ((int32_t)(fe->t - 2 - tt) < 0) break;
+            v0 = DMR_YAT(fe, tt);
+            m->sv[m->nsym++] = v0 + fr * (DMR_YAT(fe, tt + 1) - v0);
         }
         if (m->nsym == M17_PLD_SYMS) {
             m->active = 0; m->ready = 1; m->ready_ts = m->ts;

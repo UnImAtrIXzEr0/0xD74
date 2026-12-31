@@ -57,6 +57,9 @@ typedef struct {
     char     src[10], dst[10];
     int      have_src;
     /* stats */
+    float    tfr, trate;         /* the call's frame clock: the part of a sample behind expect, samples per frame off ours */
+    int      tn;                 /* sync words in it */
+    float    lig, lc;            /* the frame's levels after the refit: 1 / gain, centre */
     uint32_t n_sync, n_fly, n_fich_ok, n_fich_bad, n_hdr, n_term, n_vd2, n_vw, n_other_dt, n_vd1;
     uint32_t n_csd_ok, n_csd_bad, n_vframes, n_vch_errs, n_assumed;
     uint32_t last_ok_t;          /* front-end time of the last good FICH */

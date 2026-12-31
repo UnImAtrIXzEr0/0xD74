@@ -35,6 +35,8 @@ static void vsrc(void *c, uint8_t c2[8])
     memcpy(sent[ns < NV + 63 ? ns : NV + 63], c2, 8); ns++;
 }
 static void vquiet(void *c, uint8_t c2[8]) { (void)c; memset(c2, 0, 8); }
+#include "fmchan.h"
+static fmchan_t fmc; static double cn_db = -1; static int cn_seed = 1;   /* -cn dB [-seed n]: through an FM channel with noise */
 static int fade, garble; /* ms */
 static int canf;         /* -can n: the receiver plays Channel Access Number n only */
 static int m17ch;        /* -m17ch: as on a channel that is M17 only: the matched filter of the specification */
@@ -43,9 +45,9 @@ static void vcb(void *c, const uint8_t c2[8])
 {
     (void)c;
     int k = nr;
-    while (k < ns && memcmp(c2, sent[k], 8) && k < (fade || garble || nosync ? nr : late_skip) + 64) k++;   /* align after a late start */
+    while (k < ns && memcmp(c2, sent[k], 8) && k < (fade || garble || nosync || cn_db >= 0 ? nr : late_skip) + 64) k++;   /* align after a late start */
     if (k < ns && !memcmp(c2, sent[k], 8)) { nmatch++; if (first_ok < 0) first_ok = k; nr = k; }
-    else if (fade || garble) { nwrong++; return; }
+    else if (fade || garble || cn_db >= 0) { nwrong++; return; }
     else if (nr >= ns) return;                    /* the end of a call before this one (-after) */
     nr++;
 }
@@ -83,6 +85,7 @@ static void rx_block(int16_t *b)
 {
     for (int i = 0; i < 24; i++) {
         double v = b[i] * (invert ? -1.0 : 1.0) + noise_rms * gauss();
+        if (cn_db >= 0) v = fmchan(&fmc, v);
         b[i] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
     }
     if (!rx_on) return;
@@ -123,6 +126,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[ai], "-i")) { invert = 1; ai++; }
         else if (!strcmp(argv[ai], "-meta")) { meta = 1; ai++; }
         else if (!strcmp(argv[ai], "-pos")) { pos = 1; ai++; }
+        else if (!strcmp(argv[ai], "-cn") && ai + 1 < argc) { cn_db = atof(argv[ai + 1]); ai += 2; }
+        else if (!strcmp(argv[ai], "-seed") && ai + 1 < argc) { cn_seed = atoi(argv[ai + 1]); nseed = (uint32_t)cn_seed * 7919u; ai += 2; }
         else if (!strcmp(argv[ai], "-can") && ai + 1 < argc) { canf = atoi(argv[ai + 1]) + 1; ai += 2; }
         else if (!strcmp(argv[ai], "-m17ch")) { m17ch = 1; ai++; }
         else if (!strcmp(argv[ai], "-garble") && ai + 1 < argc) { garble = atoi(argv[ai + 1]); ai += 2; }
@@ -175,6 +180,7 @@ int main(int argc, char **argv)
     }
     tx.n_pre = 1; tx.amp = 8000.0f; tx.voice = vsrc;
     late_skip = (int)(late / 0.02);
+    if (cn_db >= 0) fmchan_init(&fmc, cn_db, 2400.0, 8000.0, (uint32_t)cn_seed);
     for (int i = 0; i < 400; i++) { memset(b, 0, sizeof b); rx_block(b); }
     m17_tx_start(&tx);
     for (;;) {
@@ -217,6 +223,7 @@ int main(int argc, char **argv)
            mr.n_sync, mr.n_fly, mr.n_lsf_ok, mr.n_lsf_bad, mr.n_str, mr.n_lich_ok, mr.n_lich_bad, mr.n_drop, mr.n_late,
            mr.n_end, mr.n_vframes, mr.pol);
     printf("voice: %d of %d sent frames received exact (first match at %d)\n", nmatch, ns, first_ok);
+    if (cn_db >= 0) { printf("C/N %.1f dB: %d right %d wrong of %d\n", cn_db, nmatch, nwrong, ns); return 0; }
     if (ecd) {                                       /* calls: LSF or late entry, then the caller or the next call */
         const char *who = ecd == 3 ? "N8NEXT" : "N7ORIG";
         if (!strcmp(got_src, who)) strcpy(got_src, "N0CALL");

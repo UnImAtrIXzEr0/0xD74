@@ -36,12 +36,20 @@ typedef struct {
     int16_t  search;     /* +/- timing search (samples) */
     int8_t   burst;      /* 0 = A (has sync), 1..5 = B..F (flywheel), -1 = data burst */
     int8_t   used;
+    int8_t   fly;        /* burst A where it is due, its sync word not found by the detector: the n-th such superframe in a row */
     int8_t   ms;         /* the sync that started it: 0 BS-sourced, 1 MS-sourced */
     uint32_t sf;         /* superframe id */
     int8_t   have_lv;    /* g,b valid */
     float    g, b;       /* symbol scale / offset from the superframe's sync */
+    float    fr;         /* and the part of a sample behind d */
     int8_t   st, d;      /* 1 = timing (d samples) found and, voice burst: levels, the symbols are next; LC burst: bits in lc_m, lc_run is next */
 } dmr_pend_t;
+
+typedef struct {         /* a slot's burst clock (dmr_rx.c slot_clock) */
+    uint32_t t;          /* the last burst's place, as it was planned */
+    float    off, rate;  /* where it lay from there, samples; samples per burst the sender's clock runs off ours */
+    int      n;          /* bursts in it, 0 = none */
+} dmr_clk_t;
 
 typedef struct {
     float    xin[256];           /* raw input ring for the FIR, mirrored (i, i+128) */
@@ -61,8 +69,10 @@ typedef struct {
     int      trk_ms;
     /* pending burst decodes */
     dmr_pend_t pend[DMR_MAXPEND];
+    dmr_clk_t clk[2];
     /* stats */
     uint32_t n_sync_voice, n_sync_data, n_voice_bursts, n_frames;
+    uint32_t n_sync_fly;             /* of n_sync_voice: burst A taken where it was due */
     uint32_t n_lc_ok, n_lc_bad;
     uint8_t  emb[2][128];            /* embedded LC fragments of voice bursts B..E, as received (4 x 32 bits), per slot */
     int      emb_n[2];               /* fragments collected, -1 = wait for a first one */

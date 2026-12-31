@@ -43,6 +43,8 @@ typedef struct {
     int      active;
     uint32_t ts;                 /* sample time of the last FSW symbol */
     float    g, c;               /* level fit from the FSW (g < 0: inverted) */
+    float    tfr, trate, ready_frac;   /* the call's frame clock: where in a sample the next frame is due, samples per frame off ours; frac of the frame collected */
+    int      tn;                 /* sync words in it */
     float    frac;               /* fractional timing offset (samples, -0.5..0.5) */
     float    start_c2;
     int      nsym;

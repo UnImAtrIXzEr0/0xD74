@@ -24,6 +24,15 @@
 #define FLY_MIN_C2  0.45f
 #define SYNC_THR    0.86f
 #define YAT(n, tt)  ((n)->y[(uint32_t)(tt) & (NXDN_RB - 1)])
+#ifndef TRK_A
+#define TRK_A       0.3f
+#define TRK_B       0.05f
+#define TRK_CLIP    1.5f              /* samples at 12 kHz: 0.3 symbols */
+#endif
+#ifndef TRK_N0
+#define TRK_N0      3
+#endif
+#define TRK_RMAX    0.3f              /* samples per frame: 300 ppm */
 #define LICH_SOFT   3                 /* LICH symbols are always +-3: max inner-level symbols tolerated */
 
 /* scrambler over the 384-bit frame (MMDVMHost NXDNControl): only the first bit of a dibit = symbol sign */
@@ -191,6 +200,26 @@ NX_COLD static int start_frame(nxdn_rx_t *n, uint32_t t, int search, float min_c
         if (n->frac > 0.5f) n->frac = 0.5f; else if (n->frac < -0.5f) n->frac = -0.5f;
     }
     n->ts = t + (uint32_t)best_d; n->g = g; n->c = c;
+    /* the call's frame clock. A sync word of ten symbols in noise says where its frame lies only roughly; all the sync
+       words of the call so far say it well, and how far the sender's clock runs off ours as well. Position and rate as
+       a straight line through them (the weights of a least-squares fit that grows with the call, begun TRK_N0 words in
+       because a sender's clock is never far off), then with a fixed memory */
+    if (n->fly_ok && n->tn) {
+        float err = (float)(int32_t)(n->ts - n->expect) + n->frac - n->tfr;
+        if (err > -10.0f && err < 10.0f) {
+            float m = (float)(n->tn + TRK_N0), a = 2.0f * (2.0f * m - 1.0f) / (m * (m + 1.0f)), b = 6.0f / (m * (m + 1.0f)), p;
+            int ip;
+            if (a < TRK_A) a = TRK_A;
+            if (b < TRK_B) b = TRK_B;
+            if (err > TRK_CLIP) err = TRK_CLIP; else if (err < -TRK_CLIP) err = -TRK_CLIP;
+            p = n->tfr + a * err;
+            n->trate += b * err;
+            if (n->trate > TRK_RMAX) n->trate = TRK_RMAX; else if (n->trate < -TRK_RMAX) n->trate = -TRK_RMAX;
+            ip = (int)(p + (p >= 0 ? 0.5f : -0.5f));
+            n->ts = n->expect + (uint32_t)ip; n->frac = p - (float)ip;
+            if (n->tn < 100) n->tn++;
+        }
+    } else { n->trate = 0; n->tn = 1; }
     n->nsym = 0; n->active = 1;
     return 1;
 }
@@ -232,26 +261,36 @@ NX_COLD static int lich_plausible(const nxdn_rx_t *n)   /* ~30 calls/s: DDR is f
     return inner <= LICH_SOFT && nxdn_lich_parity(lich) == (lich & 1);
 }
 
+/* the next symbol, if its samples are in: between our samples (frac), and the sender's clock runs on through the frame
+   (trate). Out of line: 2400 calls a second, and nxdn_rx_process stays as small as it was in L2 */
+NX_COLD static int sym_in(nxdn_rx_t *n)
+{
+    float f = n->frac + n->trate * (float)(n->nsym + 1) * (1.0f / (float)NXDN_SYMS);
+    int id = (int)f;
+    uint32_t t0;
+    if ((float)id > f) id--;
+    f -= (float)id;
+    t0 = n->ts + (uint32_t)(n->nsym + 1) * NXDN_SPS + (uint32_t)id;
+    if ((int32_t)(n->t - 2 - t0) < 0) return 0;
+    n->sv[n->nsym++] = YAT(n, t0) + f * (YAT(n, t0 + 1) - YAT(n, t0));
+    return 1;
+}
+
 static inline void nxdn_rx_block(nxdn_rx_t *n)   /* hot: inlined into nxdn_rx_process (L2) */
 {
     if (n->active) {
         while (n->nsym < NXDN_SYMS - NXDN_SYNC_SYMS) {
-            uint32_t tt = n->ts + (uint32_t)(n->nsym + 1) * NXDN_SPS;
-            float f = n->frac;
-            uint32_t t0 = f < 0 ? tt - 1 : tt;
-            if (f < 0) f += 1.0f;
-            if ((int32_t)(n->t - 2 - t0) < 0) break;
-            n->sv[n->nsym++] = YAT(n, t0) + f * (YAT(n, t0 + 1) - YAT(n, t0));
+            if (!sym_in(n)) break;
             if (n->nsym == 8 && !n->on_grid && !lich_plausible(n)) {   /* false FSW on noise: drop it early */
                 n->active = 0; n->n_early++;
                 return;
             }
         }
-        if (n->nsym == NXDN_SYMS - NXDN_SYNC_SYMS) { n->active = 0; n->ready = 1; n->ready_ts = n->ts; }
+        if (n->nsym == NXDN_SYMS - NXDN_SYNC_SYMS) { n->active = 0; n->ready = 1; n->ready_ts = n->ts; n->ready_frac = n->frac; }
     } else if (!n->ready && n->fly_ok && (int32_t)(n->t - (n->expect + 6)) >= 0) {
-        n->fly_ok = 0;
-        if (n->fly_run < FLY_MAX && (int32_t)(n->t - n->expect) < 100 &&
-            start_frame(n, n->expect, 2, FLY_MIN_C2)) {
+        int st = n->fly_run < FLY_MAX && (int32_t)(n->t - n->expect) < 100 && start_frame(n, n->expect, 2, FLY_MIN_C2);
+        n->fly_ok = 0;                               /* (behind start_frame: on the grid, the frame clock goes on) */
+        if (st) {
             n->start_c2 = FLY_MIN_C2;
             n->on_grid = 1;
             n->fly_run++;
@@ -315,7 +354,7 @@ NX_HOT void nxdn_rx_process(nxdn_rx_t *n, const int16_t *x, int cnt)
 static void sym_soft(float v, uint8_t *hi, uint8_t *lo)
 {
     float a = v < 0 ? -v : v;
-    float h = (float)K5_ERASE * (1.0f - 0.5f * v);
+    float h = (float)K5_ERASE * (1.0f - v);
     float l = (float)K5_ERASE * (1.0f + (a - 2.0f));
     *hi = (uint8_t)(h <= 0 ? 0 : h >= (float)K5_Q ? K5_Q : (int)(h + 0.5f));
     *lo = (uint8_t)(l <= 0 ? 0 : l >= (float)K5_Q ? K5_Q : (int)(l + 0.5f));
@@ -388,7 +427,12 @@ NX_COLD static void service_frame(nxdn_rx_t *n)
         if (!n->on_grid && !n->in_call) return;
     }
     n->last_ok_t = n->t;
-    n->expect = n->ready_ts + NXDN_FRAME_SAMPLES; n->fly_ok = 1;
+    {   /* the next frame is due a frame of the sender's clock after this one */
+        float p = n->ready_frac + n->trate;
+        int ip = (int)(p + (p >= 0 ? 0.5f : -0.5f));
+        n->expect = n->ready_ts + NXDN_FRAME_SAMPLES + (uint32_t)ip; n->tfr = p - (float)ip;
+        n->fly_ok = 1;
+    }
     TRACE("nxdn frame ts %u lich %02x fct %d opt %d ran %d\n", n->ready_ts, lich, n->fct, n->option, n->ran);
     if (n->option == 3) n->stage = n->in_call ? 2 : 0; /* 4 voice frames: only inside a confirmed call (a CRC6
                                                           alone passes on noise once in 64 frames) */

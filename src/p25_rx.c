@@ -24,6 +24,13 @@
 #define EQ_MAX     0.12f
 #define EQ_RATE    0.125f           /* share of a 36-symbol block's result taken over */
 #define TM_D       2                /* early/late sample offset for timing tracking (0.2 symbol) */
+#ifndef TM_RATE
+#define TM_RATE    0.3f
+#endif
+#ifndef TM_KEEP
+#define TM_KEEP    2
+#endif
+#define TM_SLOPE   0.127f           /* early/late measure per sample off, strong signal (in noise about half: the loop is slower there) */
 #define TM_THR     0.08f            /* normalised error for a 1-sample (0.1 symbol) step: ~0.6 sample off */
 
 /* 0x5575F5FF77FF as symbols, first sent first */
@@ -141,6 +148,10 @@ P25_COLD static int start_du(p25_rx_t *p, uint32_t t, int search, float min_c2)
     }
     if (best < min_c2 || g == 0.0f) return 0;
     p->ts = t + (uint32_t)best_d; p->g = g; p->c = c;
+    /* in a call the DU before has followed the sender's clock symbol by symbol to its end: that says where this one
+       begins better than its 24 sync symbols in noise can. They only have to agree, to TM_KEEP samples */
+    if (p->in_call && p->expect && (int32_t)(p->ts - p->expect) >= -TM_KEEP && (int32_t)(p->ts - p->expect) <= TM_KEEP) p->ts = p->expect;
+    else p->tf = 0;
     p->start_c2 = best;
     du_reset(p);
     return 1;
@@ -342,6 +353,23 @@ P25_COLD static void on_sync(void *ctx, uint32_t t, int sign, float c2)
     if (start_du(p, t, 1, 0.0f)) p->start_c2 = c2 > p->start_c2 ? c2 : p->start_c2;
 }
 
+/* a symbol's value. It lies between two samples (p->tf of a sample behind tt): on the line through them. (This and
+   tm_step out of line, in DDR: p25_rx_block lies among the codecs and must not grow, tools/l1p_check.py) */
+P25_COLD __attribute__((noinline)) static float sym_at(p25_rx_t *p, uint32_t tt)
+{
+    dmr_rx_t *fe = p->fe;
+    float v = DMR_YAT(fe, tt);
+    v += p->tf >= 0 ? p->tf * (DMR_YAT(fe, tt + 1) - v) : p->tf * (v - DMR_YAT(fe, tt - 1));
+    return v + p->eq * (DMR_YAT(fe, tt - DMR_SPS) + DMR_YAT(fe, tt + DMR_SPS) - 2.0f * p->c);
+}
+/* e is where the pulse peaks from the sample at ts, TM_SLOPE of it per sample: a part of what is left to p->tf is taken
+   over, a whole sample goes to ts */
+P25_COLD __attribute__((noinline)) static void tm_step(p25_rx_t *p, float e)
+{
+    p->tf += TM_RATE * (e * (1.0f / TM_SLOPE) - p->tf);
+    if (p->tf > 0.5f) { p->ts++; p->tf -= 1.0f; p->n_tadj++; } else if (p->tf < -0.5f) { p->ts--; p->tf += 1.0f; p->n_tadj++; }
+}
+
 void p25_rx_block(p25_rx_t *p)
 {
     dmr_rx_t *fe = p->fe;
@@ -352,7 +380,7 @@ void p25_rx_block(p25_rx_t *p)
             float v, s;
             int dib;
             if ((int32_t)(fe->t - 1 - (tt + DMR_SPS)) < 0) break;
-            v = DMR_YAT(fe, tt) + p->eq * (DMR_YAT(fe, tt - DMR_SPS) + DMR_YAT(fe, tt + DMR_SPS) - 2.0f * p->c);
+            v = sym_at(p, tt);
             dib = slice((v - p->c) / p->g);
             p->dib[p->nsym++] = (uint8_t)dib;
             /* decision-directed level refit and early/late timing per 36-symbol status block */
@@ -367,7 +395,7 @@ void p25_rx_block(p25_rx_t *p)
             if (++p->bs_n == 36) {
                 /* sampling before the pulse peak -> the later sample is larger (times the symbol's sign) */
                 float e = p->tm_q > 0.0f ? p->tm_e / (p->g * p->tm_q) : 0.0f;
-                if (e > TM_THR) { p->ts++; p->n_tadj++; } else if (e < -TM_THR) { p->ts--; p->n_tadj++; }
+                tm_step(p, e);
                 p->tm_e = p->tm_q = 0;
                 float n = 36.0f, den = n * p->bs_ss - p->bs_s1 * p->bs_s1;
                 if (den > 1.0f) {

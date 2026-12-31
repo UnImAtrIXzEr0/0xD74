@@ -24,6 +24,10 @@ static void vsrc(void *c, char d[49])
     for (int i = 0; i < 49; i++) d[i] = (char)rnd();
     memcpy(sent[ns < NV + 63 ? ns : NV + 63], d, 49); ns++;
 }
+#include "fmchan.h"
+static fmchan_t fmc; static double cn_db = -1; static int cn_seed = 1;     /* -cn dB [-seed n] [-ppm p]: an FM channel with noise */
+static int cn_right, cn_wrong, cn_recv; static long cn_err;
+static rs_t rs; static double ppm;
 static void vcb(void *c, char fr[4][24])
 {
     char d[49];
@@ -31,6 +35,16 @@ static void vcb(void *c, char fr[4][24])
     (void)c;
     e = ambe_xo_bits(fr, d);
     ecc_total += e;
+    if (cn_db >= 0) {   /* frames get lost: the nearest of the next 40 sent, and its bit errors behind the FEC */
+        int k, best = -1, bd = 99, i;
+        for (k = nr; k < ns && k < nr + 40; k++) { int dd = 0; for (i = 0; i < 49; i++) dd += d[i] != sent[k][i]; if (dd < bd) { bd = dd; best = k; } }
+        cn_recv++;
+        if (best < 0 || bd > 14) { cn_wrong++; return; }
+        cn_err += bd;
+        if (bd) cn_wrong++; else cn_right++;
+        nr = best + 1;
+        return;
+    }
     if (nr < ns && !memcmp(d, sent[nr], 49)) { nmatch++; if (first_ok < 0) first_ok = nr; }
     nr++;
 }
@@ -71,6 +85,7 @@ static void rx_block(int16_t *b48)
     nxdn_rx_process(&nx, b48, 24); while (nxdn_rx_service(&nx));
 }
 
+static int16_t pull1(void *c) { int16_t v; nxdn_tx_render((nxdn_tx_t *)c, &v, 1); return v; }
 int main(int argc, char **argv)
 {
     static nxdn_tx_t tx;
@@ -82,6 +97,9 @@ int main(int argc, char **argv)
     while (ai < argc && argv[ai][0] == '-') {
         if (!strcmp(argv[ai], "-n") && ai + 1 < argc) { noise_rms = atof(argv[ai + 1]); ai += 2; }
         else if (!strcmp(argv[ai], "-i")) { invert = 1; ai++; }
+        else if (!strcmp(argv[ai], "-cn") && ai + 1 < argc) { cn_db = atof(argv[ai + 1]); ai += 2; }
+        else if (!strcmp(argv[ai], "-seed") && ai + 1 < argc) { cn_seed = atoi(argv[ai + 1]); ai += 2; }
+        else if (!strcmp(argv[ai], "-ppm") && ai + 1 < argc) { ppm = atof(argv[ai + 1]); rs_init(&rs, ppm); ai += 2; }
         else if (!strcmp(argv[ai], "-enc")) { enc = 1; ai++; }      /* a ciphered call: seen, no voice frame comes out */
         else if (!strcmp(argv[ai], "-z") && ai + 1 < argc) {
             /* noise only: no call may be reported, no voice frame may reach the vocoder */
@@ -97,6 +115,7 @@ int main(int argc, char **argv)
         else { fprintf(stderr, "usage: nxdn_tx_test [-n noise] [-i] [frames.bin [baseband.wav]]\n"); return 2; }
     }
     ff = argc > ai ? fopen(argv[ai], "wb") : 0;
+    if (cn_db >= 0) { fmchan_init(&fmc, cn_db, 1050.0, 8000.0, (uint32_t)cn_seed); seed = 1000u + (uint32_t)cn_seed; }
 
     if (ff) {
         static nxdn_tx_t t2; uint8_t fr[48]; int k, n = 0;
@@ -119,7 +138,9 @@ int main(int argc, char **argv)
     nxdn_tx_start(&tx);
     for (;;) {
         if (!stopped && ns >= NV) { nxdn_tx_stop(&tx); stopped = 1; }
+        if (ppm != 0) for (int q = 0; q < 24; q++) b[q] = rs_next(&rs, pull1, &tx); else
         nxdn_tx_render(&tx, b, 24);
+        if (cn_db >= 0) for (int q = 0; q < 24; q++) b[q] = fmchan(&fmc, b[q]);
         if (na + 24 <= sizeof all / 2) { memcpy(all + na, b, sizeof b); na += 24; }
         rx_block(b);
         blocks++;
@@ -138,6 +159,11 @@ int main(int argc, char **argv)
     printf("calls: hdr %d late %d term %d src %u dst %u grp %d ran %d\n", ncall[0], ncall[1], ncall[2], got_src, got_dst, got_grp, got_ran);
     printf("voice: %d of %d sent frames received exact (rx %d, first match at %d, ecc corrections %d)\n",
            nmatch, ns, nr, first_ok, ecc_total);
+    if (cn_db >= 0) {
+        printf("C/N %.1f dB: %d right %d wrong of %d\n", cn_db, cn_right, cn_wrong, ns);
+        printf("BER %ld 0 sacch %u %u facch %u %u\n", cn_err, nx.n_sacch_ok, nx.n_sacch_bad, nx.n_facch_ok, nx.n_facch_bad);
+        return 0;
+    }
     if (noise_rms == 0) {
         if (nx.n_hdr != 3) { printf("FAIL: headers\n"); fails++; }
         if (nx.n_term != 2) { printf("FAIL: terminators\n"); fails++; }

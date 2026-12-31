@@ -35,6 +35,21 @@ see [README](README.md#what-has-been-tested).
 - **DMR:** the README now warns against transmitting on a shared two-slot repeater: the carrier stays on during the other timeslot, as it
   did before.
 
+- **Reception at the edge of range, all five modes.** A receiver that takes its timing from each frame's sync word alone follows the
+  noise in it. Now every call has a clock of its own: where its frames lie and how far the sender's clock runs off ours come from all
+  the sync words so far, and the symbols are read between two samples instead of at the nearest one. PC simulation with noise in the
+  FM channel (`src/test/fmchan.h`, C/N in 12.5 kHz, sender's clock 20 ppm off), not tried on a radio:
+  - **M17** (measured without a clock offset): 98.8 instead of 96.4 % of the frames at 5 dB, 95.7 instead of 90.8 % at 4.5 dB. Both bits of a symbol now weigh alike
+    in the decoder.
+  - **YSF:** 14 % fewer bit errors in the unprotected voice bits at 5 dB, 20 % fewer in the protected ones, whose three copies are
+    now weighed by how sure each is.
+  - **NXDN:** 10 to 20 % fewer voice bit errors at 6 to 8 dB, and the blocks that carry the IDs are lost 35 to 50 % less often.
+  - **DMR:** a voice superframe whose sync word was missed is no longer lost (360 ms of speech each time): at 5 dB 98.7 instead of
+    90.9 % of the voice frames arrive, at 6 dB 99.8 instead of 97.8 %. Each timeslot has its clock; 12 % fewer bit errors at 6 to 7 dB.
+  - **P25:** 20 to 30 % fewer voice bit errors at 5 to 7 dB. The timing is followed in steps finer than a sample and carried from one
+    data unit to the next.
+  `dmr_cn_test`, `p25_cn_test` and the option `-cn` of the M17, YSF and NXDN tests measure this.
+
 ### Fixed
 - **M17 reception:** only what the call's TYPE field calls 3200 bit/s voice is played (specification 2.2.0, both layouts of the field). A
   frame whose sync word was found counts as received for the 240 ms limit, as the specification says.

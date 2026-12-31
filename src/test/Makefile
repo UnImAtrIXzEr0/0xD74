@@ -137,6 +137,12 @@ voc_compare: voc_compare.c $(VOC)
 # DMR TX encoder/modulator round trip:  ./dmr_tx_test params.bin [bursts.bin [baseband.wav]]
 dmr_tx_test: dmr_tx_test.c ../dmr_tx.c ../dmr_rx.c $(VOC)
 	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
+# P25 voice through an FM channel with noise:  ./p25_cn_test -cn 6 [-seed n] [-ppm p]
+p25_cn_test: p25_cn_test.c fmchan.h ../p25_tx.c ../p25_rx.c ../dmr_rx.c $(VOC)
+	$(CC) $(CFLAGS) -DHOST -o $@ $(filter-out %.h,$^) -lm
+# DMR voice through an FM channel with noise:  ./dmr_cn_test -cn 6 [-seed n] [-ppm p] [-bs]
+dmr_cn_test: dmr_cn_test.c fmchan.h ../dmr_tx.c ../dmr_rx.c $(VOC)
+	$(CC) $(CFLAGS) -DHOST -o $@ $(filter-out %.h,$^) -lm
 # DMR LC error correction, header and embedded (src/dmr_rx.c): ./dmr_lc_test
 dmr_lc_test: dmr_lc_test.c ../dmr_rx.c ../dmr_rx.h ../dmr_tx.c
 	$(CC) $(CFLAGS) -DHOST -o $@ dmr_lc_test.c ../dmr_tx.c -lm
