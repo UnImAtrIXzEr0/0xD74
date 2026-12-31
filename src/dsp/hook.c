@@ -1467,6 +1467,16 @@ COLD static void on_ysf_voice(void *ctx, const char d[49], int errs)
     voc_push_params(d, errs);
 }
 
+/* YSF V/D mode 1: its voice frames are DMR's (72 bits with the same FEC), so they go the way DMR's do */
+COLD static void on_ysf_fr(void *ctx, char fr[4][24])
+{
+    int band = (int)(intptr_t)ctx;
+    if (owner < 0) owner = band;
+    if (band != owner) return;
+    last_frame[band] = blocks;
+    voc_push_frame(fr);
+}
+
 /* YSF callsign -> ARM display (cmd 0x5B: 10-char callsign, band, DG-ID, FICH DT: 0/2 V/D (DN), 3 VW) */
 COLD static void on_ysf_call(void *ctx, int kind, const char *src, const char *dst, int dgid)
 {
@@ -1694,6 +1704,7 @@ COLD static void init_all(void)
     aux_ysf = ysf_rx_init(&ysfA, &rxA, on_ysf_voice, on_ysf_call, (void *)(intptr_t)0);
     ysf_rx_init(&ysfB, &rxB, on_ysf_voice, on_ysf_call, (void *)(intptr_t)1);
     ysfA.imbe_cb = ysfB.imbe_cb = on_ysf_imbe;
+    ysfA.fr_cb = ysfB.fr_cb = on_ysf_fr;
     aux_m17 = m17_rx_init(&m17A, &rxA, on_m17_voice, on_m17_call, (void *)(intptr_t)0);
     m17_rx_init(&m17B, &rxB, on_m17_voice, on_m17_call, (void *)(intptr_t)1);
     p25_rx_init(&p25A, &rxA, on_p25_voice, on_p25_call, (void *)(intptr_t)0);

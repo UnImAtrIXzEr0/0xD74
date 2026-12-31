@@ -200,6 +200,23 @@ YSF_COLD static void decode_vd2_voice(ysf_rx_t *y)
     }
 }
 
+/* V/D mode 1: each of the five 144-bit blocks is 72 bits of the data channel and a 72-bit voice frame, AMBE+2 with the
+   FEC and in the bit order of a DMR voice frame, not whitened (MMDVMHost YSFPayload processVDMode1Audio: the same
+   regeneration as for DMR, frame by frame) */
+YSF_COLD static void decode_vd1_voice(ysf_rx_t *y)
+{
+    static char fr[4][24];
+    unsigned char dib[36];
+    int j, i;
+    for (j = 0; j < 5; j++) {
+        int off = 30 * 8 + j * 144 + 72;
+        for (i = 0; i < 36; i++) dib[i] = (unsigned char)(rd(y->frame, off + 2 * i) << 1 | rd(y->frame, off + 2 * i + 1));
+        dmr_voice_rows(dib, fr);
+        y->n_vframes++;
+        if (y->fr_cb) y->fr_cb(y->ctx, fr);
+    }
+}
+
 /* ---------------- symbol timing / levels ---------------- */
 
 /* least-squares fit of the sync symbols ending at ts; returns normalised correlation^2 */
@@ -305,6 +322,11 @@ YSF_COLD static void service_dch(ysf_rx_t *y)
             y->n_csd_ok++; y->have_src = 1;
             if (y->call_cb) y->call_cb(y->ctx, y->fi == 0 ? 0 : 2, y->src, y->dst, y->dgid);
         } else y->n_csd_bad++;
+    } else if (y->dt == 0) {                           /* V/D mode 1, FN 0: CSD1 as a header's */
+        if (decode_hdr_dch(y)) {
+            y->n_csd_ok++; y->have_src = 1;
+            if (y->call_cb) y->call_cb(y->ctx, 1, y->src, (const char *)0, y->dgid);
+        } else y->n_csd_bad++;
     } else {
         uint8_t o[10];
         if (decode_vd2_dch(y, o)) {
@@ -360,6 +382,7 @@ YSF_COLD static void decode_vw_voice(ysf_rx_t *y)
 /* the stage that plays the frame's voice: VW starts at its first voice block */
 static int voice_stage(ysf_rx_t *y)
 {
+    if (y->dt == 0) return 5;
     if (y->dt != 3) return 2;
     y->vw_j = y->fn == 0 && y->ft == 1 ? 3 : 0;
     return 4;
@@ -392,7 +415,7 @@ YSF_COLD static void service_fich_dec(ysf_rx_t *y)
         y->dt = y->fich[2] & 3;
         y->dgid = y->fich[3] & 0x7F;
         TRACE("FI %d DT %d FN %d FT %d DGID %d\n", y->fi, y->dt, y->fn, y->ft, y->dgid);
-        y->last_vd2 = y->fi == 1 && (y->dt == 2 || y->dt == 3);
+        y->last_vd2 = y->fi == 1 && (y->dt == 2 || y->dt == 3 || y->dt == 0);   /* a voice mode */
         if (y->fi == 0 || y->fi == 2) {
             if (y->fi == 0) y->n_hdr++; else { y->n_term++; y->fly_ok = 0; }
             want_dch = 1;
@@ -400,11 +423,15 @@ YSF_COLD static void service_fich_dec(ysf_rx_t *y)
             y->n_vd2++;
             want_dch = y->fn <= 1;
             y->want_voice = 1;
+        } else if (y->fi == 1 && y->dt == 0) {
+            y->n_vd1++;
+            want_dch = y->fn == 0;
+            y->want_voice = 1;
         } else if (y->fi == 1 && y->dt == 3) {
             y->n_vw++;
             y->want_voice = 1;
         } else {
-            y->n_other_dt++;                       /* V/D mode 1, data FR: not yet */
+            y->n_other_dt++;                       /* data FR: pictures and messages, nothing to play */
         }
     }
     y->stage = want_dch ? 1 : y->want_voice ? voice_stage(y) : 0;
@@ -420,11 +447,12 @@ int ysf_rx_service(ysf_rx_t *y)
     else if (st == 3) service_fich_dec(y);
     else if (st == 1) { service_dch(y); y->stage = y->want_voice ? voice_stage(y) : 0; }
     else if (st == 4) { decode_vw_voice(y); if (y->vw_j >= 5) y->stage = 0; }
+    else if (st == 5) { decode_vd1_voice(y); y->stage = 0; }
     else { decode_vd2_voice(y); y->stage = 0; }
     if (y->tsc) {
         uint32_t dt = y->tsc() - t0;
         if (dt > y->dec_cyc_max) y->dec_cyc_max = dt;
-        if (dt > y->stage_cyc_max[st == 3 ? 0 : st == 4 ? 2 : st]) y->stage_cyc_max[st == 3 ? 0 : st == 4 ? 2 : st] = dt;   /* FICH: both halves; VW: voice */
+        if (dt > y->stage_cyc_max[st == 3 ? 0 : st >= 4 ? 2 : st]) y->stage_cyc_max[st == 3 ? 0 : st >= 4 ? 2 : st] = dt;   /* FICH: both halves; VW: voice */
     }
     return 1;
 }

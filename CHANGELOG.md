@@ -21,6 +21,8 @@ see [README](README.md#what-has-been-tested).
   CAN 0 and every call, as before.
 - **M17:** the caller's position, if the call carries one, is shown as locator, distance and direction (`JO62QM 249km E`).
 - **M17:** the text in a voice call's META field is shown in the call's line. UR `M17BERT` sends the specification's bit error test signal.
+- **YSF:** calls in V/D mode 1 (voice with the wide data channel) are played and shown. They were silent. Data FR (pictures, messages)
+  stays unread. Checked against Yaesu's specification and MMDVMHost on the PC, not with a recording of a radio.
 - **DMR and NXDN:** an encrypted call shows `ENC` and `Encrypted` and stays silent. It was played as noise.
 
 ### Changed

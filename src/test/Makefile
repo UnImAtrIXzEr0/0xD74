@@ -165,8 +165,8 @@ xe_test: xe_test.c ../vocoder/xe.c ../vocoder/xc.c xombe_host.o
 p25_voice_cmp: p25_voice_cmp.c ../vocoder/xe.c ../vocoder/xc.c $(VOC)
 	$(CC) $(CFLAGS) -DHOST -I$(XO)/src -o $@ $^ -lm
 # YSF TX encoder/modulator round trip through dmr_rx + ysf_rx:  ./ysf_tx_test [frames.bin [baseband.wav]]
-ysf_tx_test: ysf_tx_test.c ../ysf_tx.c ../ysf_rx.c ../golay24.c ../dmr_rx.c ../vocoder/imbe_enc.c ../vocoder/imbe.c ../vocoder/imbe_tab.c xombe_host.o
-	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
+ysf_tx_test: ysf_tx_test.c ../ysf_tx.c ../ysf_rx.c ../golay24.c ../dmr_rx.c ../dmr_tx.c ../vocoder/imbe_enc.c ../vocoder/imbe.c ../vocoder/imbe_tab.c xombe_host.o
+	$(CC) $(CFLAGS) -DHOST -DYSF_TX_VD1 -o $@ $^ -lm
 # frames from ysf_tx_test decoded by MMDVMHost's own YSF classes
 ysf_mmdvm_check: ysf_mmdvm_check.cpp
 	mkdir -p stub/nlohmann && echo 'namespace nlohmann { struct json {}; }' > stub/nlohmann/json.hpp

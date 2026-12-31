@@ -110,6 +110,62 @@ static int test_vw(void)
     return fails;
 }
 
+/* V/D mode 1 (received only; the sender is a test build's): the callsigns from FN 0's data channel alone (no header:
+   late entry), and every voice frame, 72 bits as DMR's, in the rows the vocoder's FEC decoder takes */
+void dmr_ambe72_bits(const char d[49], char out[72]);
+static char d1sent[NV + 64][49];
+static int d1ns, d1nr, d1match;
+static void d1src(void *c, char d[49])
+{
+    (void)c;
+    for (int i = 0; i < 49; i++) d[i] = (char)rnd();
+    memcpy(d1sent[d1ns < NV + 63 ? d1ns : NV + 63], d, 49); d1ns++;
+}
+static void d1cb(void *c, char fr[4][24])
+{
+    char bits[72], want[4][24];
+    unsigned char dib[36];
+    (void)c;
+    if (d1nr < d1ns) {
+        dmr_ambe72_bits(d1sent[d1nr], bits);
+        for (int i = 0; i < 36; i++) dib[i] = (unsigned char)(bits[2 * i] << 1 | bits[2 * i + 1]);
+        dmr_voice_rows(dib, want);
+        if (!memcmp(fr, want, sizeof want)) d1match++;
+    }
+    d1nr++;
+}
+static int test_vd1(int skip_hdr, double noise, FILE *ff)
+{
+    static dmr_rx_t fe; static ysf_rx_t ys; static ysf_tx_t tx;
+    int16_t b[24];
+    int fails = 0, stopped = 0, i, k, seen = 0;
+    FILE *raw = ff && getenv("YSF_VD1_RAW") ? fopen(getenv("YSF_VD1_RAW"), "wb") : 0;   /* the baseband, for hook_sim */
+    memset(&tx, 0, sizeof tx); d1ns = d1nr = d1match = 0; seed = 4242;
+    memcpy(tx.src, "N0CALL    ", 10); memcpy(tx.dst, "**********", 10);
+    tx.n_hdr = 1; tx.n_term = 1; tx.amp = 8000.0f; tx.vd1 = 1; tx.dgid = 12; tx.voice = d1src;
+    memset(got_src, 0, sizeof got_src); memset(ncall, 0, sizeof ncall);
+    dmr_rx_init(&fe, 0, 0, 0); ysf_rx_init(&ys, &fe, vcb, ccb, 0); ys.fr_cb = d1cb;
+    for (i = 0; i < 400; i++) { memset(b, 0, sizeof b); dmr_rx_process(&fe, b, 24); ysf_rx_block(&ys); while (ysf_rx_service(&ys)); }
+    ysf_tx_start(&tx);
+    for (i = 0; i < 48000 * 30 / 24 && !(tx.phase == YSF_TX_DONE && !tx.live); i++) {
+        if (!stopped && d1ns >= NV) { ysf_tx_stop(&tx); stopped = 1; }
+        ysf_tx_render(&tx, b, 24);
+        if (ff && (int)tx.n_frames != seen) { seen = (int)tx.n_frames; fputc(1, ff); fwrite(tx.frame, 1, 120, ff); }
+        if (skip_hdr && tx.n_frames <= 1) memset(b, 0, sizeof b);
+        for (k = 0; k < 24; k++) { double u = 0; int q; for (q = 0; q < 12; q++) { seed = seed * 1103515245u + 12345u; u += (seed >> 8 & 0xFFFF) / 65536.0; } b[k] = (int16_t)(b[k] + noise * (u - 6)); }
+        if (raw) fwrite(b, 2, 24, raw);
+        dmr_rx_process(&fe, b, 24); ysf_rx_block(&ys); while (ysf_rx_service(&ys));
+    }
+    if (raw) fclose(raw);
+    for (i = 0; i < 600; i++) { memset(b, 0, sizeof b); dmr_rx_process(&fe, b, 24); ysf_rx_block(&ys); while (ysf_rx_service(&ys)); }
+    printf("V/D mode 1%s, noise %.0f: %d voice sent, %d received, %d bit-exact; hdr %u term %u vd1 %u fich bad %u; src '%s'\n",
+           skip_hdr ? " without its header" : "", noise, d1ns, d1nr, d1match, ys.n_hdr, ys.n_term, ys.n_vd1, ys.n_fich_bad, got_src);
+    if (noise == 0 && (d1match != d1ns || d1nr != d1ns || ys.n_vd1 != (unsigned)d1ns / 5 || ys.n_other_dt)) { printf("FAIL: V/D mode 1 voice\n"); fails++; }
+    if (noise > 0 && (d1nr < d1ns - 10 || d1match < d1nr * 9 / 10)) { printf("FAIL: V/D mode 1 voice with noise\n"); fails++; }
+    if (strcmp(got_src, "N0CALL    ") || (skip_hdr && (ys.n_hdr || !ncall[1]))) { printf("FAIL: V/D mode 1 callsign\n"); fails++; }
+    return fails;
+}
+
 int main(int argc, char **argv)
 {
     static dmr_rx_t fe; static ysf_rx_t ys; static ysf_tx_t tx;
@@ -168,6 +224,14 @@ int main(int argc, char **argv)
     if (nmatch != ns || nr != ns) { printf("FAIL: voice\n"); fails++; }
     if (argc > 2) { FILE *w = fopen(argv[2], "wb"); wav_hdr(w, na); fwrite(all, 2, na, w); fclose(w); }
     fails += test_vw();
+    {   /* frames for the MMDVMHost checker: ysf_mmdvm_check frames.bin.vd1 */
+        char fn[512]; FILE *f1 = 0;
+        if (argc > 1) { snprintf(fn, sizeof fn, "%s.vd1", argv[1]); f1 = fopen(fn, "wb"); }
+        fails += test_vd1(0, 0, f1);
+        if (f1) fclose(f1);
+    }
+    fails += test_vd1(1, 0, 0);
+    fails += test_vd1(1, 1500, 0);
     printf(fails ? "FAILED\n" : "PASS\n");
     return fails != 0;
 }

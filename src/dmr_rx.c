@@ -105,6 +105,18 @@ static float slice_err(dmr_rx_t *rx, uint32_t ts, float g, float c)
 
 static char s_fr[4][24];
 
+/* one 72-bit voice frame as it stands in a burst (36 dibits) -> the four rows the vocoder takes. YSF V/D mode 1 sends its
+   voice in the same frames (ysf_rx.c) */
+RX_COLD void dmr_voice_rows(const unsigned char dib[36], char fr[4][24])
+{
+    int i;
+    for (i = 0; i < 4 * 24; i++) ((char *)fr)[i] = 0;
+    for (i = 0; i < 36; i++) {
+        fr[(int)rW[i]][(int)rX[i]] = (char)((dib[i] >> 1) & 1);
+        fr[(int)rY[i]][(int)rZ[i]] = (char)(dib[i] & 1);
+    }
+}
+
 RX_COLD static void emit_frames(dmr_rx_t *rx, const unsigned char dib[108], int burst)
 {
     int f, i;
