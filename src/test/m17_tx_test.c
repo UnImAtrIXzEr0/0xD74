@@ -35,15 +35,15 @@ static void vsrc(void *c, uint8_t c2[8])
     memcpy(sent[ns < NV + 63 ? ns : NV + 63], c2, 8); ns++;
 }
 static void vquiet(void *c, uint8_t c2[8]) { (void)c; memset(c2, 0, 8); }
-static int fade;        /* ms */
+static int fade, garble; /* ms */
 static int late_skip;   /* frames the receiver missed at the start (late entry) */
 static void vcb(void *c, const uint8_t c2[8])
 {
     (void)c;
     int k = nr;
-    while (k < ns && memcmp(c2, sent[k], 8) && k < (fade || nosync ? nr : late_skip) + 64) k++;   /* align after a late start */
+    while (k < ns && memcmp(c2, sent[k], 8) && k < (fade || garble || nosync ? nr : late_skip) + 64) k++;   /* align after a late start */
     if (k < ns && !memcmp(c2, sent[k], 8)) { nmatch++; if (first_ok < 0) first_ok = k; nr = k; }
-    else if (fade) { nwrong++; return; }
+    else if (fade || garble) { nwrong++; return; }
     else if (nr >= ns) return;                    /* the end of a call before this one (-after) */
     nr++;
 }
@@ -116,6 +116,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[ai], "-ecd") && ai + 1 < argc) { ecd = atoi(argv[ai + 1]); ai += 2; }
         else if (!strcmp(argv[ai], "-i")) { invert = 1; ai++; }
         else if (!strcmp(argv[ai], "-meta")) { meta = 1; ai++; }
+        else if (!strcmp(argv[ai], "-garble") && ai + 1 < argc) { garble = atoi(argv[ai + 1]); ai += 2; }
         else if (!strcmp(argv[ai], "-type") && ai + 1 < argc) { type = (int)strtol(argv[ai + 1], 0, 16); ai += 2; }
         else if (!strcmp(argv[ai], "-after") && ai + 1 < argc) { after = (int)strtol(argv[ai + 1], 0, 16); ai += 2; }
         else if (!strcmp(argv[ai], "-nosync")) { nosync = 1; ai++; }
@@ -184,6 +185,10 @@ int main(int argc, char **argv)
             for (int i = 0; i < 24; i++) { double v = 9000 * gauss(); b[i] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
             if (blocks % 2000 == 1000 + blocks / 2000 * 13) nfade++;
         }
+        /* -garble: the same, but the sync words come through: the call goes on however long (specification 2.2.0) */
+        if (garble && ns < NV - 40 && tx.phase == M17_TX_STREAM && blocks % 2000 >= 1000 && blocks % 2000 < 1000 + 2 * garble
+            && !(tx.si >= 2 && tx.si < 16))
+            for (int i = 0; i < 24; i++) { double v = 9000 * gauss(); b[i] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
         rx_block(b);
         blocks++;
         if (tx.phase == M17_TX_DONE && !tx.live) break;
@@ -203,7 +208,10 @@ int main(int argc, char **argv)
         if (ncall[3] != (ecd == 2) || ncall[0] + ncall[1] != (ecd == 3 ? 2 : 1)) { printf("FAIL: calls %d %d %d\n", ncall[0], ncall[1], ncall[3]); fails++; }
     }
     if (strcmp(got_src, "N0CALL") || strcmp(got_dst, "M17-672 E")) { printf("FAIL: callsigns '%s' '%s'\n", got_src, got_dst); fails++; }
-    if (fade) {
+    if (garble) {
+        printf("payload unreadable for %d ms at a time: %d frames missing, %u ends, %d late entries\n", garble, ns - nmatch, mr.n_end, ncall[1]);
+        if (nwrong || mr.n_end != 1 || ncall[1] || ncall[0] != 1) { printf("FAIL: the call did not go on\n"); fails++; }
+    } else if (fade) {
         int lost = 2 * (fade / 40 + 2) * nfade;       /* the frames it touches */
         printf("fades %d of %d ms: %d frames missing (at most %d), %d wrong, %u ends\n", nfade, fade, ns - nmatch, lost, nwrong, mr.n_end);
         if (nwrong || mr.n_end != 1 || ns - nmatch > lost) { printf("FAIL: fades\n"); fails++; }

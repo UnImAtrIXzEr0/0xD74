@@ -19,8 +19,10 @@
 #include "k5.h"
 #include "m17.h"
 
-/* a call goes on over 6 lost frames (240 ms, spec 2.2.0): that long after the last decoded frame, the 7th frame has been
-   collected; and half a frame for the decoder's delay */
+/* a call goes on over 6 lost frames (240 ms, spec 2.2.0): that long after the last frame received, the 7th frame has been
+   collected; and half a frame for the decoder's delay. Received: decoded, or its stream sync word seen where the call's
+   frames are due ("A frame counts as received when its Stream Sync Burst is detected, even if its contents cannot be
+   decoded") */
 #define M17_LOST_SAMPLES (15u * M17_SYMS * DMR_SPS / 2u)
 
 typedef void (*m17_voice_cb)(void *ctx, const uint8_t c2[8]);
@@ -64,7 +66,9 @@ typedef struct {
     int      ecd;                /* it is from Extended Callsign Data */
     char     src[12], dst[12];
     uint16_t fn;
-    uint32_t last_ok_t;
+    uint32_t last_ok_t;          /* (fe->t) the last frame decoded; a frame received, see M17_LOST_SAMPLES */
+    uint32_t last_rx_t;
+    int      real;               /* the frame being collected began with a sync word, not on the grid alone */
     /* stats */
     uint32_t n_sync, n_fly, n_lsf_ok, n_lsf_bad, n_str, n_lich_ok, n_lich_bad, n_vframes, n_late, n_end, n_drop, n_bad;
     uint32_t dec_cyc_max, stage_cyc_max[4];

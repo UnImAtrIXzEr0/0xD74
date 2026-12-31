@@ -70,7 +70,7 @@ M17_COLD static int start_frame(m17_rx_t *m, uint32_t t)
     if (g == 0.0f) return 0;
     m->ts = t + (uint32_t)best_d; m->g = g; m->c = c;
     m->pre = pre_score(m, m->ts, g, c);
-    m->nsym = 0; m->active = 1;
+    m->nsym = 0; m->active = 1; m->real = 1;
     return 1;
 }
 
@@ -129,6 +129,8 @@ void m17_rx_block(m17_rx_t *m)
                 if (de > -20 && de < 20) { if (!m->on_grid) m->fly_run = 0; m->on_grid = 1; }
             }
             m->fg = m->g; m->fc = m->c; m->fpre = m->pre; m->fgrid = m->on_grid;
+            /* a stream sync word of the call, where its frames are due: received, whatever its payload turns out to be */
+            if (m->real && m->on_grid && m->in_call && m->pol && (m->g > 0) != (m->pol > 0)) m->last_rx_t = fe->t;
             /* in a call the next one follows, whatever this one turns out to be: its result may come after the next sync */
             if (m->in_call && m->on_grid) { m->expect += FRAME_SAMPLES; m->fly_ok = 1; }
         }
@@ -137,7 +139,7 @@ void m17_rx_block(m17_rx_t *m)
         if (m->fly_run >= FLY_MAX || (int32_t)(fe->t - m->expect) > FLY_LATE) m->fly_ok = 0;
         else {
             m->ts = m->expect; m->g = -m->ag; m->c = m->ac; m->pre = 0;
-            m->nsym = 0; m->active = 1;
+            m->nsym = 0; m->active = 1; m->real = 0;
             m->start_c2 = FLY_C2; m->on_grid = 1; m->fly_run++; m->n_fly++;
         }
     }
@@ -226,7 +228,7 @@ M17_COLD static void service_frame(m17_rx_t *m)
     float gn, cn, ig;
     int k, lsf;
     m->ready = 0;
-    if ((m->fe->t - m->last_ok_t) > M17_LOST_SAMPLES) { m->in_call = 0; m->lich_mask = 0; }
+    if ((m->fe->t - m->last_rx_t) > M17_LOST_SAMPLES) { m->in_call = 0; m->lich_mask = 0; }
     if (!m->fgrid && m->fly_ok) {                   /* the previous frame's result may have come after this sync */
         int32_t de = (int32_t)(m->ready_ts - m->expect);
         if (de > -20 && de < 20) { m->fgrid = 1; m->fly_run = 0; }
@@ -306,7 +308,7 @@ M17_COLD static void service_vit_start(m17_rx_t *m)
 static void good_frame(m17_rx_t *m)
 {
     uint32_t nx = m->ready_ts + FRAME_SAMPLES;
-    m->last_ok_t = m->fe->t;
+    m->last_ok_t = m->last_rx_t = m->fe->t;
     if (!m->fly_ok || (int32_t)(m->expect - nx) < 100) m->expect = nx;      /* else the grid is a frame further already */
     m->fly_ok = 1;
     m->ag = m->ug; m->ac = m->uc; m->bad_run = 0; m->fly_run = 0;
