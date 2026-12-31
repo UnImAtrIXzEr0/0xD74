@@ -25,7 +25,7 @@ static const char cmap[41] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/.";
 int m17_rand_bit(int i) { return (rand_seq[i >> 3] >> (7 - (i & 7))) & 1; }
 int m17_p1(int i) { return p1[i % 61]; }
 
-uint16_t m17_crc_more(uint16_t c, const uint8_t *p, int n)
+M17_COLD uint16_t m17_crc_more(uint16_t c, const uint8_t *p, int n)
 {
     uint32_t crc = c;
     int i, j;
@@ -39,7 +39,7 @@ uint16_t m17_crc(const uint8_t *p, int n) { return m17_crc_more(0xFFFF, p, n); }
 
 /* "The CRC value is calculated over the whole Packet Data, including the terminating null-byte in the case of text", and
    over the data type specifier */
-int m17_packet_sms(const char *text, int n, uint8_t *out, int max)
+M17_COLD int m17_packet_sms(const char *text, int n, uint8_t *out, int max)
 {
     int i, k = 0;
     uint16_t crc;

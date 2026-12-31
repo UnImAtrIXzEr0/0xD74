@@ -141,7 +141,9 @@ M17_COLD static void on_sync(void *ctx, uint32_t t, int sign, float c2)
     }
 }
 
-void m17_rx_block(m17_rx_t *m)
+/* (with our other code behind the codecs, link.cmd: in .text its size would say where they lie, and they are placed so
+   that no call in a loop shares its lines in the instruction cache with its callee, tools/l1p_check.py) */
+M17_COLD void m17_rx_block(m17_rx_t *m)
 {
     dmr_rx_t *fe = m->fe;
     if (m->active) {

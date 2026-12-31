@@ -276,6 +276,13 @@ static pocsag_rx_t *const pgs[2] = { &pgA, &pgB };
 static struct { pocsag_msg_t m; int band; } pgq[PGQ] DDRBSS;
 static int pgq_head, pgq_tail, pg_chunk;
 static uint32_t pg_pages, pg_dropped, pg_chunks;
+/* M17 texts for the ARM, the same way (cmd 0x5E with bit 7 of the flags, mt_send): a packet's SMS text, a call's META text */
+#define MT_MAX  248                       /* what the ARM shows of a text (4 list entries); the packet's rest is cut */
+#define MTQ     2
+static uint8_t m17_pkt_keep[2][MT_MAX + 2] DDRBSS;     /* per band: the packet's beginning (type, text) */
+static struct { uint8_t src[6], flags, len; char t[MT_MAX]; } mtq[MTQ] DDRBSS;
+static int mtq_head, mtq_tail, mt_chunk;
+static uint32_t mt_texts, mt_dropped;
 /* debug control word in shared RAM (written with thd74dbg poke): {magic "CTRL", flags};
    bit 0 = NXDN RX off, bit 1 = POCSAG RX off */
 #define DBGCTL_ADDR 0x80001FA0u
@@ -1336,6 +1343,31 @@ COLD static void pg_send(void)
     if (last) { pg_chunk = 0; pgq_head = (pgq_head + 1) % PGQ; } else pg_chunk++;
 }
 
+/* next 16-byte chunk of the oldest queued M17 text:
+   [0] chunk index | 0x80 last; [1] 0x80 | band | kind << 1 (0 a packet's text, 1 the text of the call shown) | cut << 3;
+   chunk 0: [2] text length, [3..8] the sender (base-40, as on air), [9..15] text 0..6; chunk k: [2..15] text 7 + 14 (k - 1).. */
+COLD static void mt_send(void)
+{
+    uint8_t c[16];
+    int i, from, last, len = mtq[mtq_head].len;
+    for (i = 0; i < 16; i++) c[i] = 0;
+    c[1] = mtq[mtq_head].flags;
+    if (mt_chunk == 0) {
+        c[2] = (uint8_t)len;
+        for (i = 0; i < 6; i++) c[3 + i] = mtq[mtq_head].src[i];
+        for (i = 0; i < 7 && i < len; i++) c[9 + i] = (uint8_t)mtq[mtq_head].t[i];
+        last = len <= 7;
+    } else {
+        from = 7 + 14 * (mt_chunk - 1);
+        for (i = 0; i < 14 && from + i < len; i++) c[2 + i] = (uint8_t)mtq[mtq_head].t[from + i];
+        last = from + 14 >= len;
+    }
+    c[0] = (uint8_t)(mt_chunk | (last ? 0x80 : 0));
+    pg_tick = blocks;
+    if (!mb_send(0x5E, c, 16)) return;
+    if (last) { mt_chunk = 0; mtq_head = (mtq_head + 1) % MTQ; } else mt_chunk++;
+}
+
 static int dr_pending(void);                   /* received DMR data for the ARM */
 static void dr_send(void);
 static void tick_send(void);
@@ -1361,7 +1393,8 @@ COLD static void ann_poll(int present)
         ann_pending = 1;
     }
     if (ann_pending && (ipc_quiet >= 2 || (blocks - ann_free_block) > ANN_FORCE)) ann_send();
-    else if (!ann_pending && pgq_head != pgq_tail && (ipc_quiet >= 2 || (blocks - pg_tick) > ANN_FORCE)) pg_send();
+    else if (!ann_pending && pgq_head != pgq_tail && !mt_chunk && (ipc_quiet >= 2 || (blocks - pg_tick) > ANN_FORCE)) pg_send();
+    else if (!ann_pending && mtq_head != mtq_tail && !pg_chunk && (ipc_quiet >= 2 || (blocks - pg_tick) > ANN_FORCE)) mt_send();
     else if (dr_pending() && ipc_quiet >= 2) dr_send();
     else if (tick_due() && ipc_quiet >= 2) tick_send();
 #ifdef DBG_CRASH
@@ -1516,6 +1549,36 @@ COLD static void on_m17_voice(void *ctx, const uint8_t c2[8])
     c2_rep = 0;
 }
 
+/* an M17 text for the ARM: n bytes (to the first NUL), from the band's caller. kind 0 = a packet's, 1 = the call's */
+COLD static void m17_text(int band, int kind, const char *t, int n, int cut)
+{
+    const m17_rx_t *m = m17s[band & 1];
+    int nt = (mtq_tail + 1) % MTQ, i, k = 0;
+    while (k < n && k < MT_MAX && t[k]) k++;
+    if (k < n && t[k]) cut = 1;
+#ifdef HOST
+    {   extern int printf(const char *, ...);
+        printf("  [hook] M17 %s band %d from %s%s: \"%.*s\"\n", kind ? "call text" : "text", band, m->src, cut ? " (cut)" : "", k, t);
+        mtq_head = mtq_tail;                         /* no ARM in the simulation: drain */
+    }
+#endif
+    if (!k) return;
+    if (nt == mtq_head) { mt_dropped++; return; }
+    for (i = 0; i < 6; i++) mtq[mtq_tail].src[i] = m->caller[i];
+    mtq[mtq_tail].flags = (uint8_t)(0x80 | (band & 1) | (kind & 1) << 1 | (cut ? 8 : 0));
+    mtq[mtq_tail].len = (uint8_t)k;
+    for (i = 0; i < k; i++) mtq[mtq_tail].t[i] = t[i];
+    mtq_tail = nt;
+    mt_texts++;
+}
+/* a packet came in whole: a text (type 5: "null-terminated, UTF-8 encoded string") goes to the ARM, anything else (APRS,
+   AX.25, IP, raw) has nobody to take it here */
+COLD static void on_m17_pkt(void *ctx, const uint8_t *d, int kept, int len)
+{
+    if (kept < 2 || d[0] != M17_PKT_SMS) return;
+    m17_text((int)(intptr_t)ctx, 0, (const char *)d + 1, kept - 1, len > kept);
+}
+
 /* M17 call -> ARM display (cmd 0x5F, 16 bytes: caller[6] dst[6] (base-40, big-endian), band, type hi, type lo, kind) */
 COLD static void on_m17_call(void *ctx, int kind, const char *src, const char *dst, uint16_t type)
 {
@@ -1523,6 +1586,7 @@ COLD static void on_m17_call(void *ctx, int kind, const char *src, const char *d
     int band = (int)(intptr_t)ctx, i;
     (void)src; (void)dst;
     if (kind == 2) { ann_last_block = blocks; c2_rep = C2_REPEAT; return; }   /* stream end: nothing to conceal */
+    if (kind == 4) { m17_text(band, 1, m->text, M17_TEXT_MAX, 0); return; }   /* the call's text: behind its announcement */
     if (kind == 3 && ann_pending && ann_cmd == 0x5F && ann_band == band) kind = ann_payload[15];   /* its start has not gone out yet: one message */
     for (i = 0; i < 6; i++) { ann_payload[i] = m->caller[i]; ann_payload[6 + i] = m->lsf.dst[i]; }
     ann_payload[12] = (uint8_t)band; ann_payload[13] = (uint8_t)(type >> 8); ann_payload[14] = (uint8_t)type;
@@ -1615,6 +1679,10 @@ COLD static void init_all(void)
     p25_rx_init(&p25A, &rxA, on_p25_voice, on_p25_call, (void *)(intptr_t)0);
     p25_rx_init(&p25B, &rxB, on_p25_voice, on_p25_call, (void *)(intptr_t)1);
     m17A.tsc = read_tsc; m17B.tsc = read_tsc;
+    m17A.pkt_buf = m17_pkt_keep[0]; m17B.pkt_buf = m17_pkt_keep[1];
+    m17A.pkt_max = m17B.pkt_max = (int)sizeof m17_pkt_keep[0];
+    m17A.pkt_cb = m17B.pkt_cb = on_m17_pkt;
+    mtq_head = mtq_tail = 0; mt_chunk = 0;
     c2d = c2s_create();
     ysfA.tsc = read_tsc; ysfB.tsc = read_tsc;
     nxdn_rx_init(&nxA, on_nxdn_voice, on_nxdn_call, (void *)(intptr_t)0);
@@ -2512,7 +2580,10 @@ COLD static void tx_stop_cur(void)
 {
     if (tx_kind == 2) ysf_tx_stop(&ytx); else if (tx_kind == 3) nxdn_tx_stop(&ntx);
     else if (tx_kind == 5) p25_tx_stop(&ptx);
-    else if (tx_kind == 4) m17_drain = 1;     /* queued speech first (m17_tx_voice stops when it runs dry) */
+    else if (tx_kind == 4) {
+        m17_drain = 1;                        /* queued speech first (m17_tx_voice stops when it runs dry) */
+        if (mtx.mode == M17_TX_MODE_BERT) m17_tx_stop(&mtx);   /* the frame on its way, then the EOT; a packet goes out whole */
+    }
     else {
         /* only after speech that went out: not after a wake-up the user cut short, nor for another ID's packet */
         if (dtx.phase == DMR_TX_VOICE && dtx.n_vframes >= 18u && dd_read() && dd_w[3] == dtx.src) {
@@ -3734,7 +3805,7 @@ COLD static void m17_tx_voice(void *ctx, uint8_t c2[8])
 COLD static int m17_tx_setup(void)
 {
     char d[12], c[12];
-    int i, n = 0;
+    int i, n = 0, bert;
     for (i = 0; i < 8; i++) {
         uint32_t w = i < 4 ? txcfg.dst : txcfg.src;
         char ch = (char)((w >> (8 * (i & 3))) & 0xFF);
@@ -3743,6 +3814,8 @@ COLD static int m17_tx_setup(void)
     }
     d[n] = 0;
     if (n == 0) return 0;
+    /* UR "M17BERT": the specification's bit error rate test signal for as long as PTT is held, no LSF, no voice */
+    bert = n == 4 && d[0] == 'B' && d[1] == 'E' && d[2] == 'R' && d[3] == 'T';
     if (n == 3 && d[0] == 'A' && d[1] == 'L' && d[2] == 'L') { d[0] = '@'; d[1] = 'A'; d[2] = 'L'; d[3] = 'L'; d[4] = 0; }
     else if (n == 4 && d[0] >= '0' && d[0] <= '9' && d[1] >= '0' && d[1] <= '9' && d[2] >= '0' && d[2] <= '9'
              && d[3] >= 'A' && d[3] <= 'Z') {
@@ -3766,6 +3839,7 @@ COLD static int m17_tx_setup(void)
     mtx.n_lead = m17_nlead_ovr == 31 ? 0 : m17_nlead_ovr ? m17_nlead_ovr : TX_M17_NLEAD;
     m17_drain = 0;
     mtx.voice = m17_tx_voice;
+    if (bert) mtx.mode = M17_TX_MODE_BERT;
     if (!c2d) return 0;
     c2s_enc_start(c2d);
     c2_mode = 0;
@@ -3869,6 +3943,7 @@ COLD static void m17_tx_block(void)
 {
     float gain;
     const float *mic = mic_block(&gain);
+    if (mtx.mode != M17_TX_MODE_VOICE) return;      /* a packet, the test signal: no speech */
     if (mic && !m17_drain) c2s_enc_pcm16k(c2d, mic, 8, gain);   /* released: drain only */
     {
         int st = c2s_enc_stage(c2d);
@@ -4117,6 +4192,8 @@ static pocsag_mod_t px_mod;
 static volatile int px_state, px_on;
 static int px_air;                         /* this key-up is a DMR data job */
 static int px_dmr;                         /* the job is DMR data (rate bit 9): 1 waiting or on the air, 2 it was the last job */
+static int px_m17, px_mair;                /* the job is an M17 text (rate bit 10); this key-up is it */
+static uint8_t px_mpkt[PG_TEXT + 4] DDRBSS;
 static int px_lead, px_div, px_res, px_done_ok;
 static uint32_t px_seq_done, px_seq, px_t, px_tsend;
 static float px_amp;
@@ -4188,6 +4265,8 @@ PGTEXT static uint32_t px_keymark(void)
 #define PS_SLOTS  8u
 #define PS_STREAM 0x100u
 #define PX_DMR    0x200u                   /* DMR data (src/arm/dmr_sms.c): preambles << 16, len = bursts, ric = destination */
+#define PX_M17    0x400u                   /* an M17 text as a packet: the text in the job; ric 1 = its first 9 bytes are
+                                              the destination (callsign, filled up with spaces), 0 = the channel's own */
 #define PS_IDLE_N 2                        /* idle batches after the host's data before the job ends (0.9 s) */
 #ifdef HOST
 uint32_t sim_pgst[32 + 8 * 17];            /* hook_sim SIM_PGST: header [0..15], DSP line [16..31], slots [32..] */
@@ -4301,6 +4380,28 @@ PGTEXT static void px_dmr_setup(void)
     if (px_state == PG_END) return;                /* late: nothing to send any more */
     dtx.data = sb_buf; dtx.n_data = (int)px_job.len; dtx.n_dpre = (int)(px_job.rate >> 16 & 63u);
     dtx.data_dst = px_job.ric; dtx.dst = px_job.ric; dtx.flco = 3;
+}
+/* key-up of an M17 text job on an M17 channel (m17_tx_setup has made the LSF as for a call): the LSF says packet, the
+   Channel Access Number stays; the text as an SMS packet. Nothing to send (late, no text, a destination that is no
+   callsign): the transmitter starts in its end state */
+PGTEXT static void m17_pkt_setup(void)
+{
+    const char *t = px_job.text;
+    int n = px_job.len > PG_TEXT ? PG_TEXT : (int)px_job.len, i;
+    mtx.mode = M17_TX_MODE_PACKET; mtx.pkt = px_mpkt; mtx.pkt_len = 0;
+    mtx.lsf.type[0] &= 0x07; mtx.lsf.type[1] &= 0x80;                  /* CAN only: packet, no encryption, META empty */
+    if (px_state != PG_AIR) return;
+    if (px_job.ric) {
+        char d[10];
+        if (n < 10) return;
+        for (i = 0; i < 9; i++) d[i] = t[i];
+        while (i > 0 && d[i - 1] == ' ') i--;
+        d[i] = 0;
+        if (!i || m17_call_encode(d, mtx.lsf.dst)) return;
+        t += 9; n -= 9;
+    }
+    mtx.pkt_len = m17_packet_sms(t, n, px_mpkt, (int)sizeof px_mpkt);
+    if (mtx.pkt_len <= 4) mtx.pkt_len = 0;                             /* an empty text */
 }
 /* received data bursts -> ARM, cmd 0x6A, two messages each: {part | band << 1 | slot << 2 | number << 4, data type, 13 bytes}, {.., 12 bytes} */
 #define DR_N 4
@@ -4427,7 +4528,7 @@ PGTEXT static void px_tick(void)
     if (px_state != PG_AIR && ps_read_hdr()) { ps_flush_apply(); ps_publish(PS_MS()); }   /* the ARM's clock, flushes */
     switch (px_state) {
     case PG_IDLE:
-        if (px_read()) { px_seq = px_job.seq; px_res = 0; px_state = PG_REQ; px_t = ms; px_tsend = ms - 1000u; px_dmr = (px_job.rate & PX_DMR) != 0; }
+        if (px_read()) { px_seq = px_job.seq; px_res = 0; px_state = PG_REQ; px_t = ms; px_tsend = ms - 1000u; px_dmr = (px_job.rate & PX_DMR) != 0; px_m17 = !px_dmr && (px_job.rate & PX_M17) != 0; }
         break;
     case PG_REQ:
         if (ms - px_t > PG_KEY_MS) px_finish(PGR_NOKEY);
@@ -4466,6 +4567,16 @@ PGTEXT static int px_keyup(int dv)
         if (!sb_read()) { px_finish(PGR_BAD); return 2; }
         px_state = PG_AIR;
         return 2;
+    }
+    if (px_m17) {                                  /* 3 = this key-up is the job, as an M17 packet */
+        if (!dv) {
+            if (mark == px_seq && (px_state == PG_REQ || px_state == PG_AIR)) px_finish(PGR_NOTFM);
+            return 0;
+        }
+        if (px_state == PG_END && mark == px_seq_done) return 3;   /* too late: nothing goes out (m17_pkt_setup) */
+        if (px_state != PG_REQ || mark != px_seq) return 0;
+        px_state = PG_AIR;
+        return 3;
     }
     if (px_state == PG_END && mark == px_seq_done && !dv) {   /* the ARM's key-up came after the job ended: carrier */
         px_on = 1; px_lead = 0; px_mod.done = 1; return 1;
@@ -4525,6 +4636,7 @@ COLD static void tx_pos_poll(void)
         for (i = 0; i < 20; i++) ytx.pos[i] = pos_dat[i];
         ytx.has_pos = 1;
     } else if (tx_kind == 4) {
+        if (mtx.mode != M17_TX_MODE_VOICE) return;
         if ((mtx.lsf.type[1] & M17_TYPE_GNSS) || mtx.phase > M17_TX_PRE || !pos_read()) return;
         mtx.lsf.type[1] |= M17_TYPE_GNSS;
         for (i = 0; i < 14; i++) mtx.lsf.meta[i] = pos_dat[20 + i];
@@ -4561,6 +4673,7 @@ COLD static void tx_common(int16_t *out, int dv)
         px_on = 0; dd_live = 0;
         i = px_keyup(dv);
         px_air = i == 2;                            /* a DMR data job */
+        px_mair = i == 3;                           /* an M17 text job */
         if (i == 1) tx_on = 0;                      /* a page job: this FM key-up is the page */
         if (!dv || !ht_keyup()) ht_on = 0;
         else tx_on = 0;                             /* MMDVM hotspot host key-up: stock D-STAR carries host frames */
@@ -4601,6 +4714,7 @@ COLD static void tx_common(int16_t *out, int dv)
                 } else if ((txcfg.mode & 0xFF) == 4) {             /* UR "M17...": M17, Codec2 from the mic */
                     tx_kind = 4;
                     if (!m17_tx_setup()) tx_on = 0;                /* no MY callsign / encoder: stay D-STAR */
+                    else if (px_mair) m17_pkt_setup();
 #ifdef DMR_XCODE
                 } else if ((txcfg.mode & 0xFF) == 5) {             /* UR "P25nnn" / "Unnn": P25 group / unit call, src = DMR ID */
                     int k;
@@ -4631,6 +4745,7 @@ COLD static void tx_common(int16_t *out, int dv)
             }
         }
         if (px_air && (!tx_on || tx_kind != 1)) { px_air = 0; tx_on = 0; if (px_state == PG_AIR) px_finish(PGR_NOTFM); }   /* not a DMR channel */
+        if (px_mair && (!tx_on || tx_kind != 4)) { px_mair = 0; tx_on = 0; if (px_state == PG_AIR) px_finish(PGR_NOTFM); }   /* not an M17 channel */
         if (tx_on) {
             dtx.dup = TX_DUP; dtx.shift_syms = TX_SHIFT_OF(tx_setting);
             dtx.n_wake = TX_WAKE; dtx.n_hdr = TX_NHDR; dtx.n_term = 2;
@@ -4840,6 +4955,7 @@ COLD static void tx_common(int16_t *out, int dv)
     if (dv && term_our) term_our_tap();
     if (dd_live && dtx.phase == DMR_TX_DONE && !dtx.unit_live) dd_sent();
     if (px_air && px_state == PG_AIR && dtx.phase == DMR_TX_DONE && !dtx.unit_live && dtx.ctl >= 0x46) px_finish(PGR_SENT);
+    if (px_mair && px_state == PG_AIR && mtx.phase == M17_TX_DONE && !mtx.live) px_finish(mtx.pkt_len ? PGR_SENT : PGR_BAD);
     if (tx_rel) tx_after = ((dtx.n_units - tx_rel_units) & 0xFF) | (((dtx.n_bursts - tx_rel_bursts) & 0xFF) << 8)
                          | ((tx_rel_back ? tx_rel_back - tx_rel : 0xFFFFu) << 16);
     if (tx_pol < 0) for (i = 0; i < 24; i++) out[i] = (int16_t)(out[i] == -32768 ? 32767 : -out[i]);
