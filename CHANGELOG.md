@@ -24,6 +24,9 @@ see [README](README.md#what-has-been-tested).
   did before.
 
 ### Fixed
+- **M17 reception, weak signals and dropouts:** a frame that cannot be decoded is no longer played as a burst of noise, and no longer ends
+  the call by a chance end flag. A call goes on over up to 240 ms without signal (spec 2.2.0; 120 ms before), and a frame whose sync word
+  was lost is still read. PC simulation only, not tried on a radio.
 - **A stray `0xE0` byte on the USB or Bluetooth port** no longer swallows CAT commands while menu 997 is Off.
 - **Installer:** it no longer reports success when the radio did not confirm the last step of a flash.
 - **Installer on Linux:** it no longer stops with "You may not use /dev/ttyACM..." when the radio changes to programming mode and the

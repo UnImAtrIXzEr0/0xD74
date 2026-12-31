@@ -1,10 +1,14 @@
 /* Host test for m17_tx / m17_rx: an M17 voice call rendered to 48 kHz baseband and received by
  * dmr_rx (front end) + m17_rx: LSF callsigns, stream frames, Codec2 payload bytes compared with what was sent.
- *   m17_tx_test [-n noise_rms] [-i] [-late seconds] [-meta] [-type hex] [-after hex] [-z seconds] [baseband.wav]
+ *   m17_tx_test [-n noise_rms] [-i] [-late seconds] [-meta] [-type hex] [-after hex] [-fade ms] [-nosync] [-1] [-busy] [-z seconds] [baseband.wav]
  *   -meta: the sender changes META with every superframe, as position or text in it does
  *   -type: the call's TYPE field; no voice may come out if m17_type_mute says so
  *   -after: before it another caller's with this TYPE, left in the middle: the receiver stands still (squelch closed)
- *           until this call; with -late its LSF is lost too */
+ *           until this call; with -late its LSF is lost too
+ *   -nosync: noise in place of every fifth frame's sync word: these frames are read all the same (all but 2)
+ *   -1: one decode stage per block, as on the DSP; -busy: and none at all in one block of ten or the one after it
+ *   -fade: noise in place of the signal for that long, once a second: no wrong voice, no end of the call, and the voice goes
+ *          on with the first whole frame (up to 200 ms, the 6 frames of the time limit) */
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -16,10 +20,10 @@
 
 #define NV 480                                  /* Codec2 frames sent (6 s) */
 static uint8_t sent[NV + 64][8];
-static int ns, nr, nmatch, first_ok = -1;
+static int ns, nr, nmatch, nwrong, first_ok = -1;
 static uint32_t seed = 4242;
 static uint8_t rnd8(void) { seed = seed * 1103515245u + 12345u; return (uint8_t)(seed >> 16); }
-static int one_stage;
+static int one_stage, busy, nosync;
 static FILE *c2f;                               /* -c2 file: real Codec2 3200 frames instead of random bytes */
 static void vsrc(void *c, uint8_t c2[8])
 {
@@ -29,13 +33,15 @@ static void vsrc(void *c, uint8_t c2[8])
     memcpy(sent[ns < NV + 63 ? ns : NV + 63], c2, 8); ns++;
 }
 static void vquiet(void *c, uint8_t c2[8]) { (void)c; memset(c2, 0, 8); }
+static int fade;        /* ms */
 static int late_skip;   /* frames the receiver missed at the start (late entry) */
 static void vcb(void *c, const uint8_t c2[8])
 {
     (void)c;
     int k = nr;
-    while (k < ns && memcmp(c2, sent[k], 8) && k < late_skip + 64) k++;   /* align after a late start */
+    while (k < ns && memcmp(c2, sent[k], 8) && k < (fade || nosync ? nr : late_skip) + 64) k++;   /* align after a late start */
     if (k < ns && !memcmp(c2, sent[k], 8)) { nmatch++; if (first_ok < 0) first_ok = k; nr = k; }
+    else if (fade) { nwrong++; return; }
     else if (nr >= ns) return;                    /* the end of a call before this one (-after) */
     nr++;
 }
@@ -73,6 +79,12 @@ static void rx_block(int16_t *b)
     }
     if (!rx_on) return;
     dmr_rx_process(&fe, b, 24); ysf_rx_block(&ys); m17_rx_block(&mr);
+    if (busy) {
+        static int hold;
+        nseed = nseed * 1664525u + 1013904223u;
+        if (hold) { hold--; return; }
+        if ((nseed >> 16) % 10 == 0) { hold = 1; return; }
+    }
     if (one_stage) { if (!ysf_rx_service(&ys)) m17_rx_service(&mr); }   /* as the DSP hook: one stage per block */
     else while (ysf_rx_service(&ys) | m17_rx_service(&mr));
 }
@@ -83,7 +95,7 @@ int main(int argc, char **argv)
     static int16_t all[48000 * 20];
     unsigned na = 0;
     int16_t b[24];
-    int blocks = 0, stopped = 0, fails = 0, ai = 1;
+    int nfade = 0, blocks = 0, stopped = 0, fails = 0, ai = 1;
     double late = 0, zs = 0;
     int meta = 0, type = M17_TYPE_VOICE_3200, mute, after = -1;
     /* TYPE -> 0 play, 1 data, 2 encrypted */
@@ -98,13 +110,16 @@ int main(int argc, char **argv)
         if (!strcmp(argv[ai], "-n") && ai + 1 < argc) { noise_rms = atof(argv[ai + 1]); ai += 2; }
         else if (!strcmp(argv[ai], "-late") && ai + 1 < argc) { late = atof(argv[ai + 1]); ai += 2; }
         else if (!strcmp(argv[ai], "-z") && ai + 1 < argc) { zs = atof(argv[ai + 1]); ai += 2; }
+        else if (!strcmp(argv[ai], "-fade") && ai + 1 < argc) { fade = atoi(argv[ai + 1]); ai += 2; }
         else if (!strcmp(argv[ai], "-i")) { invert = 1; ai++; }
         else if (!strcmp(argv[ai], "-meta")) { meta = 1; ai++; }
         else if (!strcmp(argv[ai], "-type") && ai + 1 < argc) { type = (int)strtol(argv[ai + 1], 0, 16); ai += 2; }
         else if (!strcmp(argv[ai], "-after") && ai + 1 < argc) { after = (int)strtol(argv[ai + 1], 0, 16); ai += 2; }
+        else if (!strcmp(argv[ai], "-nosync")) { nosync = 1; ai++; }
+        else if (!strcmp(argv[ai], "-busy")) { one_stage = busy = 1; ai++; }
         else if (!strcmp(argv[ai], "-1")) { one_stage = 1; ai++; }
         else if (!strcmp(argv[ai], "-c2") && ai + 1 < argc) { c2f = fopen(argv[ai + 1], "rb"); ai += 2; }
-        else { fprintf(stderr, "usage: m17_tx_test [-n noise] [-i] [-late s] [-meta] [-type hex] [-after hex] [-z s] [baseband.wav]\n"); return 2; }
+        else { fprintf(stderr, "usage: m17_tx_test [-n noise] [-i] [-late s] [-meta] [-type hex] [-after hex] [-fade ms] [-nosync] [-1] [-busy] [-z s] [baseband.wav]\n"); return 2; }
     }
     dmr_rx_init(&fe, 0, 0, 0); fe.dmr_off = 0;
     ysf_rx_init(&ys, &fe, 0, 0, 0);
@@ -151,6 +166,12 @@ int main(int argc, char **argv)
         m17_tx_render(&tx, b, 24);
         if (na + 24 <= sizeof all / 2) { memcpy(all + na, b, sizeof b); na += 24; }
         rx_on = blocks * 24 / 48000.0 >= late;
+        if (nosync && tx.phase == M17_TX_STREAM && tx.fn > 3 && tx.fn % 5 == 0 && tx.si >= 4 && tx.si < 14)     /* the filter's delay */
+            for (int i = 0; i < 24; i++) b[i] = (int16_t)(5000 * gauss());
+        if (fade && ns < NV - 40 && blocks % 2000 >= 1000 + blocks / 2000 * 13 && blocks % 2000 < 1000 + blocks / 2000 * 13 + 2 * fade) {   /* another phase each time */
+            for (int i = 0; i < 24; i++) { double v = 9000 * gauss(); b[i] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
+            if (blocks % 2000 == 1000 + blocks / 2000 * 13) nfade++;
+        }
         rx_block(b);
         blocks++;
         if (tx.phase == M17_TX_DONE && !tx.live) break;
@@ -164,7 +185,13 @@ int main(int argc, char **argv)
            mr.n_end, mr.n_vframes, mr.pol);
     printf("voice: %d of %d sent frames received exact (first match at %d)\n", nmatch, ns, first_ok);
     if (strcmp(got_src, "N0CALL") || strcmp(got_dst, "M17-672 E")) { printf("FAIL: callsigns '%s' '%s'\n", got_src, got_dst); fails++; }
-    if (noise_rms == 0 && late == 0) {
+    if (fade) {
+        int lost = 2 * (fade / 40 + 2) * nfade;       /* the frames it touches */
+        printf("fades %d of %d ms: %d frames missing (at most %d), %d wrong, %u ends\n", nfade, fade, ns - nmatch, lost, nwrong, mr.n_end);
+        if (nwrong || mr.n_end != 1 || ns - nmatch > lost) { printf("FAIL: fades\n"); fails++; }
+    } else if (nosync) {
+        if (ns - nmatch > (busy ? 10 : 4) || mr.n_end != 1) { printf("FAIL: frames without their sync word\n"); fails++; }
+    } else if (noise_rms == 0 && late == 0) {
         if (mr.n_lsf_ok != (after >= 0 ? 2u : 1u) || mr.n_end != 1) { printf("FAIL: LSF / end\n"); fails++; }
         if (nmatch != (mute ? 0 : ns)) { printf("FAIL: voice\n"); fails++; }
     }

@@ -455,9 +455,9 @@ COLD static int m17_call_band(void)
     if (!m17_on) return -1;
     for (i_m17 = 0; i_m17 < 2; i_m17++) {
         b = i_m17 == 0 ? (owner >= 0 ? owner : 0) : (owner >= 0 ? 1 - owner : 1);
-        /* in a call and a frame decoded within the last 4 frames (160 ms): a lost end cannot hold the other band. Nor can
+        /* in a call and a frame decoded within the receiver's own limit: a lost end cannot hold the other band. Nor can
            a band that is skipped: its clock stands still, soon after a data or encrypted call (no voice: never the owner) */
-        if (m17s[b]->in_call && !skipping[b] && (uint32_t)(rxs[b]->t - m17s[b]->last_ok_t) < 4u * 1920u) return b;
+        if (m17s[b]->in_call && !skipping[b] && (uint32_t)(rxs[b]->t - m17s[b]->last_ok_t) < M17_LOST_SAMPLES) return b;
     }
     return -1;
 }

@@ -12,8 +12,20 @@
 
 
 #define FRAME_SAMPLES (M17_SYMS * DMR_SPS)   /* 1920 = 40 ms */
-#define FLY_MAX     4
-#define FLY_MIN_C2  0.45f
+#define FLY_MAX     6                         /* M17_LOST_SAMPLES */
+#define FLY_LATE    400                      /* samples after its sync a frame can still be started: the LSF's result takes 11 blocks */
+#define FLY_C2      0.45f                    /* a flywheel frame gives way to a real sync on the grid */
+#define AVG_MAX     12                       /* frames in the level average */
+/* a stream frame is noise when the Viterbi decoder had to go against its soft bits by more than this (sum over the
+   bits it flipped, 2 K5_ERASE for one that was certain). PC simulation: noise 230 to 390, mean 300; frames received
+   right 95 % below 104 at 5 dB C/N in 12.5 kHz, 95 % below 154 at 4 dB */
+#define M17_METRIC_MAX 150
+/* nor is it one when its soft bits are doubtful as a whole (a carrier without modulation, another station's preamble at
+   the old levels, the silence between two: 777 and up; frames received right at 4 dB: up to 725). 168: the 24 punctured
+   bits */
+#define M17_COST_MAX   (168 + 740)
+#define M17_COST_MAX_L (168 + 600)           /* and its LICH was unreadable: half silence, half a preamble gets 700 */
+#define M17_METRIC_END 80                    /* the end flag of a doubtful frame ends nothing (the time limit does) */
 #define SYNC_THR    0.90f                    /* 8-symbol pattern: frames are validated by CRC / Golay anyway */
 #define PRE_MIN     0.85f                    /* >= 7 of 8 preamble symbols */
 
@@ -34,40 +46,67 @@ static float sync_fit(m17_rx_t *m, uint32_t ts, float *g, float *c)
     return cov * cov / (den * vy);
 }
 
-M17_COLD static int start_frame(m17_rx_t *m, uint32_t t, int search, float min_c2)
+/* preamble (+3 -3 ... ending -3) right before an LSF sync, in the LSF-fit's units: the share of its last 8 symbols that
+   are outer (|u| > 1.5) with the expected sign */
+M17_COLD static float pre_score(m17_rx_t *m, uint32_t ts, float g, float c)
 {
-    float best = -1, g = 0, c = 0, pre = 0;
-    int d, best_d = 0, k;
-    for (d = -search; d <= search; d++) {
+    float pre = 0;
+    int k;
+    for (k = 0; k < 8; k++) {
+        float u = (DMR_YAT(m->fe, ts - 80u - (uint32_t)(7 - k) * DMR_SPS) - c) / g;
+        if (((k & 1) ? -u : u) > 1.5f) pre += 1.0f;
+    }
+    return pre / 8.0f;
+}
+
+M17_COLD static int start_frame(m17_rx_t *m, uint32_t t)
+{
+    float best = -1, g = 0, c = 0;
+    int d, best_d = 0;
+    for (d = -1; d <= 1; d++) {
         float gg, cc, q = sync_fit(m, t + (uint32_t)d, &gg, &cc);
         if (q > best) { best = q; best_d = d; g = gg; c = cc; }
     }
-    if (best < min_c2 || g == 0.0f) return 0;
+    if (g == 0.0f) return 0;
     m->ts = t + (uint32_t)best_d; m->g = g; m->c = c;
-    /* preamble (+3 -3 ... ending -3) right before an LSF sync, in the LSF-fit's units: count the symbols
-       that are outer (|u| > 1.5) with the expected sign */
-    for (k = 0; k < 8; k++) {
-        float u = (DMR_YAT(m->fe, m->ts - 80u - (uint32_t)(7 - k) * DMR_SPS) - c) / g;
-        if (((k & 1) ? -u : u) > 1.5f) pre += 1.0f;
-    }
-    m->pre = pre / 8.0f;
+    m->pre = pre_score(m, m->ts, g, c);
     m->nsym = 0; m->active = 1;
     return 1;
+}
+
+/* a sync off the running call's grid: another transmission's LSF, by its polarity, its level (the inner symbols of the
+   payload make the same pattern, at a third of it) and the preamble before it? Only once frames are missing: the
+   payload of a good call looks like all that now and then (once in 30 s), and a preamble alone takes 40 ms */
+M17_COLD static int new_lsf(m17_rx_t *m, uint32_t t)
+{
+    float g, c, q;
+    if (!m->fly_run && !m->bad_run) return 0;
+    sync_fit(m, t, &g, &c);
+    if (!m->pol || g * (float)m->pol <= 0) return 0;
+    q = g / m->ag;                                   /* (m->ag has the polarity too) */
+    return q > 0.45f && q < 3.5f && pre_score(m, t, g, c) >= PRE_MIN;
 }
 
 M17_COLD static void on_sync(void *ctx, uint32_t t, int sign, float c2)
 {
     m17_rx_t *m = (m17_rx_t *)ctx;
+    int32_t de = 0;
     (void)sign;
     m->n_sync++;
     if (m->ready) return;
+    /* the grid: the frame being collected, or where the next one is due (m17_rx_block). Off it, a chance match in the
+       payload would take over from a frame whose own sync was lost */
     if (m->fly_ok) {
-        int32_t de = (int32_t)(t - m->expect);
-        if (de < -30 || de > 30) return;
+        de = (int32_t)(t - m->expect);
+        if (!m->active && de > FLY_LATE) { m->fly_ok = 0; de = 0; }    /* long past, m17_rx_block has not run since */
+    }
+    if (de < -30 || de > 30) {
+        if (!new_lsf(m, t)) return;
+        m->fly_ok = 0; m->active = 0;
     }
     if (m->active && c2 <= m->start_c2) return;
-    if (start_frame(m, t, 1, 0.0f)) {
-        int32_t de = (int32_t)(m->ts - m->expect);
+    if (start_frame(m, t)) {
+        de = (int32_t)(m->ts - m->expect);
         m->start_c2 = c2;
         m->on_grid = m->fly_ok && de > -20 && de < 20;
         if (m->on_grid) m->fly_run = 0;
@@ -85,12 +124,21 @@ void m17_rx_block(m17_rx_t *m)
         }
         if (m->nsym == M17_PLD_SYMS) {
             m->active = 0; m->ready = 1; m->ready_ts = m->ts;
+            if (m->fly_ok) {                         /* the previous frame's result may have come after this one's sync */
+                int32_t de = (int32_t)(m->ts - m->expect);
+                if (de > -20 && de < 20) { if (!m->on_grid) m->fly_run = 0; m->on_grid = 1; }
+            }
             m->fg = m->g; m->fc = m->c; m->fpre = m->pre; m->fgrid = m->on_grid;
+            /* in a call the next one follows, whatever this one turns out to be: its result may come after the next sync */
+            if (m->in_call && m->on_grid) { m->expect += FRAME_SAMPLES; m->fly_ok = 1; }
         }
     } else if (!m->ready && m->fly_ok && (int32_t)(fe->t - (m->expect + 12)) >= 0) {
-        m->fly_ok = 0;
-        if (m->fly_run < FLY_MAX && (int32_t)(fe->t - m->expect) < 200 && start_frame(m, m->expect, 2, FLY_MIN_C2)) {
-            m->start_c2 = FLY_MIN_C2; m->on_grid = 1; m->fly_run++; m->n_fly++;
+        /* no sync where a frame is due: it is there all the same, with the levels of the frames before */
+        if (m->fly_run >= FLY_MAX || (int32_t)(fe->t - m->expect) > FLY_LATE) m->fly_ok = 0;
+        else {
+            m->ts = m->expect; m->g = -m->ag; m->c = m->ac; m->pre = 0;
+            m->nsym = 0; m->active = 1;
+            m->start_c2 = FLY_C2; m->on_grid = 1; m->fly_run++; m->n_fly++;
         }
     }
 }
@@ -148,10 +196,10 @@ M17_COLD static int other_call(const m17_rx_t *m, const m17_lsf_t *l)
 /* stage 0: frame type, soft bits, derandomize, deinterleave, LICH */
 M17_COLD static void service_frame(m17_rx_t *m)
 {
-    float gn, ig;
+    float gn, cn, ig;
     int k, lsf;
     m->ready = 0;
-    if ((m->fe->t - m->last_ok_t) > 3u * FRAME_SAMPLES) { m->in_call = 0; m->lich_mask = 0; }
+    if ((m->fe->t - m->last_ok_t) > M17_LOST_SAMPLES) { m->in_call = 0; m->lich_mask = 0; }
     if (!m->fgrid && m->fly_ok) {                   /* the previous frame's result may have come after this sync */
         int32_t de = (int32_t)(m->ready_ts - m->expect);
         if (de > -20 && de < 20) { m->fgrid = 1; m->fly_run = 0; }
@@ -159,11 +207,16 @@ M17_COLD static void service_frame(m17_rx_t *m)
     if (m->pol) lsf = (m->fg > 0) == (m->pol > 0);
     else lsf = m->fpre >= PRE_MIN;
     m->kind = lsf ? 0 : 1;
-    gn = lsf ? m->fg : -m->fg;
+    gn = lsf ? m->fg : -m->fg; cn = m->fc;
+    if (!lsf && m->fgrid && m->an && m->bad_run < 2) {   /* two bad frames: perhaps another station's levels by now */
+        float a = 1.0f / (float)(m->an + 1);
+        gn = m->ag + a * (gn - m->ag); cn = m->ac + a * (cn - m->ac);
+    } else m->an = 0;
+    m->ug = gn; m->uc = cn;
     ig = 1.0f / gn;
     for (k = 0; k < M17_PLD_SYMS; k++) {
         uint8_t hi, lo;
-        sym_soft((m->sv[k] - m->fc) * ig, &hi, &lo);
+        sym_soft((m->sv[k] - cn) * ig, &hi, &lo);
         if (m17_rand_bit(2 * k)) hi = (uint8_t)(K5_Q - hi);
         if (m17_rand_bit(2 * k + 1)) lo = (uint8_t)(K5_Q - lo);
         m->t3[m17_intrl(2 * k)] = hi;
@@ -211,34 +264,52 @@ M17_COLD static void service_vit_start(m17_rx_t *m)
         k5_begin(&m->vit, 244);
     } else {
         for (i = 0; i < 296; i++) m->cs[i] = m17_p2(i) ? m->t3[96 + k++] : K5_ERASE;
+        for (i = 0, k = 0; i < 296; i++) k += m->cs[i] < K5_ERASE ? m->cs[i] : K5_Q - m->cs[i];
+        m->floor = k;                                /* the path metric if no bit had to be flipped */
         k5_begin(&m->vit, 148);
     }
+}
+
+/* a decoded frame: the next one is due 40 ms after it, with its levels */
+static void good_frame(m17_rx_t *m)
+{
+    uint32_t nx = m->ready_ts + FRAME_SAMPLES;
+    m->last_ok_t = m->fe->t;
+    if (!m->fly_ok || (int32_t)(m->expect - nx) < 100) m->expect = nx;      /* else the grid is a frame further already */
+    m->fly_ok = 1;
+    m->ag = m->ug; m->ac = m->uc; m->bad_run = 0; m->fly_run = 0;
+    if (m->an < AVG_MAX - 1) m->an++;
 }
 
 /* stage 3: traceback; LSF: CRC; stream: frame number + 2 Codec2 frames */
 M17_COLD static void service_viterbi(m17_rx_t *m)
 {
     if (m->kind == 0) {
+        m17_lsf_t l;
         k5_end(&m->vit, db, 240);
-        bits_to_bytes(db, 240, (uint8_t *)&m->lsf);
-        if (!m17_lsf_crc_ok(&m->lsf)) { m->n_lsf_bad++; return; }
+        bits_to_bytes(db, 240, (uint8_t *)&l);
+        if (!m17_lsf_crc_ok(&l)) { m->n_lsf_bad++; return; }      /* the running call's LSF stays */
+        m->lsf = l;
         m->n_lsf_ok++;
         m->pol = m->fg > 0 ? 1 : -1;
-        m->last_ok_t = m->fe->t;
-        m->expect = m->ready_ts + FRAME_SAMPLES; m->fly_ok = 1;
+        good_frame(m);
         set_call(m, 0);
     } else {
         uint8_t pl[18];
-        k5_end(&m->vit, db, 144);
+        int cost = k5_end(&m->vit, db, 144);
+        m->metric = cost - m->floor;
+        if (m->metric > M17_METRIC_MAX || cost > (m->lich_cnt < 0 ? M17_COST_MAX_L : M17_COST_MAX)) {   /* noise: neither voice nor an end flag */
+            m->n_bad++; m->bad_run++;
+            return;                                  /* the grid stays where good frames put it */
+        }
         bits_to_bytes(db, 144, pl);
         m->fn = (uint16_t)(pl[0] << 8 | pl[1]);
-        m->last_ok_t = m->fe->t;
-        m->expect = m->ready_ts + FRAME_SAMPLES; m->fly_ok = 1;
+        good_frame(m);
         if (m->voice_cb && m->in_call && !m->mute) {   /* voice only inside an identified call */
             m->voice_cb(m->ctx, pl + 2); m->voice_cb(m->ctx, pl + 10);
             m->n_vframes += 2;
         }
-        if ((m->fn & 0x8000u) && m->in_call) str_end(m);
+        if ((m->fn & 0x8000u) && m->in_call && m->metric <= M17_METRIC_END) str_end(m);
     }
 }
 
@@ -263,6 +334,7 @@ int m17_rx_service(m17_rx_t *m)
 M17_COLD void m17_rx_restart(m17_rx_t *m)
 {
     m->active = 0; m->ready = 0; m->stage = 0; m->fly_ok = 0; m->fly_run = 0;
+    m->an = 0; m->bad_run = 0;
     m->in_call = 0; m->lich_mask = 0;               /* no time passed in fe->t: what comes now may be another call */
 }
 
