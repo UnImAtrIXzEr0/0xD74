@@ -3625,7 +3625,10 @@ static const float m17_sw_dc[8]  = { M17_SW_DC };
 #endif
 static const float tx_dv_dc[8] = { TX_DV_DC };
 
-#define TX_PRE_BLOCKS 200                 /* 100 ms of stock D-STAR first (it was: to measure its peak) */
+#ifndef TX_PRE_DV
+#define TX_PRE_DV 0                       /* settings (bit mask) that keep the stock D-STAR preamble there, to compare */
+#endif
+#define TX_PRE_BLOCKS 200                 /* 100 ms of bare carrier first (the stock D-STAR generator's peak is measured meanwhile) */
 #ifdef TX_MEASURE
 /* measurement: odd settings keep stock D-STAR on air for 2 s first (key-up transient vs DMR start);
    DC staircase in symbol units (1 = amp/3 = 648 Hz nominal), 4 wake bursts (240 ms) per step,
@@ -3644,12 +3647,15 @@ static const float tx_meas_dc[6] = { 0.0f, 0.3f, 0.6f, 0.9f, 1.2f, -0.3f };
    reaches the air only as a transient decaying within tens of ms), so the DMR baseband loses its
    low-frequency content (burst means). Pre-distort with the inverse of a first-order high-pass of
    time constant tau: y = x + s / (tau*fs), s = leaky integral of x (leak TX_HPC_LEAK s keeps it
-   bounded: the cascade is then a high-pass with time constant ~TX_HPC_LEAK). 0 = off. */
+   bounded: the cascade is then a high-pass with time constant ~TX_HPC_LEAK). 0 = off.
+   51 ms measured on a cable, 2026-12-31: after the M17 end marker the carrier came back from -902 to -511 Hz in 29 ms.
+   After our output the DSP only scales, so the high-pass is in the radio's hardware. Without this the four levels
+   wander against the carrier with the data (computed, rms: YSF 88 Hz, M17 73, P25 51, NXDN 45, DMR 42; with it 26, 14, 5, 11, 23) */
 #ifndef TX_HPC_MS
 #define TX_HPC_MS 0, 10, 15, 22, 33, 50, 75, 110
 #endif
 #ifndef TX_HPC_LEAK
-#define TX_HPC_LEAK 0.5f
+#define TX_HPC_LEAK 1.0f
 #endif
 static const float tx_hpc_ms[8] = { TX_HPC_MS };
 static float tx_hpc_s;
@@ -4905,6 +4911,10 @@ COLD static void tx_common(int16_t *out, int dv)
             }
 #endif
             if (tx_blocks < TX_PRE(tx_setting) || (tx_peak < 200 && tx_blocks < 2000)) {   /* stock D-STAR on air */
+#ifndef TX_MEASURE
+                if (!(TX_PRE_DV >> tx_setting & 1)) for (i = 0; i < 24; i++) out[i] = 0;
+                /* bare carrier while the power settles: no receiver of ours wants D-STAR's 1010..., and it moved the carrier */
+#endif
 #ifdef SLOTKEY
                 if (sk_tx) sk_out(out);
 #endif

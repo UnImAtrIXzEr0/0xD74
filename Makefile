@@ -18,8 +18,9 @@ LOGO      ?= --image boot_logo.png
 # DV-mode 4FSK modulator gain/DC/high-pass per band, DMR wake-up/header/slot settings, test default target.
 # TX_SWEEP: number of key-ups (since power-on) allowed to be digital; the stock default (8) is a test limit.
 # Never add the calibration switches (TX_WAKE_SWEEP, TX_SHIFT_SWEEP, TX_DL_SWEEP, TX_B_SWEEP) here.
-DSP_FLAGS := '-DTX_DV_K=1.62f,1.62f,1.62f,1.62f,1.62f,1.62f,1.62f,1.62f' '-DTX_DV_DC=0,0,0,0,0,0,0,0' \
-             '-DTX_HPC_MS=0,0,0,0,0,0,0,0' '-DTX_WAKE=40' '-DTX_NHDR=10' '-DTX_DUP=1' '-DTX_SWEEP=100000' \
+TX_HPC    := '-DTX_HPC_MS=51,51,51,51,51,51,51,51'
+DSP_FLAGS  = '-DTX_DV_K=1.62f,1.62f,1.62f,1.62f,1.62f,1.62f,1.62f,1.62f' '-DTX_DV_DC=0,0,0,0,0,0,0,0' \
+             $(TX_HPC) '-DTX_WAKE=40' '-DTX_NHDR=10' '-DTX_DUP=1' '-DTX_SWEEP=100000' \
              '-DTX_FLCO=3' '-DTX_DST=9990u'
 DSP_CALLP := --callp 1180bd8c=d74_txmod --callp 1180bd78=d74_txmod_dv
 
@@ -47,15 +48,18 @@ endif
 # which the codeplug editor and the installer use. Also a log of the last steps and a memory read that works while the UI
 # hangs (tools/hangdump.py); if a task hangs, both go to CRASH.LOG by themselves (walk.c hang_check).
 # SLOTKEY=1: TEST FIRMWARE that switches the transmitter in the DMR slot rhythm, unmodulated, for measurements, never on a
-# repeater's channel (src/arm/slotkey.c; controlled with tools/slotkey.py). Shows itself as V2.15-T2, keeps the stock
+# repeater's channel (src/arm/slotkey.c; controlled with tools/slotkey.py). Shows itself as V2.15-T3, keeps the stock
 # power-on logo (that is where the room comes from) and has the development CAT commands. Never a release
 ifeq ($(SLOTKEY),1)
 ifeq ($(CRASHLOG),1)
 $(error SLOTKEY=1 and CRASHLOG=1 use the same memory at 0x80001C00: build one of them)
 endif
 DSP_DBG   += -DSLOTKEY
+# for the measurements key-ups take turns from power-on: 1 both new, 2 only the bare carrier at the start, 3 only the
+# high-pass compensation, 4 neither (as V2.15-f5), 5 = 1 ... (status packet 0xA5000004 has the setting, counted from 0)
+TX_HPC    := '-DTX_HPC_MS=51,0,51,0,51,0,51,0' '-DTX_PRE_DV=0xCC'
 LOGO      :=
-ARM_SK    := SLOTKEY=1 VERSION=V2.15-T2
+ARM_SK    := SLOTKEY=1 VERSION=V2.15-T3
 endif
 ARM_CAT := $(if $(filter 1,$(DEBUG) $(SMSLOG) $(SLOTKEY)),1,0)
 ifeq ($(DEBUG),1)
