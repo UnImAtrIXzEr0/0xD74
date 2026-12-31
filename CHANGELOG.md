@@ -5,7 +5,8 @@ you update: see [Flash](README.md#flash).
 
 ## Unreleased
 
-This fork of 0xD74 is now called **Kenwouldn't** (UnImAtrIXzEr0/kenwouldnt) and shows its version as V2.15-f5. What was tested on a radio and what was not:
+This fork of 0xD74 is now called **Kenwouldn't** (UnImAtrIXzEr0/kenwouldnt) and counts its versions anew: the next build is **K1.0**, after
+V2.15-f5. What was tested on a radio and what was not:
 see [README](README.md#what-has-been-tested).
 
 ### Added

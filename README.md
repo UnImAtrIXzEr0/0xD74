@@ -46,7 +46,7 @@ working.
 
 ## What this fork changes
 
-Compared with 0xD74 V2.15. The [changelog](CHANGELOG.md) has every change.
+Compared with 0xD74 V2.15. Kenwouldn't counts its versions anew from K1.0, which follows V2.15-f5. The [changelog](CHANGELOG.md) has every change.
 
 - **M17 receive:** joining a call in progress works reliably (it failed in 12 of 24 simulated runs when the sender's extra data kept
   changing, now in none). Encrypted calls and data show as `M17 ENC` and `M17 DATA` instead of playing as noise.
@@ -95,8 +95,8 @@ independent decoder ([sdrpp-air-interface-analyzer](https://github.com/UnImAtrIX
 recordings of a Yaesu FTM-400D.
 
 **Not tested on a radio yet:** those corrections in everyday use, the codeplug editor with a real radio, battery life, and the new power-on
-logo and name: the V2.15-f5 that was flashed still had the old ones, and no firmware has been built with the new ones yet. Both would show
-the same version on the radio.
+logo and name: the V2.15-f5 that was flashed still had the old ones, and no firmware has been built with the new ones yet. The next one
+will show **K1.0**.
 
 **Taken over from 0xD74:** where this README says *0xD74's tests*, and in the figures under [Known issues](#known-issues), the results are
 those of 0xD74 or OpenD74 with their versions. This fork has not repeated them.
@@ -143,7 +143,7 @@ Also included:
   selects the mode.
 - **UR-field transmit targets.** Type `TG91`, `YSF`, `NX10`, `M17ECHO` or `P2510` as the UR call in DV mode.
 - **Menu items** for DMR ID, DMR color code, NXDN ID, Pager RIC, Digital TX Trim, MMDVM and P25 NAC
-  (Configuration → System 992–998), and Voice AGC, DMR RX filter, DMR OVCM, YSF TX, Position TX and DMR APRS ID (Digital Modes 650–655), and Pager TX Rate, Pager TX Call, Pager RX and Pager Clock (Pager 660–663), Rubric 1–10 (Rubrics 670–679). Menu 991 shows this firmware's version (V2.15-f5, also shown as "Current Version" in
+  (Configuration → System 992–998), and Voice AGC, DMR RX filter, DMR OVCM, YSF TX, Position TX and DMR APRS ID (Digital Modes 650–655), and Pager TX Rate, Pager TX Call, Pager RX and Pager Clock (Pager 660–663), Rubric 1–10 (Rubrics 670–679). Menu 991 shows this firmware's version (K1.0, also shown as "Current Version" in
   programming mode), while CAT `FV` still reports V1.11 so Kenwood's software keeps working.
 - **Text messages over DMR** (BrandMeister's SMS and other radios), written and read like APRS messages. See
   [Text messages over DMR](#receive-each-channel-monitors-what-it-is-for).
@@ -981,7 +981,7 @@ programming mode, with a power-cycle in between. The order doesn't matter.
    make flash-arm PORT=/dev/cu.usbmodemXXXX
    ```
 4. Turn the radio off, then **on normally**. You should see the power-on logo (*Kenwouldn't. So we did.*), and
-   **Menu → Configuration → System → 991 Version** should show **V2.15-f5**.
+   **Menu → Configuration → System → 991 Version** should show **K1.0**.
 
 Notes:
 - **The bootloader is never touched.** The flasher refuses to write below flash `0x00200000`. Whatever goes wrong
@@ -994,7 +994,7 @@ Notes:
   .venv/bin/python tools/thd74flash.py flashseg --port … --segment DATA_00E0 --image re/v111/02_DATA_00E0_00e00000.bin --execute
   .venv/bin/python tools/thd74flash.py flashstock --port … --firmware re/v111/00_FIRMWARE_00200000.bin --execute
   ```
-- **The version in programming mode** shows this firmware's version (V2.15-f5). CAT `FV` keeps answering V1.11, so
+- **The version in programming mode** shows this firmware's version (K1.0). CAT `FV` keeps answering V1.11, so
   Kenwood's PC programming software still recognises the radio.
 
 ## Troubleshooting
