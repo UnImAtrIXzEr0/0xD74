@@ -4614,13 +4614,16 @@ COLD static void dv_eot_now(volatile uint8_t *rel)
 /* test firmware (src/arm/slotkey.c): this key-up is a plain carrier, switched by the ARM. TXCFG word 15 = 2 | ms << 8, and the ARM
    sets bit 2 when it wants the transmission ended. sk_max: the DSP's own limit, blocks of 0.5 ms. It needs neither the ARM's
    timer nor its UART: past it, or asked to, the key-up ends the way a refused one does (WOP_DROP until it is off) */
-static int sk_tx, sk_mark;
+static int sk_tx, sk_mark, sk_mod;
 static uint32_t sk_max;
+static float sk_hpc;                     /* high-pass compensation of this key-up, every mode: SKC[6] = 0x48500000 + ms, + 1 = off, else as built */
 /* the carrier's frequency jumps by some 300 Hz at every switch-on and the PLL needs 3 ms to pull it back (measured). A fixed curve
    against it, loaded over USB (tools/slotkey.py curve): 56 points in Hz, 0.25 ms apart or as given, from the ARM's switch-on time + shift.
    Both cores read the same timer (Timer64P2, 92.8 MHz, a round = 100 ms); the ARM writes the next switch-on ahead of time.
    0x80001C00: magic, next switch-on (compare value, above the round = none), shift in us, power boosted, spacing in us; 0x80001C40: the points
-   (int16); 0x80001CC0 ours: samples corrected, longest delay of our block in ticks */
+   (int16); 0x80001CC0 ours: samples corrected, longest delay of our block in ticks, start of the first symbol of the next burst (timer
+   value at our output; above the round = none), bursts sent.
+   TXCFG word 15 bit 3: the call is sent for real, one burst every 60 ms, the curve on top; the ARM makes its gap fit that value */
 #define SKC_ADDR  0x80001C00u
 #define SKC_MAGIC 0x31434B53u            /* "SKC1" */
 #define SKC_N     56
@@ -4652,7 +4655,16 @@ static int sk_diff(int a, int b)         /* a - b on the timer's circle */
     int d = a - b;
     return d > SK_ROUND / 2 ? d - SK_ROUND : d < -(SK_ROUND / 2) ? d + SK_ROUND : d;
 }
-/* a marked key-up's 24 samples: the plain carrier, or the curve. Once per block */
+/* samples from the end of this block until the next burst of our slot begins, at the start of its first symbol; < 0: none comes */
+COLD static int sk_next(void)
+{
+    int pos = dtx.unit_dup * DMR_TX_UNIT_SYMS + dtx.unit_sym, n;
+    if (!sk_mod || dtx.phase == DMR_TX_IDLE || dtx.phase == DMR_TX_DONE) return -1;
+    n = pos ? 2 * DMR_TX_UNIT_SYMS - pos : 0;
+    n = n * 10 + (dtx.sub ? 10 - dtx.sub : 0) + (dtx.stop_req ? 0 : dtx.hold * 10);
+    return n + DMR_TX_GUARD * 10 + 40 - 5;     /* 40: the middle of the 81 taps (dmr_rrc.h); a symbol begins half its length earlier */
+}
+/* a marked key-up's 24 samples: the plain carrier or the call, and the curve. Once per block */
 COLD static void sk_out(int16_t *out)
 {
     int i, d, t = (int)SK_TIM(), rel = 0, run = 0;
@@ -4667,6 +4679,9 @@ COLD static void sk_out(int16_t *out)
         for (i = 0; i < SKC_N; i++) { int v = p[i]; sk_hz[i] = (int16_t)(v > 1500 ? 1500 : v < -1500 ? -1500 : v); }
         sk_over = sk_bst = 0;
         sk_clk = t; sk_clk_ok = 1; sk_dmax = 0; sk_ncor = 0;
+#ifndef HOST
+        ((volatile uint32_t *)SKC_ADDR)[50] = 0xFFFFFFFFu;
+#endif
     } else {                                /* our call comes late, never early: follow the earliest ones */
         sk_clk += 46400; if (sk_clk >= SK_ROUND) sk_clk -= SK_ROUND;
         d = sk_diff(t, sk_clk);
@@ -4677,17 +4692,27 @@ COLD static void sk_out(int16_t *out)
     if (sk_curve && SKC[1] < (uint32_t)SK_ROUND) { run = 1; rel = sk_diff(sk_clk, (int)SKC[1]) - sk_shift; }
     for (i = 0; i < 24; i++) {
         float x = ((float)rel + (float)i * (92800.0f / 48.0f)) * sk_per;
-        out[i] = 0;
+        if (!sk_mod) out[i] = 0;
         if (run && x >= 0 && x < (float)(SKC_N - 1)) {
             int k = (int)x;
             float hz = (float)sk_hz[k] + (x - (float)k) * (float)(sk_hz[k + 1] - sk_hz[k]);
             hz *= (float)TX_DV_PEAK / 1200.0f;                /* the stock's D-STAR: 2453 = 1200 Hz (measured) */
+            hz += (float)out[i];
             out[i] = (int16_t)(hz + (hz < 0 ? -0.5f : 0.5f));
             sk_ncor++;
         }
     }
-#ifndef HOST
+    d = sk_next();
+    if (d >= 0) {                           /* this block's 24 samples are rendered: sk_clk + 0.5 ms + d samples */
+        uint32_t u = (uint32_t)sk_clk + 46400u + (uint32_t)(((uint32_t)d * 5800u + 1u) / 3u);
+        while (u >= (uint32_t)SK_ROUND) u -= (uint32_t)SK_ROUND;
+        d = (int)u;
+    }
+#ifdef HOST
+    sim_skc[50] = (uint32_t)d; sim_skc[51] = (uint32_t)dtx.n_bursts;
+#else
     ((volatile uint32_t *)SKC_ADDR)[48] = sk_ncor; ((volatile uint32_t *)SKC_ADDR)[49] = (uint32_t)sk_dmax;
+    ((volatile uint32_t *)SKC_ADDR)[50] = (uint32_t)d; ((volatile uint32_t *)SKC_ADDR)[51] = (uint32_t)dtx.n_bursts;
     *(volatile uint32_t *)0x01844040u = SKC_ADDR + 192u; *(volatile uint32_t *)0x01844044u = 16;      /* write back */
 #endif
 }
@@ -4798,6 +4823,7 @@ COLD static void tx_common(int16_t *out, int dv)
 #ifdef SLOTKEY
             sk_mark = dv && txcfg_read() && (txcfg.deny & 2u);
             sk_tx = tx_on && sk_mark && tx_kind == 1;      /* marked, but not DMR any more or no ID: refused below, silent */
+            sk_mod = sk_tx && (txcfg.deny & 8u);
             sk_max = (txcfg.deny >> 8) * 2u; sk_clk_ok = 0;
             if (sk_tx) walk_st = W_OFF;
             else
@@ -4806,6 +4832,10 @@ COLD static void tx_common(int16_t *out, int dv)
             else if (walk_st == W_DENY) walk_st = W_OFF;
 #endif
             tx_setting = tx_on ? (int)((tx_n - 1) % 8) : 0xFF;
+#ifdef SLOTKEY
+            sk_inv();
+            { uint32_t v = SKC[6] ^ 0x48500000u; sk_hpc = v == 1u ? 0.0f : v >= 5u && v <= 500u ? (float)v : tx_hpc_ms[tx_setting & 7]; }
+#endif
             if (tx_on) {
                 for (i = 0; i < (int)sizeof dtx; i++) ((char *)&dtx)[i] = 0;
                 dtx.src = src; dtx.dst = dst; dtx.flco = (int)flco; dtx.cc = (int)cc;
@@ -4932,7 +4962,7 @@ COLD static void tx_common(int16_t *out, int dv)
             else if (tx_kind == 5) p25_tx_start(&ptx);
             else {
 #ifdef SLOTKEY
-                if (sk_tx) { dtx.n_wake = 0; dtx.pre_syms = 0; dtx.shift_syms = 0; own_ok = 0; }    /* no walk, no phase: nothing is sent */
+                if (sk_tx) { dtx.n_wake = 0; dtx.pre_syms = sk_mod ? 2 * DMR_TX_UNIT_SYMS : 0; dtx.shift_syms = 0; own_ok = 0; }    /* no walk, no phase; the ARM needs a period to get ready */
                 else
 #endif
                 if (!term_our) tx_align();
@@ -5051,8 +5081,14 @@ COLD static void tx_common(int16_t *out, int dv)
 #ifdef M17_SWEEP
         if (tx_kind == 4) tx_dc = (int)(m17_sw_dc[tx_setting & 7] * (float)tx_peak);
 #endif
+#ifdef SLOTKEY
+        if (sk_hpc > 0.0f) {
+            float kc = 1.0f / (sk_hpc * 48.0f),
+#else
         if (tx_hpc_ms[tx_setting] > 0.0f) {
-            float kc = 1.0f / (tx_hpc_ms[tx_setting] * 48.0f), kl = 1.0f / (TX_HPC_LEAK * 48000.0f), c = 0;
+            float kc = 1.0f / (tx_hpc_ms[tx_setting] * 48.0f),
+#endif
+                  kl = 1.0f / (TX_HPC_LEAK * 48000.0f), c = 0;
             for (i = 0; i < 24; i++) {
                 float x = (float)(out[i] + tx_dc), y;
                 tx_hpc_s += x - tx_hpc_s * kl;

@@ -1,8 +1,10 @@
 /* Test firmware for the DMR slot rhythm, DSP side (src/dsp/hook.c, SLOTKEY): a key-up the ARM marks (TXCFG word 15 = 2) is a plain
  * carrier, ends as usual, and leaves nothing behind for the next one.   ./slotkey_dsp_test */
 #include "../dsp/hook.c"
+#include "../dmr_rrc.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 uint32_t sim_txcfg[16];
 void sim_data(int dt, const uint8_t *b) { (void)dt; (void)b; }
 static int drops;
@@ -67,6 +69,43 @@ static void curve_run(int shift_us, int jitter, uint32_t start)
     }
     mean_err = err / m;
 }
+/* SKO_MOD: the call on the air, the start of every burst announced. The announced time must hit the symbols: matched filter, levels, sync */
+static int16_t rec[8000 * 24]; static double sym_err; static int n_b, n_sync, n_late, n_out_slot, n_none;
+static void mod_run(uint32_t deny, int rel_at, uint32_t tim0)
+{
+    int n, i, k, nb = 0; static double at[200]; double last = -1;
+    sim_txcfg[0] = TXCFG_MAGIC; sim_txcfg[1] = 1u | 1u << 24 | 1u << 28 | 1u << 29 | 2u << 16; sim_txcfg[2] = 262; sim_txcfg[3] = id;
+    sim_txcfg[12] = sim_txcfg[13] = 433550000u; sim_txcfg[15] = deny; sim_release = 0; sim_tsc += 139204600u; tx_n = 0; drops = 0;
+    for (n = 0; n < 8000; n++) {
+        int16_t *o = rec + 24 * n;
+        for (i = 0; i < 24; i++) o[i] = (int16_t)(i & 8 ? 3000 : -3000);
+        if (n == rel_at) sim_release = 1;
+        sim_tsc += 139204u; sim_tim = (uint32_t)((tim0 + (uint64_t)n * 46400u) % SK_ROUND);
+        tx_common(o, 1);
+        if (sim_skc[50] < SK_ROUND) {
+            double a = (double)sk_diff((int)sim_skc[50], (int)sim_tim); if (a < 0) a += SK_ROUND;
+            a = a * 3 / 5800 + 24. * n;                     /* the sample at which it says the symbol begins */
+            if (last < 0 || a > last + 100) { if (nb < 200) at[nb++] = a; if (last >= 0 && !(a - last > 2879 && a - last < 2881)) n_late += 1000; last = a; }
+            else if (a - last > 1 || a - last < -1) n_late++;
+        }
+    }
+    sym_err = 0; n_b = nb; n_sync = 0; n_out_slot = 0;
+    n_none = sim_skc[50] == 0xFFFFFFFFu;
+    for (k = 0; k < nb; k++) {
+        double lv[132], a3 = 0; int m = 0; uint64_t sy = 0;
+        for (i = 0; i < 132; i++) {
+            int c = (int)(at[k] + 5 + 10 * i + 0.5), j; double v = 0;
+            for (j = 0; j < DMR_RRC_NTAPS; j++) if (c - 40 + j >= 0 && c - 40 + j < 8000 * 24) v += dmr_rrc_taps[j] * rec[c - 40 + j];
+            lv[i] = v; if (i >= 54 && i < 78) { a3 += v < 0 ? -v : v; m++; sy = sy << 2 | (v < 0 ? 3u : 1u); }
+        }
+        a3 /= m;
+        if (sy == 0x7F7D5DD57DFDull || sy == 0xD5D7F77FD757ull) {
+            n_sync++;
+            for (i = 0; i < 132; i++) { double e = lv[i] / a3 * 3, d = 9; int q; for (q = -3; q <= 3; q += 2) { double x = e - q; if (x < 0) x = -x; if (x < d) d = x; } if (d > sym_err) sym_err = d; }
+        }
+        for (i = (int)at[k] + 1320 + 60; i < (int)at[k] + 2880 - 60 && i < 8000 * 24; i++) if (rec[i] > 400 || rec[i] < -400) n_out_slot++;
+    }
+}
 int main(void)
 {
     uint32_t dmr = 1u | 1u << 24 | 1u << 28 | 1u << 29 | 2u << 16;
@@ -110,6 +149,22 @@ int main(void)
     sim_skc[0] = 0; keyup(dmr, MARK); ck("no boost marker: not ended", denied_ms, 0);
     sim_skc[3] = 1; keyup(dmr, MARK); ck("boost marker left standing: ended after, ms", denied_ms >= 5 && denied_ms <= 7, 1); ck("  the ARM is asked", drops > 0, 1);
     sim_skc[3] = 0; keyup(dmr, MARK); ck("  and the next key-up is free of it", denied_ms, 0);
+    sim_skc[0] = 0; sim_skc[3] = 0; sim_skc[6] = 0x48500001u;     /* compensation off: the bare signal */
+    mod_run(MARK | 8u, 6000, 12345);
+    printf("  %d bursts announced, %d with a sync word, worst symbol %.3f of 2\n", n_b, n_sync, sym_err);
+    ck("sent for real: bursts announced in 3 s", n_b >= 48 && n_b <= 56, 1); ck("  sync words where they belong (headers, every sixth voice burst, end)", n_sync >= 17, 1);
+    ck("  every symbol is on its level at the announced time", sym_err > 0 && sym_err < 0.35, 1);
+    ck("  announced times steady, 60 ms apart", n_late, 0); ck("  nothing but the settling carrier between the bursts", n_out_slot, 0); ck("  after the end no burst is announced", n_none, 1);
+    ck("  compensation switched off over USB", sk_hpc == 0.0f, 1); sim_skc[6] = 0;
+    { int i; int16_t *tab = (int16_t *)(sim_skc + 16); for (i = 0; i < SKC_N; i++) tab[i] = 200; sim_skc[0] = SKC_MAGIC; sim_skc[1] = 0xFFFFFFFFu; sim_skc[4] = 250;
+      static int16_t ref[8000 * 24]; mod_run(MARK | 8u, 6000, 12345); memcpy(ref, rec, sizeof ref); mod_run(MARK | 8u, 6000, 12345); ck("  as built: 65 ms", sk_hpc == 65.0f, 1);
+      ck("  a curve with the clock stopped changes nothing", memcmp(ref, rec, sizeof ref), 0);
+      sim_skc[1] = 9280000u - 5000000u; mod_run(MARK | 8u, 6000, 12345);
+      { int d = 0, m = 0; for (i = 0; i < 8000 * 24; i++) { int e = rec[i] - ref[i]; if (e) { m++; if (e < 408 || e > 410) d++; } } ck("  with it running: 200 Hz on top of the call", m > 1000 && !d, 1); if (d) printf("  %d of %d\n", d, m); }
+      sim_skc[0] = 0; }
+    sim_skc[6] = 0x48500000u + 51; mod_run(MARK | 8u, 6000, 12345); ck("  and set to 51 ms", sk_hpc == 51.0f, 1); sim_skc[6] = 0;
+    mod_run(MARK, 6000, 12345); { int i, m = 0; for (i = 0; i < 8000 * 24; i++) m |= rec[i]; ck("without it: a plain carrier, nothing announced", m || n_b, 0); }
+    keyup(dmr | 1u << 31, 0); ck("ordinary DMR after it: modulated", peak > 1000 && !sk_mod, 1);
     printf("%s\n", bad ? "WRONG" : "all ok");
     return bad != 0;
 }

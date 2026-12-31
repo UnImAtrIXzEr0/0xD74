@@ -25,8 +25,8 @@ SK_DEF     = $(if $(SK_ON),-DSLOTKEY=1)
 SK_LD      = $(if $(SK_ON),-Wl$(comma)--section-start=.sk=0xC019FF00)
 comma     := ,
 #  interrupt 0x4D (Timer64P2 compare 3, unused in the stock) -> sk_isr; key-down's first step c00c5836 -> sk_keydown;
-#  the APC loop's start in TX state 10 c0092f90 -> sk_apc_tick
-SK_PATCHES = $(if $(SK_ON),--ptr c0142de8=sk_isr:c015d717 --bl c00c57ee=sk_keydown:c00c5836 --bl c00c39c0=sk_apc_tick:c0092f90)
+#  the APC loop's start in TX state 10 c0092f90 -> sk_apc_tick; the measuring converter's scan, asked for and read: sk_scan, sk_scan_done
+SK_PATCHES = $(if $(SK_ON),--ptr c0142de8=sk_isr:c015d717 --bl c00c57ee=sk_keydown:c00c5836 --bl c00c39c0=sk_apc_tick:c0092f90 --bl c00984ee=sk_scan:c0098442 --bl c004dd80=sk_scan_done:c0098454)
 
 callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c walk.c dualdv.c mmdvm.c digi.c modeicon.c pager_tx.c dapnet.c pgst.c pghot.c pos.c pos.h dmr_data.c dmr_sms.c dmr_sms.h logo.c link.ld $(BASE_FW)
 	$(if $(strip $(LOGO)),$(PYV) ../../tools/boot_logo.py --full $(LOGO_BIN) $(LOGO))

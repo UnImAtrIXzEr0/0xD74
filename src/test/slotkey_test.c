@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <math.h>
 #define SK_HOST
 static int bad, checks;
 static void ck(const char *what, long got, long want)
@@ -88,11 +89,18 @@ static uint32_t spi_r(void) { spin = 0; spi_rx++; spi_go(); return 0; }
 #define SPI_BUF spi_r()
 #define BOARD_REV ((unsigned)rev)
 #define DAC_SHADOW dacsh
+static uint32_t skc_sym = 0xFFFFFFFFu;
+#define SKC_SYM skc_sym
+#define VERN(d1) ((uint8_t)(256u - (256u + (d1) - 1u) / (d1)))
+static int scans, scan_req, adc_fwd;
+#define ADC_SCAN() (scans++, scan_req = 1)
+#define ADC_DONE(m) ((void)(m), adc_fwd++)
 #define SKC_ON skc_on
 #define DSP_MS ((uint32_t)(now / 92800u))
 #include "../arm/slotkey.c"
 static void q_run(void) { int i; for (i = 0; i < nq; i++) d_set(queue[i], 0); nq = 0; }
 static uint32_t jit(void) { return (uint32_t)rand() % 2800u; }          /* interrupt latency, up to 30 us */
+static uint32_t pub_skew;                        /* the band switch comes this much after the first step */
 static int pub_n, pub_bad;                        /* switch-ons, and those whose published time (SKC_ON) was missing or wrong */
 static int busy_p;                               /* per mille: the stock's queue is sending when the interrupt comes */
 static void run_to(uint64_t end)                 /* the timer and its interrupt */
@@ -106,9 +114,9 @@ static void run_to(uint64_t end)                 /* the timer and its interrupt 
         {
             uint32_t pub = skc_on; int was = nlg ? (lg[nlg - 1].v & D_BANDS) != 0 : 0;
             sk_isr(); thr_flush();
-            if (!busy_p && !inside && !stretch && nlg && !was && (lg[nlg - 1].v & D_BANDS)) {   /* RF comes on: did the DSP know when? */
+            if (!busy_p && !inside && !stretch && nlg > (pub_skew ? 1 : 0) && !was && (lg[nlg - 1].v & D_BANDS)) {   /* RF comes on: did the DSP know when? */
                 pub_n++;
-                if (pub == SKC_NONE || (now % PER + PER - pub + (sk.variant == 'R' ? sk_lead : 0)) % PER > 2800u) pub_bad++;
+                if (pub == SKC_NONE || (now % PER + PER - pub + (sk.variant == 'R' ? sk_lead : 0) - pub_skew) % PER > (pub_skew ? 4000u : 2800u)) pub_bad++;
             }
         }
         uq_busy = 0;
@@ -184,11 +192,55 @@ static long rf_longest_us(void)
     }
     return (long)((double)w / 92.8);
 }
+/* the converter every 5 ms, its answer up to 1 ms later, the power as a model of both DACs, the DSP's time every 0.5 ms */
+static double gain = 1, dsp_t0; static int dsp_on, dsp_step, scan_bad, d2_bad, late_done;
+static double eff(void) { return dac1 * (dac2 + 1) / 256.0; }
+static double worst_sym, worst_first; static int n_sym, rf_wo;
+static void live(uint64_t end)
+{
+    uint64_t scan = now + 9280 + (uint64_t)rand() % MS(5), done = 0, dsp = now, take = 0; uint16_t msg[24]; int v = 0, i, l0 = nlg, d2 = dac2, n0 = ndl;
+    memset(msg, 0, sizeof msg);
+    worst_sym = worst_first = 0; n_sym = rf_wo = 0;
+    while (now < end) {
+        uint64_t t = end; if (scan < t) t = scan; if (done && done < t) t = done; if (dsp < t) t = dsp; if (take && take < t) t = take;
+        run_to(t);
+        if (now >= dsp) {                        /* the next burst that is still ahead: published at the block's end */
+            dsp += 46400;
+            if (dsp_on) {
+                double n = floor(((double)now - dsp_t0) / MS(60)) + 1; if (n < 0) n = 0;
+                skc_sym = (uint32_t)((uint64_t)(dsp_t0 + n * MS(60)) % PER);
+            } else skc_sym = 0xFFFFFFFFu;
+        }
+        if (take && now >= take) { v = rf(band) ? (int)(gain * eff() * 16) : 0; take = 0; }
+        if (done && now >= done) {
+            for (i = 0; i < 16; i++) msg[8 + i] = (uint16_t)(i << 12 | (i == 11 ? v : 4095));
+            msg[6] = 16; msg[7] = 0;
+            done = 0; sk_scan_done((uint8_t *)msg);
+            if (dac2 != d2) { d2 = dac2; if (rf(band)) d2_bad++; }
+        }
+        if (now >= scan) {
+            scan += MS(5); scan_req = 0; sk_scan();
+            if (scan_req) {                      /* the bus is taken for 0.3 ms: no DAC value may be due then */
+                take = now + 9280 * 2; done = now + 27840 + (uint64_t)rand() % (late_done ? 900000u : 60000u);
+                run_to(now + 27840); if (ndl > n0 && dl[ndl - 1].t + 27840 > now) scan_bad++;
+            }
+        }
+        n0 = ndl;
+    }
+    for (i = l0; i < nlg; i++) {                 /* RF start (the first DAC value after "on") against the DSP's time */
+        int a; double e;
+        if (!i || rf(lg[i - 1].v) || !rf(lg[i].v)) continue;
+        for (a = 0; a < ndl && (dl[a].t < lg[i].t || dl[a].v != 255); a++) ;
+        if (a == ndl) break;
+        e = fmod((double)dl[a].t + sk.sym_us * 92.8 - sk.lat_us * 92.8 - dsp_t0 + 1000. * MS(60), MS(60)); if (e > MS(30)) e -= MS(60);
+        e = fabs(e) / 92.8; if (e > worst_sym) worst_sym = e; n_sym++;
+    }
+}
 int main(void)
 {
     double m, w; uint64_t t; int i, v, k;
     srand(7);
-    ck("size of the block tools/slotkey.py reads", sizeof sk, 128);
+    ck("size of the block tools/slotkey.py reads", sizeof sk, 232);
     now = MS(5000); dmr();
     puts("-- not armed: the stock way, and the power value is learnt");
     ck("DMR, not armed: stock way", keyup(0), 0);
@@ -362,6 +414,62 @@ int main(void)
             kd = now + 1; now++; keydown(); k += last_rf_after(kd) + (band != 4) + (tmr_armed != 0) + (sk.run != 0) + (dac1 != 0) + (skc_boost != 0);
         }
         busy_p = 0; ck("  6000 key-downs at any moment: anything afterwards", k, 0);
+    }
+    puts("-- variant R: the value follows the power");
+    {
+        static const struct { uint8_t b, d; uint16_t us; } T[] = { { 10, 0, 300 }, { 11, 0, 300 }, { 43, 255, 1190 }, { 27, 80, 27980 }, { 11, 0, 300 }, { 7, 0, 1500 }, { 8, 0, 28430 } };
+        double g, worst_all = 0, worst_jmp = 0; int j, few = 0, quiet = 0; char s[120];
+        for (i = 0; i < 7; i++) { sk.st[i].bits = T[i].b; sk.st[i].dac = T[i].d; sk.st[i].us = T[i].us; }
+        sk.n_step = 7; sk.rf_step = 2; sk.l_d0 = 90; sk.l_max = 255; sk.l_th[0] = 90; sk.l_th[1] = 85; sk.l_th[2] = 79; sk.l_th[3] = 76;
+        sk.opt = 0; gain = 1.2; ck("taken without --track", keyup(0), 1); ndl = 0; live(now + MS(3000)); ck("  too much power: measured, not corrected", sk.n_adj == 0 && sk.n_read > 100 && dac2 == 255, 1); keydown();
+        sk.opt = SKO_TRACK;
+        for (j = 0; j < 4; j++) {
+            static const double G[] = { 1.0, 1.2, 0.9, 0.5 };
+            gain = g = G[j]; keyup(0); ndl = 0; d2_bad = scan_bad = 0; late_done = j == 2; live(now + MS(4000));
+            snprintf(s, sizeof s, "power %.1f times as at learning: reading after 4 s", g); range(s, g * eff(), j == 3 ? 49 : 78.5, j == 3 ? 51 : 85.5);
+            printf("  value %d/%d, time %+d us, %d corrections, %d scans left out\n", sk.dac >> 8, sk.dac & 255, sk.adj_us, sk.n_adj, sk.n_skip);
+            { double w = 3160 * log(255. / (255 - eff())) - 3160 * log(255. / (255 - 80.)); if (w > 810) w = 810; range("  time above the value, off by, us", fabs(w - sk.adj_us), 0, 12); }
+            {   /* the last burst: boost as long as it says, period kept */
+                int a; double w = 0; for (a = ndl - 1; a > 8 && dl[a].v != 255; a--) ; a -= 4;
+                for (; a > 8 && dl[a].v != 255; a--) ;
+                w = (double)(dl[a + 1].t - dl[a].t) / 92.8 - (1190 + sk.adj_us); ck("  the flat part gets the first DAC's value", dl[a + 1].v, sk.dac >> 8);
+                range("  boost as computed, off by, us", fabs(w), 0, 45);
+            }
+            for (i = 0, m = 0; i < ndl; i++) for (k = i + 1; k < ndl; k++) if (dl[i].v == 255 && dl[k].v == 255) { double d = fabs((double)(dl[k].t - dl[i].t) / 92.8 - 60000); if (d > m) m = d; break; }
+            range("  period, worst deviation, us", m, 0, 45);
+            ck("  the second DAC moves in the gap only, no scan on a DAC value", d2_bad + scan_bad, 0);
+            ck("  never above 2 ms, never more than a quarter up", 1190 + sk.adj_us <= 2000 && sk.dac_hi >> 8 <= 100, 1); keydown(); late_done = 0;
+        }
+        sk.max_s = 1; d2_bad = scan_bad = 0; for (k = 0, i = 0, j = 0; j < 300; j++) { gain = 0.8 + rand() % 50 / 100.; keyup(0); ndl = 0; nlg = 0; live(now + MS(700)); k += sk.n_skip; i += sk.n_adj; keydown(); } sk.max_s = 8;
+        ck("300 key-ups, scans at any phase: scan on a DAC value, or second DAC while on", scan_bad + d2_bad, 0); ck("  scans left out and corrections happened", k > 100 && i > 100, 1); printf("  %d and %d\n", k, i);
+        gain = 1; ck("  every scan was handed on to the stock", adc_fwd > 2000 && adc_fwd <= scans, 1);
+        sk.st[3].us = 4000; ck("flat part under 5 ms: refused", keyup(0), 2); sk.st[3].us = 27980;
+        sk.st[3].bits = 11; ck("auto without the flat part: refused", keyup(0), 2); sk.st[3].bits = 27; sk.st[3].dac = 79; ck("flat part with another value: refused", keyup(0), 2); sk.st[3].dac = 80;
+        sk.tau_us = 400; ck("time constant out of range: refused", keyup(0), 2); ck("  reason", sk.end, SKE_OPT); sk.tau_us = 3160;
+        sk.l_th[1] = 0; ck("no thresholds learnt: refused", keyup(0), 2); sk.l_th[1] = 85;
+        puts("-- variant R: bursts in time with the DSP");
+        sk.opt = 3; sk.lat_us = -700; pub_bad = 0; pub_skew = 27840;
+        for (j = 0; j < 200; j++) {
+            if (keyup(0) != 1) { ck("taken", 0, 1); break; }
+            dsp_on = 1; dsp_t0 = (double)now + rand() % 11000000; ndl = 0; live(now + MS(700));
+            if (worst_sym > worst_all) worst_all = worst_sym;
+            if (n_sym < 8) few++;
+            if (j % 2) dsp_t0 += 92.8 * (rand() % 4000 - 2000) ; else dsp_t0 += MS(17);
+            nlg = 0; ndl = 0; live(now + MS(200)); nlg = 0; ndl = 0; live(now + MS(400)); if (worst_sym > worst_jmp) worst_jmp = worst_sym; if (n_sym < 5) few++;
+            dsp_on = 0; live(now + MS(70)); nlg = 0; live(now + MS(300)); quiet += last_rf_after(0); keydown(); dsp_on = 0; live(now + MS(1));
+        }
+        range("200 key-ups at any phase: RF start against the first symbol, worst, us", worst_all, 0, 45); range("  the DSP moves its bursts: again in time, worst, us", worst_jmp, 0, 45);
+        ck("  key-ups with a burst missing", few, 0); ck("  RF without a burst announced", quiet, 0); ck("  told the DSP the wrong time", pub_bad, 0);
+        dsp_on = 1; dsp_t0 = (double)now + MS(400); sk.max_s = 8; keyup(0); ndl = 0; t = now;
+        for (i = 0; i < 80; i++) { dsp_t0 += 92.8 * 2; live(now + MS(100)); }          /* the DSP's clock 20 ppm off */
+        range("8 s with a clock 20 ppm off: worst, us", worst_sym, 0, 45); ck("  gaps set", sk.n_sync > 120, 1); keydown(); dsp_on = 0;
+        for (k = 0, i = 0; i < 3000; i++) {
+            uint64_t kd;
+            dsp_on = 1; dsp_t0 = (double)now + rand() % 11000000; busy_p = i & 1 ? 300 : 0; keyup(0); live(now + (uint64_t)(rand() % 200000) * 93u);
+            kd = now + 1; now++; keydown(); k += last_rf_after(kd) + (band != 4) + (tmr_armed != 0) + (sk.run != 0) + (dac1 != 0) + (skc_boost != 0);
+        }
+        busy_p = 0; dsp_on = 0; ck("3000 key-downs at any moment: anything afterwards", k, 0);
+        sk.st[6].us -= 1000; ck("another period than 60 ms: refused", keyup(0), 2); sk.st[6].us += 1000; sk.opt = 0; pub_skew = 0;
     }
     sk.variant = 'B'; ndl = 0; keyup(0); run_to(now + MS(500)); ck("variant B leaves the DAC alone", ndl, 0); keydown();
     ck("interrupt locks balanced", locked, 0);

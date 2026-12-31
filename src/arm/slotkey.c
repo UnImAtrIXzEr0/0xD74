@@ -2,7 +2,7 @@
  * Never part of a release: without SLOTKEY=1 this file is not compiled and none of its hooks is installed.
  *
  * Question it answers: does the sub-MPU switch the band switch (144TS / 220TS / 430TS) fast and evenly enough for DMR slots?
- * The clock runs from the ARM alone and the carrier is unmodulated (hook.c sk_tx). It is not aligned to any repeater:
+ * The clock runs from the ARM alone and the carrier is unmodulated (hook.c sk_tx), unless SKO_MOD below. It is not aligned to any repeater:
  * never on a repeater's channel.
  *
  * What the stock does: 'D' + two nibbles + CR over UART0 to the sub-MPU sets, among others, bits 3 / 4 / 5 = band 144 / 220 /
@@ -33,6 +33,15 @@
  *    2 ms, the test ends by switching the band off, and the DSP, which sees the marker SKC_BOOST, ends the key-up when it stands
  *    for 5 ms.
  *  - These DAC values go to the SPI from the interrupt, only while the stock's SPI task is idle.
+ * Two more parts of variant R, each switched on by itself (sk.opt):
+ *  - SKO_TRACK: the learnt value follows the power. The stock's loop measures every 5 ms and corrects at once; here that would mix gap
+ *    and burst and write to the DAC during an edge. So the same measurement (channel 11 of the scanning converter) counts only when
+ *    it was taken in the flat part of a burst, its mean is held against the stock's own thresholds (as they stood when the value was
+ *    learnt), and the correction comes in the gap, with the second DAC as the fine step, as the stock does it. The time above
+ *    the value changes with it (tau_us): the voltage has to arrive at another value. A scan that would hold the SPI while a DAC value is
+ *    due is left out.
+ *  - SKO_MOD: the DSP sends real DMR bursts, one every 60 ms, and says when the next one begins (SKC_SYM). The gap is made so long
+ *    that it fits; no burst announced: no RF.
  * Everything else (FM, D-STAR, YSF, NXDN, P25, M17, hotspot, data jobs, DMR with the test not armed) takes the stock way.
  *
  * Controlled over USB with tools/slotkey.py (needs the development CAT commands, which SLOTKEY=1 includes). */
@@ -71,6 +80,10 @@
 #define SPI_DAT1   (*(volatile uint32_t *)0x01C4103Cu)
 #define SPI_BUF    (*(volatile uint32_t *)0x01C41040u)
 #define BOARD_REV  (*(volatile uint8_t *)0xC235DFFCu)
+#define SKC_SYM    (*(volatile uint32_t *)0x80001CC8u) /* hook.c sk_out: start of the first symbol of the next burst, a timer value */
+#define VERN(d1)   (((const volatile uint8_t *)0xC0093220u)[d1])     /* the stock: below this the second DAC's range belongs to d1 - 1 */
+#define ADC_SCAN() ((void (*)(void))0xC0098443u)()     /* ask for the 16 channels */
+#define ADC_DONE(m) ((void (*)(uint8_t *))0xC0098455u)(m)
 #define DAC_SHADOW ((volatile uint8_t *)0xC235E02Cu)   /* the stock's note of what each DAC holds */
 #endif
 #define SKC_NONE   0xFFFFFFFFu
@@ -97,10 +110,18 @@
 #define SKB_DRV    2u
 #define SKB_SOFT   4u                           /* 'D' bit 2 */
 #define SKB_DAC    8u                           /* the DAC value counts */
+#define SKB_TRACK  16u                          /* the DAC gets the tracked value, not the one in the table */
+#define SKB_AUTO   32u                          /* the time above the value: gets what the tracked one adds. A SKB_TRACK step follows */
 #define SK_BOOST_US 2000u
+#define SKO_TRACK  1u
+#define SKO_MOD    2u
+#define SK_ADC_CH  11u
+#define SK_SETTLE  (4u * TICKS_MS)              /* flat part: measured no earlier than this */
+#define SK_QUIET   (3u * TICKS_MS / 4u)         /* no scan this long before a DAC value */
+#define SK_SNAP    (3u * TICKS_MS)              /* the DSP moves the next burst by more: start afresh */
 
 /* results of a refused / ended test, sk.end */
-enum { SKE_NONE, SKE_KEYDOWN, SKE_LIMIT, SKE_STATE, SKE_UART, SKE_POWER, SKE_NOVALUE, SKE_CFG, SKE_TABLE, SKE_DSP, SKE_NOID, SKE_HIGH, SKE_OLD, SKE_SPI, SKE_STEPS };
+enum { SKE_NONE, SKE_KEYDOWN, SKE_LIMIT, SKE_STATE, SKE_UART, SKE_POWER, SKE_NOVALUE, SKE_CFG, SKE_TABLE, SKE_DSP, SKE_NOID, SKE_HIGH, SKE_OLD, SKE_SPI, SKE_STEPS, SKE_OPT };
 
 /* at a fixed address (Makefile, SLOTKEY), read and written by tools/slotkey.py: keep the layout in step with it */
 struct sk_s {
@@ -124,25 +145,47 @@ struct sk_s {
     uint32_t n_keyed;                           /* 30 slot-keyed transmissions */
     uint32_t n_slip;                            /* 34 compare values that were set too late and set again */
     uint32_t live_ms;                           /* 38 the DSP's clock from live to the last command (50 ms steps) */
-    uint8_t  n_step, rf_step, spare[2];         /* 3C variant R: steps of a period; the one at which RF begins to rise */
+    uint8_t  n_step, rf_step, opt, spare;       /* 3C variant R (opt: SKO_): steps of a period; the one at which RF begins to rise */
     struct { uint8_t bits, dac; uint16_t us; } st[SK_STEPS];   /* 40 SKB_, DAC value, length 100 .. 60000 us. The last: all off, DAC at rest */
+    uint16_t tau_us, sym_us;                    /* 80 82 SKO_TRACK: time constant of the power voltage. SKO_MOD: RF start to the first symbol */
+    int16_t  lat_us;                            /* 84 SKO_MOD: from the DSP's sample to the antenna */
+    uint8_t  l_max, spare2;                     /* 86 learnt: the stock's upper limit of the first DAC */
+    uint8_t  l_th[4];                           /* 88 learnt: the stock's thresholds, far above, above, below, far below */
+    uint16_t dac, dac_lo, dac_hi;               /* 8C 8E 90 tracked value (first DAC << 8 | second), and its range in this key-up */
+    uint16_t n_read, n_adj, n_skip;             /* 92 94 96 measurements that counted, corrections, scans left out */
+    int16_t  adj_us;                            /* 98 what the time above the value gets on top */
+    uint16_t mean;                              /* 9A the last mean, 1/16 of a step of the stock */
+    uint8_t  rd[60];                            /* 9C the last measurement of each ms after the start of RF, 0 = none */
+    uint32_t n_sync, n_wait;                    /* D8 DC gaps set to the DSP's time; polls without a burst announced */
+    int32_t  err, err_max;                      /* E0 E4 the last correction of a gap, the largest, ticks */
 } __attribute__((aligned(4)));
 #ifndef SK_HOST
 __attribute__((section(".sk"), used))
 #endif
-struct sk_s sk = { .magic = SK_MAGIC, .variant = 'B', .max_s = 2, .pre_ms = 40, .on_us = 30000, .off_us = 30000, .stag_us = 1000 };
+struct sk_s sk = { .magic = SK_MAGIC, .variant = 'B', .max_s = 2, .pre_ms = 40, .on_us = 30000, .off_us = 30000, .stag_us = 1000, .tau_us = 3160, .sym_us = 1950 };
 
 uint8_t sk_on;                                  /* this key-up is a test (term_tx_prep .. tx_off) */
 static uint8_t sk_dmr;                          /* an ordinary DMR key-up: learn from it */
 static uint32_t sk_t0;                          /* DSP_MS when it went live */
 static uint32_t sk_lms;                         /* DSP_MS when the value was learnt */
 static uint8_t sk_dead;                         /* sk_kill has run: nothing starts any more in this key-up */
-static struct { uint8_t val; uint16_t dac; uint32_t dur; } sk_step[SK_STEPS];    /* val 0: no 'D' command */
+static struct { uint8_t val, flag; uint16_t dac; uint32_t dur; } sk_step[SK_STEPS];    /* val 0: no 'D' command */
 static uint8_t sk_up;                           /* the DAC stands above the learnt value */
 static uint32_t sk_lead;                        /* ticks from the first step to the start of the RF ramp */
 static uint8_t sk_n, sk_i;
 static uint32_t sk_late, sk_left;               /* ticks behind plan; edges left */
 
+static uint8_t sk_d, sk_dmin;                   /* the first DAC's tracked value, the least it may be */
+static uint8_t sk_wait;                         /* SKO_MOD: no burst announced yet, nothing is on */
+static int32_t sk_adj;                          /* adj_us in ticks */
+static uint32_t sk_rf0, sk_f0, sk_f1;           /* this burst: start of RF, of the flat part, its end */
+static uint8_t sk_fl;                           /* bit 0 they are valid, bit 1 the correction for them is done */
+static uint32_t sk_ts;                          /* when the running scan was asked for */
+static uint8_t sk_ts_ok;
+static uint32_t sk_sum, sk_cnt;
+
+/* b - a on the timer's circle, 0 .. TIM_PERIOD - 1 */
+static uint32_t since(uint32_t a, uint32_t b) { return b >= a ? b - a : b + TIM_PERIOD - a; }
 static int target_dmr(void) { return TXCFG[0] == TXCFG_MAGIC && (TXCFG[1] & 0xFFu) == 1u; }
 
 /* variant R's table: ends in rest (nothing on, DAC not above the learnt value), a period of 10 .. 120 ms, and the DAC above the
@@ -150,19 +193,27 @@ static int target_dmr(void) { return TXCFG[0] == TXCFG_MAGIC && (TXCFG[1] & 0xFF
 static uint32_t sk_period;
 static int steps_ok(void)
 {
-    uint32_t i, sum = 0, up = 0, lead = 0, n = sk.n_step, last;
+    uint32_t i, sum = 0, up = 0, lead = 0, n = sk.n_step, last, low = 0;
     if (n < 2u || n > SK_STEPS || sk.rf_step >= n) return 0;
     last = sk.st[n - 1u].bits;
     if ((last & (SKB_BAND | SKB_DRV)) || !(last & SKB_DAC) || sk.st[n - 1u].dac > sk.l_d1) return 0;
     for (last = 0, i = 0; i < n; i++) {
         uint32_t us = sk.st[i].us;
-        if (us < 100u || us > 60000u || sk.st[i].bits > 15u) return 0;
+        if (us < 100u || us > 60000u || sk.st[i].bits > 63u) return 0;
+        if (sk.st[i].bits & SKB_AUTO) {         /* above the value, and the flat part follows */
+            if (!(sk.st[i].bits & SKB_DAC) || (sk.st[i].bits & SKB_TRACK) || sk.st[i].dac <= sk.l_d1 || i + 2u >= n
+                || !(sk.st[i + 1u].bits & SKB_TRACK) || sk.st[i + 1u].us < 5000u) return 0;
+        }
+        if (sk.st[i].bits & SKB_TRACK) {
+            if ((sk.st[i].bits & (SKB_BAND | SKB_DRV | SKB_SOFT | SKB_DAC)) != (SKB_BAND | SKB_DRV | SKB_DAC) || sk.st[i].dac != sk.l_d1) return 0;
+        } else if ((sk.st[i].bits & SKB_DAC) && sk.st[i].dac <= sk.l_d1 && sk.st[i].dac > low) low = sk.st[i].dac;
         if (sk.st[i].bits & SKB_DAC) last = sk.st[i].dac;
         if (last > sk.l_d1) up += us;
         if (i < sk.rf_step) lead += us;
         sum += us;
     }
     sk_period = sum;
+    sk_dmin = (uint8_t)(low > sk.l_d1 * 3u / 4u ? low : sk.l_d1 * 3u / 4u);
     return sum >= 10000u && sum <= 120000u && up <= SK_BOOST_US && lead <= 20000u;
 }
 
@@ -173,7 +224,7 @@ int sk_prep(int other)
     uint8_t p = TXP[6];
     if (sk.run) { sk.run = 0; TMR_STOP(); D_SEND(sk.d_off); }     /* a key-up without a key-down before it: the stock's states rule it out */
     sk_on = 0; sk_dmr = 0; sk_dead = 0; sk_n = 0;
-    SKC_ON = SKC_NONE; SKC_BOOST = 0;
+    SKC_ON = SKC_NONE; SKC_BOOST = 0; sk_fl = 0; sk_ts_ok = 0; sk_wait = 0; sk_adj = 0;
     if (other || TXP[5] != 2u || !target_dmr()) return 0;
     if (!sk.arm) { sk_dmr = TXCFG[3] != 0; sk_t0 = DSP_MS; return 0; }     /* no DMR ID: it is a D-STAR key-up (hook.c) */
     sk.arm = 0;                                 /* for this key-up only */
@@ -187,11 +238,14 @@ int sk_prep(int other)
     if (DSP_MS - sk_lms > SK_FRESH_MS) { sk.end = SKE_OLD; return 2; }
     if ((uint32_t)sk.l_d1 * 2u > (uint32_t)sk.l_d0 * 3u) { sk.end = SKE_HIGH; return 2; }      /* the loop had to push: bad load or battery */
     if (sk.variant == 'R' && !steps_ok()) { sk.end = SKE_STEPS; return 2; }
+    if (sk.variant != 'R') sk.opt = 0;
+    if (sk.opt > 3u || ((sk.opt & SKO_TRACK) && (sk.tau_us < 500u || sk.tau_us > 6000u || !sk.l_th[1] || sk.l_th[1] <= sk.l_th[2]))
+        || ((sk.opt & SKO_MOD) && (sk.sym_us > 5000u || sk.lat_us < -10000 || sk.lat_us > 10000 || sk_period != 60000u))) { sk.end = SKE_OPT; return 2; }
     sk_on = 1;
     return 1;
 }
 /* TXCFG word 15 of that key-up: the DSP's own limit, ms from key-up (about 0.2 s before "live") */
-uint32_t sk_mark(void) { return 2u | ((uint32_t)sk.max_s * 1000u + 600u) << 8; }
+uint32_t sk_mark(void) { return 2u | (sk.opt & SKO_MOD ? 8u : 0u) | ((uint32_t)sk.max_s * 1000u + 600u) << 8; }
 
 /* instead of the stock's "PA on": its value, not sent (c00ac9f0) */
 void sk_pa(void)
@@ -212,7 +266,7 @@ void sk_pa(void)
         uint32_t on = TICKS_US(sk.on_us), off = TICKS_US(sk.off_us), st = TICKS_US(sk.stag_us);
         uint8_t gap = sk.d_off, drv = (uint8_t)(v & ~D_VTX1);
         uint32_t i;
-        for (i = 0; i < SK_STEPS; i++) sk_step[i].dac = SK_NODAC;
+        for (i = 0; i < SK_STEPS; i++) { sk_step[i].dac = SK_NODAC; sk_step[i].flag = 0; }
         sk_lead = 0;
         if (sk.variant == 'A') gap = (uint8_t)(v & ~D_BANDS);
         if (sk.variant == 'C') gap = drv;
@@ -228,6 +282,7 @@ void sk_pa(void)
                 was = (uint8_t)d;
                 if (b & SKB_DAC) sk_step[i].dac = sk.st[i].dac;
                 sk_step[i].dur = TICKS_US(sk.st[i].us);
+                sk_step[i].flag = (uint8_t)(b & (SKB_TRACK | SKB_AUTO));
                 if (i < sk.rf_step) sk_lead += sk_step[i].dur;
             }
             if (was != gap && !sk_step[0].val) sk_step[0].val = gap;     /* soft off kept through the gap */
@@ -262,13 +317,18 @@ void sk_live(void)
     uint32_t f = 0;
     if (!sk_n || sk_dead) return;
     sk_i = 0; sk_late = 0; sk_up = 0;
+    sk_d = sk.l_d1; sk_adj = 0; sk_fl = 0; sk_sum = sk_cnt = 0;
+    sk.dac = sk.dac_lo = sk.dac_hi = (uint16_t)(sk.l_d1 << 8 | sk.l_d2);
+    sk.n_read = sk.n_adj = sk.n_skip = sk.mean = 0; sk.adj_us = 0; sk.n_sync = sk.n_wait = 0; sk.err = sk.err_max = 0;
+    { uint32_t i; for (i = 0; i < sizeof sk.rd; i++) sk.rd[i] = 0; }
+    sk_wait = sk.opt & SKO_MOD ? 1 : 0;
     sk.n_edge = sk.n_defer = sk.lat_max = sk.late_max = sk.n_unlock = sk.n_slip = sk.live_ms = 0;
     sk_t0 = DSP_MS;
     sk.n_keyed++;
     LOCK(&f);
     sk.run = 1;
     TMR_START((uint32_t)sk.pre_ms * TICKS_MS);
-    SKC_ON = rf_due();
+    SKC_ON = sk_wait ? SKC_NONE : rf_due();
     UNLOCK(f);
 }
 
@@ -295,6 +355,16 @@ static void spi_dac1(uint8_t v)
     DAC_SHADOW[BOARD_REV >= 2u ? 0 : 3] = v;
 }
 
+/* SKO_MOD: ticks from the compare value that just fired to the first step that puts the DSP's next burst in its place */
+static uint32_t to_burst(void)
+{
+    uint32_t t = SKC_SYM, back = sk_lead + TICKS_US(sk.sym_us) + 10000u * TICKS_MS / 1000u - (uint32_t)((int32_t)sk.lat_us * 464 / 5);
+    if (t >= TIM_PERIOD) return SKC_NONE;
+    t += 10000u * TICKS_MS / 1000u; if (t >= TIM_PERIOD) t -= TIM_PERIOD;     /* 10 ms on both sides: back stays positive */
+    t = since(back, t);
+    return since(TMR_DUE, t);
+}
+
 /* interrupt 0x4D, compare channel 3 of Timer64P2 (vector in the image: stock handler c015d717 = bx lr) */
 void sk_isr(void)
 {
@@ -317,19 +387,42 @@ void sk_isr(void)
             return;
         }
         plan = TICKS_MS;
+    } else if (sk_wait) {                       /* nothing is on. The burst's start must be ahead, with time to spare */
+        plan = to_burst();
+        if (plan == SKC_NONE || plan < TICKS_MS + lag || plan > 70u * TICKS_MS) { plan = TICKS_MS; sk.n_wait++; }
+        else { sk_wait = 0; sk_late = 0; }
     } else if ((!sk_step[sk_i].val || uart_free()) && (sk_step[sk_i].dac == SK_NODAC || spi_free())) {
         if (sk_late > sk.late_max) sk.late_max = sk_late;
         if (!PLL_LOCK) sk.n_unlock++;
         if (sk_step[sk_i].val) uart_d(sk_step[sk_i].val);
         if (sk_step[sk_i].dac != SK_NODAC) {
-            sk_up = sk_step[sk_i].dac > sk.l_d1;
+            uint8_t v = sk_step[sk_i].flag & SKB_TRACK ? sk_d : (uint8_t)sk_step[sk_i].dac;
+            sk_up = v > sk_d;
             if (sk_up) SKC_BOOST = 1;
-            spi_dac1((uint8_t)sk_step[sk_i].dac);
+            spi_dac1(v);
             if (!sk_up) SKC_BOOST = 0;
         }
         plan = sk_step[sk_i].dur;
+        if (sk_step[sk_i].flag & SKB_AUTO) plan += (uint32_t)sk_adj;
+        if (sk.variant == 'R') {
+            if (sk_i == sk.rf_step) { sk_rf0 = TMR_DUE; sk_fl = 0; }
+            if (sk_step[sk_i].flag & SKB_TRACK) {
+                if (sk_i && (sk_step[sk_i - 1u].flag & SKB_AUTO)) plan -= (uint32_t)sk_adj;
+                sk_f0 = TMR_DUE; sk_f1 = TMR_DUE + plan; if (sk_f1 >= TIM_PERIOD) sk_f1 -= TIM_PERIOD;
+                sk_fl = 1;
+            }
+        }
         if (++sk_i >= sk_n) sk_i = 0;
         sk.n_edge++; sk_left--;
+        if (!sk_i && (sk.opt & SKO_MOD)) {      /* the gap: as long as it takes to meet the next burst */
+            uint32_t to = to_burst();
+            int32_t e = (int32_t)(to - plan + sk_late);
+            if (to != SKC_NONE && to > TICKS_MS && e < (int32_t)SK_SNAP && e > -(int32_t)SK_SNAP) {
+                sk.err = e; if (e < 0) e = -e;
+                if (e > sk.err_max) sk.err_max = e;
+                sk.n_sync++; plan = to; sk_late = 0;
+            } else { sk_wait = 1; sk_late = 0; plan = TICKS_MS; }
+        }
         if (plan > sk_late + SK_RETRY) { plan -= sk_late; sk_late = 0; }     /* back to the plan */
         else { sk_late -= plan - SK_RETRY; plan = SK_RETRY; }
     } else {
@@ -346,7 +439,100 @@ void sk_isr(void)
         sk.n_slip++; sk_late += (ahead ? TIM_PERIOD - ahead : 0u) + SK_MARGIN;
         TMR_START(SK_MARGIN);
     }
-    if (!sk_i) SKC_ON = sk_left ? rf_due() : SKC_NONE;     /* the gap has begun: the DSP learns the next switch-on in time to be early */
+    if (!sk_i) SKC_ON = sk_left && !sk_wait ? rf_due() : SKC_NONE;     /* the gap has begun: the DSP learns the next switch-on in time to be early */
+}
+
+/* bl c0098442 @ c00984ee, every 5 ms, the converter's task: asks the SPI task to read all 16 channels, some 0.2 ms */
+void sk_scan(void)
+{
+    uint32_t f = 0, i, t;
+    int skip = 0;
+    LOCK(&f);
+    if (sk.run && sk.variant == 'R' && !sk_wait) {
+        t = since(TIM, TMR_DUE);                /* to the next step */
+        if (t > TIM_PERIOD / 4u * 3u) t = 0;    /* it is due, or running late */
+        for (i = 0; i < sk_n && t < SK_QUIET && !skip; i++) {
+            uint32_t k = sk_i + i < sk_n ? sk_i + i : sk_i + i - sk_n;
+            skip = sk_step[k].dac != SK_NODAC;
+            t += sk_step[k].dur;
+        }
+        if (skip) sk.n_skip++;
+    }
+    if (!skip) { sk_ts = TIM; sk_ts_ok = sk.run; }
+    UNLOCK(f);
+    if (!skip) ADC_SCAN();
+}
+
+/* one correction, in the gap. The thresholds are the stock's, so is the fine step: the second DAC, and the first one when that is through */
+static void sk_track(void)
+{
+    uint32_t hi2 = sk.l_th[0] * 16u, hi = sk.l_th[1] * 16u, lo = sk.l_th[2] * 16u, lo2 = sk.l_th[3] * 16u, m = sk_sum / sk_cnt, f = 0;
+    uint32_t d1 = sk.dac >> 8, d2 = sk.dac & 255u, n = 0, up = 0, max;
+    int32_t x, a, full;
+    sk.mean = (uint16_t)m; sk_sum = sk_cnt = 0;
+    if (m >= hi) n = m >= hi2 ? 5u : 2u;        /* below the upper threshold and not below the lower one: as the stock, leave it */
+    else if (m < lo) { up = 1; n = m < lo2 ? 5u : 2u; }
+    if (!n) return;
+    max = sk.l_d1 * 5u / 4u;
+    if (max > sk.l_d0 * 3u / 2u) max = sk.l_d0 * 3u / 2u;
+    if (max > sk.l_max) max = sk.l_max;
+    if (max < sk.l_d1) max = sk.l_d1;
+    if (max > 254u) max = 254u;
+    while (n--) {
+        if (up) {
+            if (d2 < 255u) d2++;
+            else if (d1 < max) { d1++; d2 = VERN(d1); }
+        } else {
+            if (d2 > VERN(d1)) d2--;
+            else if (d1 > sk_dmin) { d1--; d2 = 255u; }
+        }
+    }
+    if ((d1 << 8 | d2) == sk.dac) return;
+    /* the time from the gap's value to this one: tau * -ln(1 - x), x = the change / (top - learnt), to the second order */
+    full = 255 * 256 - (int32_t)(sk.l_d1 * (sk.l_d2 + 1u));
+    x = (int32_t)(d1 * (d2 + 1u)) - (int32_t)(sk.l_d1 * (sk.l_d2 + 1u));
+    a = full > 0 ? (int32_t)sk.tau_us * x / full : 0;
+    a += a * a / (2 * (int32_t)sk.tau_us);
+    {
+        uint32_t i, u = 0, o = 0;
+        for (i = 0; i < sk.n_step; i++) if ((sk.st[i].bits & SKB_DAC) && sk.st[i].dac > sk.l_d1) { u += sk.st[i].us; if (sk.st[i].bits & SKB_AUTO) o = sk.st[i].us; }
+        if (a > (int32_t)(SK_BOOST_US - u)) a = (int32_t)(SK_BOOST_US - u);
+        if (a < -(int32_t)(o / 2u)) a = -(int32_t)(o / 2u);
+    }
+    LOCK(&f);
+    sk_d = (uint8_t)d1; sk_adj = a * 464 / 5;
+    UNLOCK(f);
+    sk.dac = (uint16_t)(d1 << 8 | d2); sk.adj_us = (int16_t)a; sk.n_adj++;
+    if (sk.dac < sk.dac_lo) sk.dac_lo = sk.dac;
+    if (sk.dac > sk.dac_hi) sk.dac_hi = sk.dac;
+    DAC2(d2);
+}
+
+/* bl c0098454 @ c004dd80: the 16 values are in, the same task. m + 0x0C: how many, + 0x0F: 0 = good, + 0x10: channel << 12 | 12 bits */
+void sk_scan_done(uint8_t *m)
+{
+    const uint16_t *w = (const uint16_t *)(void *)(m + 0x0C);
+    uint32_t i, f = 0, v = 0, t, rf0, f0, f1, fl, now, left;
+    if (sk_ts_ok && sk.run && w[0] == 16u && !m[0x0F]) {
+        for (i = 0; i < 16u; i++) if (w[2u + i] >> 12 == SK_ADC_CH) v = w[2u + i] & 0xFFFu;
+        LOCK(&f);
+        t = sk_ts; rf0 = sk_rf0; f0 = sk_f0; f1 = sk_f1; fl = sk_fl; now = TIM;
+        left = sk_i ? 0 : since(now, TMR_DUE);  /* what remains of the gap; past or not in it: no time */
+        if (left > TIM_PERIOD / 4u * 3u || sk_wait) left = 0;
+        UNLOCK(f);
+        if (fl & 1u) {
+            i = since(rf0, t) / TICKS_MS;
+            if (i < sizeof sk.rd) sk.rd[i] = (uint8_t)(v >> 4);
+            i = since(f0, t);
+            if (i >= SK_SETTLE && i + TICKS_MS <= since(f0, f1)) { sk_sum += v; sk_cnt++; sk.n_read++; }
+            if (sk_cnt >= 2u && !(fl & 2u) && left > 5u * TICKS_MS && (sk.opt & SKO_TRACK)) {
+                LOCK(&f); sk_fl |= 2u; UNLOCK(f);          /* once per burst */
+                sk_track();
+            }
+        }
+    }
+    sk_ts_ok = 0;
+    ADC_DONE(m);
 }
 
 /* the DSP asks for the transmission to end (walk.c, WOP_DROP, every 20 ms until it has): its limit, or SK_STOP. The DSP-control
@@ -387,7 +573,8 @@ void sk_keydown(void)
         uint8_t p = TXP[6], d1 = APC[3];
         if (DSP_MS - sk_t0 >= SK_LEARN_MS && (p == 2u || p == 3u) && d1) {
             sk.l_ok = 0;
-            sk.l_hz = *(volatile uint32_t *)TXP; sk.l_pwr = p; sk.l_d1 = d1; sk.l_d2 = APC[2]; sk.l_d0 = APC[0];
+            sk.l_hz = *(volatile uint32_t *)TXP; sk.l_pwr = p; sk.l_d1 = d1; sk.l_d2 = APC[2]; sk.l_d0 = APC[0]; sk.l_max = APC[5];
+            sk.l_th[0] = APC[9]; sk.l_th[1] = APC[10]; sk.l_th[2] = APC[12]; sk.l_th[3] = APC[13];
             sk_lms = DSP_MS;
             sk.l_ok = 1;
         }

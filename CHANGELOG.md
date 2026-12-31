@@ -16,8 +16,8 @@ see [README](README.md#what-has-been-tested).
 - **DMR, polite transmit:** on a repeater or duplex hotspot, PTT is refused with the deny beep while somebody talks on your timeslot,
   while the repeater holds the slot for a call on another talkgroup, or when it has another color code. The carrier in the other timeslot
   is not changed by this.
-- **For measurements only:** `make SLOTKEY=1` builds a test firmware (V2.15-T3) that switches the transmitter on and off in the DMR slot
-  rhythm, without modulation, never on a repeater's channel. The ordinary build is the same byte for byte with and without this code.
+- **For measurements only:** `make SLOTKEY=1` builds a test firmware (V2.15-T4) that switches the transmitter on and off in the DMR slot
+  rhythm, as a bare carrier or with real DMR bursts, never on a repeater's channel. The ordinary build is the same byte for byte with and without this code.
 - **`tools/thd74dbg.py shot --read`:** a copy of the radio's screen from a normal build, by reading only. Not tried on a radio yet.
 
 ### Changed

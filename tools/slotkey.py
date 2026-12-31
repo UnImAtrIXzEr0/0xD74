@@ -2,16 +2,19 @@
 """Controls the slot rhythm test firmware (make SLOTKEY=1, src/arm/slotkey.c) over USB.
 
   slotkey.py --port P status          what is learnt, what the last transmission did
-  slotkey.py --port P arm VARIANT     the next DMR key-up (one) is switched on and off, 30 ms each, unmodulated
+  slotkey.py --port P arm VARIANT     the next DMR key-up (one) is switched on and off, 30 ms each
        [--on US] [--off US] [--pre MS] [--stag US] [--max S]
        variant R also: [--up DAC:US,DAC:US,...] [--gap DAC] [--lead US] [--down US] [--tail US] [--split US]
        (a DAC value is 0 .. 255, or with a % sign part of the learnt one)
        or instead of these a free table: --steps BITS:DAC:US,BITS:DAC:US,... [--rf N]
+       and with it: [--track] [--mod [--sym US] [--lat US]]
   slotkey.py --port P curve HZ,HZ,... [--shift US] [--space US]
                                       a frequency curve against the jump after every switch-on: up to 56 points in Hz, 250 us
                                       apart or as given (missing ones 0), from the moment the ARM sends "on" + shift (negative = earlier).
                                       It stays until power-off; the sign and the shift are to be found by measuring
   slotkey.py --port P curve off
+  slotkey.py --port P hpc MS|off|default
+                                      time constant the high-pass compensation counts with, all our digital modes, until power-off
   slotkey.py --port P disarm          the next DMR key-up is an ordinary one (also after every power-off)
 
 The radio transmits only when PTT is pressed. NEVER ON A REPEATER'S CHANNEL, power EL or L. The rhythm is not aligned to any repeater.
@@ -33,6 +36,13 @@ in a step above the learnt value: the time the power voltage needs from the gap'
 (DAC - learnt)), so that the edge stays right when the learnt value moves (3160 us fits power EL from 0, 3000 L from 20 %). --rf N: RF begins to rise at step N, counted
 from 0 (the curve and the phase count from there); without it the first step with band switch, driver and a DAC value.
 The last step is the gap: band switch and driver off, with a DAC value not above the learnt one.
+--track: the learnt value follows the power. Needs a step with DAC t instead of 100% (the flat part, 5 ms or more), and to correct
+the time of the edge too, auto in the step before it. The radio measures the current of the final stage in the flat part, holds it against
+the stock's thresholds and corrects in the gap. status shows what it read, by ms after the start of RF.
+--mod: the DSP sends a real DMR call, a burst every 60 ms, and the gap is made to fit it. --sym: from the start of RF (step --rf) to the
+beginning of the first symbol; the 132 symbols take 27500 us, the flat part has to last until then. --lat: how much later than computed the
+symbols are on the air; to be found by measuring (too small: the symbols come late in the burst). Period 60 ms only.
+Example: --track --rf 2 --steps d:0:300,bd:0:300,bd:255:auto,bd:t:27980,bd:0:300,bds::1500,-:0:*
 Example: --steps d:20%:300,bd::200,bd:255:1200,bd:130%:300,bd:100%:27000,bds:0:1500,-:20%:*
 """
 import argparse
@@ -42,22 +52,23 @@ import struct
 import sys
 
 ADDR = 0xC019FF00
-FMT = '<I4B3H2BI4B4B8I4B64s'                          # struct sk_s, src/arm/slotkey.c
+FMT = '<I4B3H2BI4B4B8I4B64s2Hh2B4B3H3HhH60s2I2i'                          # struct sk_s, src/arm/slotkey.c
 NAMES = ('magic arm variant max_s pre_ms on_us off_us stag_us run end l_hz l_pwr l_d1 l_d2 l_ok l_d0 d_on d_off d_last '
-         'n_edge n_defer lat_max late_max n_unlock n_keyed n_slip live_ms n_step rf_step spare1 spare2 steps').split()
+         'n_edge n_defer lat_max late_max n_unlock n_keyed n_slip live_ms n_step rf_step opt spare1 steps '
+         'tau_us sym_us lat_us l_max spare2 th3 th2 th1 th0 dac dac_lo dac_hi n_read n_adj n_skip adj_us mean rd n_sync n_wait err err_max').split()
 END = ['no transmission since', 'key-down', 'time limit', 'the TX state changed by itself', 'UART blocked',
        'refused: power is not EL or L', 'refused: no value learnt for this frequency and power', 'refused: settings out of range',
        'no RF: unknown entry in the stock table', 'ended by the DSP (its own time limit)', 'refused: no DMR ID set (993)',
        'refused: the learnt value is far above the start value (antenna, battery?)', 'refused: the learnt value is older than 10 minutes',
        'ended: the power DAC could not be set back in time (SPI blocked)',
-       'refused: the steps of variant R break a rule']
+       'refused: the steps of variant R break a rule', 'refused: --track or --mod with values out of range']
 PWR = ['H', 'M', 'L', 'EL']
 
 
 def decode(raw):
     d = dict(zip(NAMES, struct.unpack(FMT, raw)))
     if d['magic'] != 0x31594B53:
-        sys.exit('this is not the slot rhythm test firmware (991 Version must show V2.15-T3)')
+        sys.exit('this is not the slot rhythm test firmware (991 Version must show V2.15-T4)')
     return d
 
 
@@ -90,7 +101,8 @@ def show_curve(raw):
           f"last time {n} samples corrected, DSP block at most {late / 92.8:.0f} us late")
 
 
-BAND, DRV, SOFT, DAC, MAXST = 1, 2, 4, 8, 16
+BAND, DRV, SOFT, DAC, TRACK, AUTO, MAXST = 1, 2, 4, 8, 16, 32, 16
+HPC, HPC_MAGIC = CURVE + 0x18, 0x48500000
 
 
 def dac(text, learnt):
@@ -149,9 +161,12 @@ def free(learnt, text, rf, period, tau=3160):
         if len(p) != 3 or not p[0] or p[0] != '-' and (set(p[0]) - set('bds') or len(set(p[0])) != len(p[0])):
             sys.exit(f'--steps: {x}: BITS:DAC:US, BITS of b, d, s or -')
         bits = sum({'b': BAND, 'd': DRV, 's': SOFT}[c] for c in p[0] if c != '-')
-        v = dac(p[1], learnt) if p[1].strip() else 0
+        trk = p[1].strip() == 't'
+        if trk and (set(p[0]) != {'b', 'd'}):
+            sys.exit('DAC t: only with band switch and driver on, without soft off')
+        v = learnt if trk else dac(p[1], learnt) if p[1].strip() else 0
         if p[1].strip():
-            bits |= DAC
+            bits |= DAC | (TRACK if trk else 0)
         if p[2].strip() == '*' and star is None:
             star = i
         elif p[2].strip() == 'auto' and auto is None:
@@ -164,6 +179,8 @@ def free(learnt, text, rf, period, tau=3160):
         if not st[auto][0] & DAC or not gap <= learnt < top:
             sys.exit('auto: only in a step with a DAC value above the learnt one, and a gap not above it')
         st[auto][2] = round(tau * math.log((top - gap) / (top - learnt)))
+        if auto + 1 < len(st) and st[auto + 1][0] & TRACK:
+            st[auto][0] |= AUTO
     if star is not None:
         st[star][2] = period - sum(x[2] for x in st)
     if not 2 <= len(st) <= MAXST:
@@ -173,6 +190,8 @@ def free(learnt, text, rf, period, tau=3160):
     last = st[-1]
     if last[0] & (BAND | DRV) or not last[0] & DAC or last[1] > learnt:
         sys.exit('the last step must have band switch and driver off and a DAC value not above the learnt one')
+    if any(st[i][0] & AUTO and st[i + 1][2] < 5000 for i in range(len(st) - 1)):
+        sys.exit('the step with DAC t after auto: at least 5000 us')
     now = up = 0
     for bits, v, us in st:
         now = v if bits & DAC else now
@@ -188,16 +207,16 @@ def free(learnt, text, rf, period, tau=3160):
     return len(st), rf, [tuple(x) for x in st]
 
 
-def pack_steps(n, rf, st):
+def pack_steps(n, rf, st, opt=0):
     """bytes for ADDR + 0x3C"""
-    return struct.pack('<4B', n, rf, 0, 0) + b''.join(struct.pack('<2BH', *x) for x in st).ljust(4 * MAXST, b'\0')
+    return struct.pack('<4B', n, rf, opt, 0) + b''.join(struct.pack('<2BH', *x) for x in st).ljust(4 * MAXST, b'\0')
 
 
 def show_steps(d):
     for i in range(min(d['n_step'], MAXST)):
         bits, v, us = struct.unpack_from('<2BH', d['steps'], 4 * i)
         print(f"  {'RF ' if i == d['rf_step'] else '   '}{us:6d} us  band {'on ' if bits & BAND else 'off'}  driver {'on ' if bits & DRV else 'off'}"
-              f"{'  soft off' if bits & SOFT else ''}{f'  DAC {v}' if bits & DAC else ''}")
+              f"{'  soft off' if bits & SOFT else ''}{f'  DAC {v}' if bits & DAC else ''}{', follows the power' if bits & TRACK else ''}{', time follows it' if bits & AUTO else ''}")
 
 
 def settings(variant, on, off, pre, stag, max_s):
@@ -224,11 +243,21 @@ def show(d):
           f"PLL without lock at {d['n_unlock']} commands, {d['n_keyed']} test transmissions since power-on, {d['n_slip']} steps set again, {d['live_ms'] / 1000:.2f} s live")
 
 
+def show_track(d):
+    print(f"power: thresholds {d['th3']} {d['th2']} {d['th1']} {d['th0']}, last mean {d['mean'] / 16:.1f} from {d['n_read']} readings in all; "
+          f"{d['n_adj']} corrections, DAC now {d['dac'] >> 8}/{d['dac'] & 255}, lowest {d['dac_lo'] >> 8}/{d['dac_lo'] & 255}, highest {d['dac_hi'] >> 8}/{d['dac_hi'] & 255}, "
+          f"time above the value {d['adj_us']:+d} us, {d['n_skip']} scans left out")
+    print('  read at ms after RF start: ' + ' '.join(f'{i}:{v}' for i, v in enumerate(d['rd']) if v))
+    if d['opt'] & 2:
+        print(f"bursts: {d['n_sync']} gaps set to the DSP's time, last by {d['err'] / 92.8:+.1f} us, at most {d['err_max'] / 92.8:.1f} us, "
+              f"{d['n_wait']} ms without a burst announced; first symbol {d['sym_us']} us after RF start, --lat {d['lat_us']}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--port')
-    ap.add_argument('op', choices=['status', 'arm', 'disarm', 'curve'])
-    ap.add_argument('variant', nargs='?', help='A .. E, R, or the curve')
+    ap.add_argument('op', choices=['status', 'arm', 'disarm', 'curve', 'hpc'])
+    ap.add_argument('variant', nargs='?', help='A .. E, R, or the curve, or ms')
     ap.add_argument('--on', type=int, default=30000)
     ap.add_argument('--off', type=int, default=30000)
     ap.add_argument('--pre', type=int, default=40)
@@ -243,6 +272,10 @@ def main():
     ap.add_argument('--steps')
     ap.add_argument('--rf', type=int)
     ap.add_argument('--tau', type=int, default=3160)
+    ap.add_argument('--track', action='store_true')
+    ap.add_argument('--mod', action='store_true')
+    ap.add_argument('--sym', type=int, default=1950)
+    ap.add_argument('--lat', type=int, default=0)
     ap.add_argument('--space', type=int, default=250)
     ap.add_argument('--shift', type=int, default=0)
     argv = sys.argv[1:]
@@ -250,10 +283,18 @@ def main():
         if x == 'curve' and i + 1 < len(argv) and argv[i + 1][:1] == '-' and argv[i + 1][1:2].isdigit():
             argv[i + 1] = ' ' + argv[i + 1]
     a = ap.parse_args(argv)
-    if (a.op in ('arm', 'curve')) != bool(a.variant) or a.op == 'arm' and a.variant not in list('ABCDER'):
-        ap.error('arm needs a variant A .. E or R, curve its points or off, the others nothing')
+    if (a.op in ('arm', 'curve', 'hpc')) != bool(a.variant) or a.op == 'arm' and a.variant not in list('ABCDER'):
+        ap.error('arm needs a variant A .. E or R, curve its points or off, hpc ms, off or default, the others nothing')
     if (a.steps or a.rf is not None) and not (a.op == 'arm' and a.variant == 'R' and a.steps):
         ap.error('--steps and --rf belong to arm R')
+    if (a.track or a.mod) and not a.steps:
+        ap.error('--track and --mod need --steps')
+    if a.mod and (a.on + a.off != 60000 or not 0 <= a.sym <= 5000 or not -10000 <= a.lat <= 10000):
+        ap.error('--mod: period 60000, --sym 0 .. 5000, --lat -10000 .. 10000')
+    if a.track and not 500 <= a.tau <= 6000:
+        ap.error('--track: --tau 500 .. 6000')
+    if a.op == 'hpc' and a.variant not in ('off', 'default') and not (a.variant.isdigit() and 5 <= int(a.variant) <= 500):
+        ap.error('hpc: 5 .. 500 ms, off or default')
     cur = curve(a.variant, a.shift, a.space) if a.op == 'curve' and a.variant != 'off' else None
     new = settings(a.variant, a.on, a.off, a.pre, a.stag, a.max) if a.op == 'arm' else None
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -273,9 +314,14 @@ def main():
     if a.op == 'arm' and a.variant == 'R':
         if not d['l_ok']:
             sys.exit('nothing learnt yet: one ordinary DMR transmission of at least 2 s first')
-        ramp = pack_steps(*(free(d['l_d1'], a.steps, a.rf, a.on + a.off, a.tau) if a.steps else
-                            soft(d['l_d1'], a.up, a.gap, a.lead, a.down, a.tail, a.split, a.on, a.off)))
-    if a.op == 'curve':
+        ramp = (pack_steps(*free(d['l_d1'], a.steps, a.rf, a.on + a.off, a.tau), a.track + 2 * a.mod) if a.steps else
+                pack_steps(*soft(d['l_d1'], a.up, a.gap, a.lead, a.down, a.tail, a.split, a.on, a.off)))
+        if a.track and not any(ramp[4 + 4 * i] & TRACK for i in range(ramp[0])):
+            sys.exit('--track: no step with DAC t')
+    if a.op == 'hpc':
+        v = {'off': HPC_MAGIC + 1, 'default': 0}.get(a.variant)
+        cmd(s, f"ZW {HPC:08X},{struct.pack('<I', HPC_MAGIC + int(a.variant) if v is None else v).hex().upper()}")
+    elif a.op == 'curve':
         cmd(s, f'ZW {CURVE:08X},00000000')
         if cur:
             cmd(s, f'ZW {CURVE + 8:08X},{cur[0].hex().upper()}')
@@ -295,9 +341,14 @@ def main():
                     cmd(s, f'ZW {ADDR + 0x3C + o:08X},{ramp[o:o + 16].hex().upper()}')
                 if mem(ADDR + 0x3C, len(ramp)) != ramp:
                     sys.exit('the steps did not arrive as sent: not armed')
+                cmd(s, f"ZW {ADDR + 0x80:08X},{struct.pack('<2Hh', a.tau, a.sym, a.lat).hex().upper()}")
             cmd(s, f'ZW {ADDR + 4:08X},01')
         d = read()
     show(d)
+    if d['variant'] == 82 and d['n_keyed']:
+        show_track(d)
+    h = struct.unpack('<I', mem(HPC, 4))[0] ^ HPC_MAGIC
+    print('high-pass compensation: ' + ('off' if h == 1 else f'{h} ms' if 5 <= h <= 500 else 'as built'))
     show_curve(mem(CURVE, 0xC8))
 
 
