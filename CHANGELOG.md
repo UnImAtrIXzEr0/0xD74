@@ -19,6 +19,7 @@ see [README](README.md#what-has-been-tested).
   goes out as a packet on an M17 channel. Checked symbol by symbol against libm17 on the PC. Not tried on a radio yet.
 - **M17 Channel Access Number:** a memory name with `CANn` (0 to 15) sends that number and plays only calls that carry it. Without it:
   CAN 0 and every call, as before.
+- **M17:** the caller's position, if the call carries one, is shown as locator, distance and direction (`JO62QM 249km E`).
 - **M17:** the text in a voice call's META field is shown in the call's line. UR `M17BERT` sends the specification's bit error test signal.
 - **DMR and NXDN:** an encrypted call shows `ENC` and `Encrypted` and stays silent. It was played as noise.
 

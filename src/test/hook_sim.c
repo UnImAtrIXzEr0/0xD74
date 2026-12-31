@@ -41,6 +41,7 @@ void sim_data(int dt, const uint8_t *b)
 }
 /* an M17 text from the hook, in the chunks the ARM gets: put together by the ARM's own code (src/arm/m17_text.h) */
 #include "../arm/m17_text.h"
+#include "../arm/m17_pos.h"
 #include "../m17.h"
 extern void (*sim_m17_chunk)(const uint8_t *);
 static void m17_chunk(const uint8_t *c)
@@ -49,6 +50,13 @@ static void m17_chunk(const uint8_t *c)
     char src[12], dst[12], t[M17_ASM_MAX + 1];
     if (!m17_asm(&a, c)) return;
     m17_call_decode(a.src, src); m17_call_decode(a.dst, dst);
+    if (a.flags & 4) {   /* the caller's position: the line as ui.c makes it, seen from Berlin (52.52 N, 13.405 E) */
+        int32_t la, lo;
+        if (!mp_parse(a.raw, a.len, &la, &lo)) { printf("  [arm] M17 position: not read\n"); return; }
+        mp_line(la, lo, 1, 31512000, 8043000, t);
+        printf("  [arm] M17 position band %d from %s: \"%s\"\n", a.flags & 1, src, t);
+        return;
+    }
     t[m17_ascii(a.raw, a.len, t, M17_ASM_MAX)] = 0;
     printf("  [arm] M17 %s band %d from %s to %s%s: \"%s\"\n", a.flags & 2 ? "call text" : "text", a.flags & 1, src, dst, a.flags & 8 ? " (cut)" : "", t);
 }

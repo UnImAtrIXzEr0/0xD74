@@ -41,7 +41,7 @@ static inline int m17_ascii(const char *in, int n, char *out, int max)
 }
 
 /* A text from the DSP (cmd 0x5E with bit 7 of the flags; hook.c mt_chunk_make) in 16-byte chunks:
-   [0] chunk index | 0x80 last; [1] 0x80 | band | kind << 1 (0 a packet's text, 1 the text of the call shown) | cut << 3;
+   [0] chunk index | 0x80 last; [1] 0x80 | band | kind << 1 (0 a packet's text, 1 the text of the call shown, 2 its caller's position: m17_pos.h) | cut << 3;
    chunk 0: [2] text length, [3..8] the sender, [9..14] the destination (base-40, as on air), [15] text 0;
    chunk k: [2..15] text 1 + 14 (k - 1)..
    m17_asm takes one chunk; 1 = the text is complete in a. A lost chunk: no text. */

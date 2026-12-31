@@ -1559,7 +1559,8 @@ COLD static void on_m17_voice(void *ctx, const uint8_t c2[8])
     c2_rep = 0;
 }
 
-/* an M17 text for the ARM: n bytes (to the first NUL), from the band's caller. kind 0 = a packet's, 1 = the call's */
+/* an M17 text for the ARM: n bytes (to the first NUL), from the band's caller. kind 0 = a packet's, 1 = the call's, 2 = the caller's
+   position (hex) */
 COLD static void m17_text(int band, int kind, const char *t, int n, int cut)
 {
     const m17_rx_t *m = m17s[band & 1];
@@ -1569,7 +1570,7 @@ COLD static void m17_text(int band, int kind, const char *t, int n, int cut)
     if (!k) return;
     if (nt == mtq_head) { mt_dropped++; return; }
     for (i = 0; i < 6; i++) { mtq[mtq_tail].src[i] = m->caller[i]; mtq[mtq_tail].dst[i] = m->lsf.dst[i]; }
-    mtq[mtq_tail].flags = (uint8_t)(0x80 | (band & 1) | (kind & 1) << 1 | (cut ? 8 : 0));
+    mtq[mtq_tail].flags = (uint8_t)(0x80 | (band & 1) | (kind & 3) << 1 | (cut ? 8 : 0));
     mtq[mtq_tail].len = (uint8_t)k;
     for (i = 0; i < k; i++) mtq[mtq_tail].t[i] = t[i];
     mt_texts++;
@@ -1599,6 +1600,13 @@ COLD static void on_m17_call(void *ctx, int kind, const char *src, const char *d
     (void)src; (void)dst;
     if (kind == 2) { ann_last_block = blocks; c2_rep = C2_REPEAT; return; }   /* stream end: nothing to conceal */
     if (kind == 4) { m17_text(band, 1, m->text, M17_TEXT_MAX, 0); return; }   /* the call's text: behind its announcement */
+    if (kind == 5) {                             /* the caller's position: 12 hex digits, the ARM makes the line (m17_pos.h) */
+        char h[13];
+        for (i = 0; i < 12; i++) h[i] = "0123456789ABCDEF"[(m->pos[i >> 1] >> (i & 1 ? 0 : 4)) & 15];
+        h[12] = 0;
+        m17_text(band, 2, h, 12, 0);
+        return;
+    }
     if (kind == 3 && ann_pending && ann_cmd == 0x5F && ann_band == band) kind = ann_payload[15];   /* its start has not gone out yet: one message */
     for (i = 0; i < 6; i++) { ann_payload[i] = m->caller[i]; ann_payload[6 + i] = m->lsf.dst[i]; }
     ann_payload[12] = (uint8_t)band; ann_payload[13] = (uint8_t)(type >> 8); ann_payload[14] = (uint8_t)type;

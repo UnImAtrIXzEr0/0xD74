@@ -59,6 +59,11 @@ static inline int m17_type_text(unsigned t)
 {
     return m17_type_v3(t) ? (t & 0x0EF0u) == 0x0030u : (t & 0x78u) == 0u;
 }
+/* META holds GNSS Position Data (no encryption, META type 1) */
+static inline int m17_type_gnss(unsigned t)
+{
+    return m17_type_v3(t) ? (t & 0x0EF0u) == 0x0010u : (t & 0x78u) == 0x20u;
+}
 static inline unsigned m17_type_can(unsigned t) { return m17_type_v3(t) ? t & 15u : t >> 7 & 15u; }
 
 typedef struct {                  /* link setup data, as on air (big-endian fields) */

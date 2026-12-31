@@ -618,9 +618,12 @@ For testing, use parrots (DMR 9990 private call, YSF parrot, NXDN TG 10, M17 ech
   At most 248 characters are kept (a cut text ends in ` >>`), umlauts are written out, other special characters become `?`.
   Other packet types (APRS, IP, raw) are not shown.
 - **A call's text** (the text in a voice call's META field) is shown in the call's line, the first 20 characters. We don't send one.
+- **The caller's position** (a position in a voice call's META field): the call's line shows its locator, and with a position of
+  your own (GPS fix or a stored My Position, menus 400 and 401) how far away it is and in which of eight directions, such as
+  `JO62QM 249km E`. A text in the same call comes first. Up to 1000 km the distance is within 1 %, the direction is that on a flat map.
 - **Bit error test.** UR `M17BERT` and PTT sends the specification's BERT signal for another receiver to count on. The radio can't
   receive BERT itself.
-- **Not there:** receiving BERT, digital signatures, encryption, the position of others, the 1600 bit/s voice-and-data mode (shown as
+- **Not there:** receiving BERT, digital signatures, encryption, the 1600 bit/s voice-and-data mode (shown as
   `M17 DATA`, not played).
 
 None of this has been tried on a radio yet.

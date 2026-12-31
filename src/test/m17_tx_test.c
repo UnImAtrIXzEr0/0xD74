@@ -51,11 +51,13 @@ static void vcb(void *c, const uint8_t c2[8])
 }
 static m17_rx_t mr;
 static int ncall[4]; static char got_src[12], got_dst[12];
+static int npos; static uint8_t got_pos[6];
 static void ccb(void *c, int k, const char *s, const char *d, uint16_t type)
 {
     (void)c;
     if (k >= 0 && k < 4) ncall[k]++;
     if (k == 4) { printf("  call text: \"%s\"\n", mr.text); return; }
+    if (k == 5) { npos++; memcpy(got_pos, mr.pos, 6); printf("  position: %02X%02X%02X %02X%02X%02X\n", mr.pos[0], mr.pos[1], mr.pos[2], mr.pos[3], mr.pos[4], mr.pos[5]); return; }
     if (k != 2) { strcpy(got_src, s); strcpy(got_dst, d); printf("  call %s: %s -> %s type %04X\n", k == 3 ? "caller" : k ? "late entry" : "LSF", s, d, type); }
 }
 static void wav_hdr(FILE *f, unsigned n)
@@ -103,7 +105,7 @@ int main(int argc, char **argv)
     int16_t b[24];
     int nfade = 0, blocks = 0, stopped = 0, fails = 0, ai = 1;
     double late = 0, zs = 0;
-    int ecd = 0, meta = 0, type = M17_TYPE_VOICE_3200, mute, after = -1;
+    int ecd = 0, meta = 0, pos = 0, type = M17_TYPE_VOICE_3200, mute, after = -1;
     /* TYPE -> 0 play, 1 data, 2 encrypted */
     static const uint16_t ty[][2] = {
         { 0x0005, 0 }, { 0x0025, 0 }, { 0x0785, 0 },                    /* voice; position in META; CAN 15 */
@@ -120,6 +122,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[ai], "-ecd") && ai + 1 < argc) { ecd = atoi(argv[ai + 1]); ai += 2; }
         else if (!strcmp(argv[ai], "-i")) { invert = 1; ai++; }
         else if (!strcmp(argv[ai], "-meta")) { meta = 1; ai++; }
+        else if (!strcmp(argv[ai], "-pos")) { pos = 1; ai++; }
         else if (!strcmp(argv[ai], "-can") && ai + 1 < argc) { canf = atoi(argv[ai + 1]) + 1; ai += 2; }
         else if (!strcmp(argv[ai], "-m17ch")) { m17ch = 1; ai++; }
         else if (!strcmp(argv[ai], "-garble") && ai + 1 < argc) { garble = atoi(argv[ai + 1]); ai += 2; }
@@ -166,6 +169,10 @@ int main(int argc, char **argv)
     tx.lsf.type[0] = (uint8_t)(type >> 8); tx.lsf.type[1] = (uint8_t)type;
     mute = m17_type_mute((unsigned)type) != 0 || (canf && m17_type_can((unsigned)type) != (unsigned)(canf - 1));
     if (ecd == 1 || ecd == 3) { tx.lsf.type[1] |= 0x40; m17_call_encode("N7ORIG", tx.lsf.meta); }
+    if (pos) {   /* -pos: GNSS Position Data in META (52.375 N, 9.732 E), the longitude moving with every superframe */
+        static const uint8_t g[14] = { 0xF2, 0x80, 0, 0x4A, 0x7D, 0x27, 0x06, 0xEB, 0xC4, 0, 0, 0, 0, 0 };
+        memcpy(tx.lsf.meta, g, 14); tx.lsf.type[1] |= m17_type_v3((unsigned)type) ? 0x10 : 0x20;
+    }
     tx.n_pre = 1; tx.amp = 8000.0f; tx.voice = vsrc;
     late_skip = (int)(late / 0.02);
     for (int i = 0; i < 400; i++) { memset(b, 0, sizeof b); rx_block(b); }
@@ -176,6 +183,7 @@ int main(int argc, char **argv)
             tx.lsf.meta[0] = (uint8_t)(tx.fn / 6); tx.lsf.meta[3] ^= 0x5A; tx.lsf.meta[12] = (uint8_t)(tx.fn / 6);
             m17_lsf_set_crc(&tx.lsf);
         }
+        if (pos && tx.phase == M17_TX_STREAM && tx.si >= M17_SYMS && tx.fn && tx.fn % 6 == 0) { tx.lsf.meta[8] = (uint8_t)(0xC4 + tx.fn / 6); m17_lsf_set_crc(&tx.lsf); }
         if (ecd > 1 && tx.phase == M17_TX_STREAM && tx.si >= M17_SYMS && tx.fn && tx.fn % 6 == 0) {
             int sf = tx.fn / 6;
             memset(tx.lsf.meta, 0, 14); tx.lsf.type[1] = (uint8_t)(type | 0x40);
@@ -232,6 +240,8 @@ int main(int argc, char **argv)
     /* after a voice call and without its LSF, the call is known at its 6th or 7th frame */
     if (mute && mr.n_vframes > (after >= 0 && late > 0 ? 14u : 0u)) { printf("FAIL: voice frames of a call that is none\n"); fails++; }
     if (late > 0 && (ncall[1] != 1 || (!mute && nmatch < ns - late_skip - 24))) { printf("FAIL: late entry\n"); fails++; }
+    /* a position: told once in a call of 6 s (the first; a moved one only 10 s later), the one on the air then */
+    if (npos != (pos && !mute ? 1 : pos ? npos : 0) || (pos && npos && (memcmp(got_pos, "\x4A\x7D\x27\x06\xEB", 5) || (late == 0 && got_pos[5] != 0xC4)))) { printf("FAIL: position told %d times\n", npos); fails++; }
     if (argc > ai) { FILE *w = fopen(argv[ai], "wb"); wav_hdr(w, na); fwrite(all, 2, na, w); fclose(w); }
     printf(fails ? "FAILED\n" : "PASS\n");
     return fails != 0;

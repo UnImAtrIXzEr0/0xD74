@@ -36,8 +36,8 @@ tsc_test: tsc_test.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../golay2
           ../pocsag_rx.c ../pocsag_tx.c ../m17_rx.c ../m17_tx.c ../m17.c ../p25_rx.c ../p25_tx.c ../arm/pos.c $(VOC) c2host.stamp
 	$(CC) $(CFLAGS) -DHOST -DPOS_HOST_TEST -I../codec2 -o $@ $(filter-out ../dsp/hook.c,$(filter %.c %.o,$^)) c2host/*.o -lm -Wl,-dead_strip
 # APRS addressee -> page RIC (src/arm/pager_tx.c): ./pager_addr_test
-pager_addr_test: pager_addr_test.c ../arm/pager_tx.c
-	$(CC) $(CFLAGS) -o $@ pager_addr_test.c
+pager_addr_test: pager_addr_test.c ../arm/pager_tx.c ../arm/m17_pos.h
+	$(CC) $(CFLAGS) -o $@ pager_addr_test.c -lm
 page_csv.inc: ../arm/ui.c
 	sed -n '/^void page_csv(/,/^}/p' $< > $@
 # PAGES.CSV lines: length, end, quotes (src/arm/ui.c): ./page_csv_test

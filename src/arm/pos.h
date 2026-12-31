@@ -11,4 +11,5 @@ void pos_ysf(int32_t lat, int32_t lon, uint8_t o[20]);
 void pos_m17(int32_t lat, int32_t lon, uint8_t o[14]);
 void pos_keyup(void);
 void pos_tick(void);
+void pos_own_ask(void);                        /* read our own position for the display: ui.c m17_pos_own gets it */
 #endif

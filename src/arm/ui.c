@@ -32,6 +32,8 @@
  */
 #include <stdint.h>
 #include "m17_text.h"
+#include "m17_pos.h"
+#include "pos.h"
 #include "dapnet.h"
 #include "../m17.h"
 
@@ -1006,6 +1008,29 @@ static void m17_call(const volatile uint8_t *in, char *out)    /* base-40 -> tex
    the message line, as a D-STAR call's message does */
 static char m17_ct[21];
 static uint8_t m17_ct_band;
+/* the caller's position (META GNSS Position Data; m17_text_done): its locator, and with a position of our own how far and
+   which way ("JO62QM 249km E"). It stands in the message line while the call has no text */
+static char m17_cp[21];
+static uint8_t m17_cp_band;
+static int32_t m17_cp_lat, m17_cp_lon;
+static volatile uint8_t m17_cp_have;
+static void m17_cp_set(int own, int32_t lat0, int32_t lon0)
+{
+    char t[24];
+    uint32_t c;
+    int i, n = mp_line(m17_cp_lat, m17_cp_lon, own, lat0, lon0, t);
+    c = irq_off();
+    for (i = 0; i < n && i < 20; i++) m17_cp[i] = t[i];
+    m17_cp[i] = 0;
+    irq_back(c);
+}
+/* pos.c, UI task: our own position was read (ok), or there is none */
+void m17_pos_own(int ok, int32_t lat, int32_t lon)
+{
+    if (!m17_cp_have || !ok) return;
+    m17_cp_set(1, lat, lon);
+    call_redo = 1;                                   /* ui_queue_run comes next: the call shown takes the line */
+}
 static void m17_msg(const volatile uint8_t *d)
 {
     char src[12], dst[12];
@@ -1024,6 +1049,7 @@ static void m17_msg(const volatile uint8_t *d)
     if (lh.live && (lh.ysf != 3 || !same)) call_change();
     if (!lh.live) {
         m17_ct[0] = 0;                                   /* another call: the text was the last one's */
+        m17_cp[0] = 0; m17_cp_have = 0;
         lh_start(3, d[12] & 1, 0, 0, 0, src);
         for (i = 0; i < 10 && dst[i]; i++) lh.dcall[i] = dst[i];
         lh.dcall[i] = 0;
@@ -1045,7 +1071,7 @@ static void m17_msg(const volatile uint8_t *d)
             ds_lines(mu == 2 ? "M17 ENC" : mu ? "M17 DATA" : "M17", msg, 0);
             if (mu) q = put_s(q, mu == 2 ? " ENC" : " DATA");
             *q = 0;
-            ds_call(d[12] & 1, src, "M17 ", ur, 0, m17_ct[0] && m17_ct_band == (d[12] & 1) ? m17_ct : msg);
+            ds_call(d[12] & 1, src, "M17 ", ur, 0, m17_ct[0] && m17_ct_band == (d[12] & 1) ? m17_ct : m17_cp[0] && m17_cp_band == (d[12] & 1) ? m17_cp : msg);
         }
     }
     call_band = d[12] & 1; call_live = 1;
@@ -1437,6 +1463,15 @@ static void m17_text_done(void)
     static char call[12], from[10], part[0x43];
     const volatile uint8_t *my = MY_CALL(MY_SEL < 6 ? MY_SEL : 0);
     int band = mt_flags & 1, n = 0, i, k, l, fl = 3, parts, mine;
+    if (mt_flags & 4) {                                  /* the caller's position: the locator now, the distance once ours is read */
+        if (!mp_parse(mt_raw, mt_len, &m17_cp_lat, &m17_cp_lon)) return;
+        m17_cp_band = (uint8_t)band;
+        m17_cp_set(0, 0, 0);
+        m17_cp_have = 1;
+        call_redo = 1; call_do(CALL_REDO, 0);
+        pos_own_ask();
+        return;
+    }
     if (mt_flags & 2) {                                  /* the call's text: into the line of the call it belongs to */
         n = m17_ascii(mt_raw, mt_len, mt_txt, 20);
         for (i = 0; i < n; i++) m17_ct[i] = mt_txt[i];

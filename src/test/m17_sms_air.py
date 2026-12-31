@@ -47,6 +47,12 @@ with tempfile.TemporaryDirectory() as t:
     o = sim(t, t + '/in.wav', SIM_TXCFG='4,0,7,0,N0CALL', SIM_M17DST='ECHO', SIM_DVTX='400,3000,' + t + '/tx.raw', SIM_REL='100')
     o = air(t, np.fromfile(t + '/tx.raw', np.int16).astype(float))
     assert 'M17 text' not in o and 'M17 call text' not in o
+    # the same with our position in it (Hannover, 52.375 N 9.732 E): the receiver's line, as seen from Berlin
+    o = sim(t, t + '/in.wav', SIM_TXCFG='4,0,7,0,N0CALL', SIM_M17DST='ECHO', SIM_POS='10,31425000,5839200', SIM_DVTX='400,3000,' + t + '/tx.raw', SIM_REL='100')
+    o = air(t, np.fromfile(t + '/tx.raw', np.int16).astype(float))
+    m = re.findall(r'M17 position band \d from (\S+): "([^"]*)"', o)
+    print('position:', m)
+    assert m == [('N0CALL', 'JO42UJ 249km W')], o
     # UR "M17BERT": frames with the BERT sync word (0xDF55: -3 +3 -3 -3 +3 +3 +3 +3) every 40 ms, no call at the receiver
     o = sim(t, t + '/in.wav', SIM_TXCFG='4,0,0,0,N0CALL', SIM_M17DST='BERT', SIM_DVTX='400,4000,' + t + '/tx.raw', SIM_REL='100')
     x = np.fromfile(t + '/tx.raw', np.int16).astype(float)

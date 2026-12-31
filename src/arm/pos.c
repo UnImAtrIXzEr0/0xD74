@@ -170,7 +170,12 @@ static void dd_publish(int32_t lat, int32_t lon)
 }
 
 static volatile uint8_t pos_req;
+/* our own position for the display (ui.c: how far away the M17 station heard is): asked from any task, read here in the
+   UI task with the next pass, and ui.c is told (m17_pos_own) */
+static volatile uint8_t own_req;
+void m17_pos_own(int ok, int32_t lat, int32_t lon);             /* ui.c */
 void ui_wake_dsp(void);                         /* pghot.c: wake the UI task (its own message pool) */
+void pos_own_ask(void) { own_req = 1; ui_wake_dsp(); }
 
 /* radio task, at every TX request (mmdvm.c term_tx_prep), before the DSP starts: the last call's position goes, a new one
    is asked for. The DSP looks for it until its first frame with a position (YSF 400 ms, M17 250 ms), so a call never
@@ -191,17 +196,19 @@ void pos_tick(void)
     union { uint32_t w[9]; uint8_t b[36]; } p;
     int32_t lat, lon;
     uint32_t src, sum = 0;
-    int i, n = 0, call = pos_req, bcn = bcn_st == 1;
-    if (!call && !bcn) return;
-    pos_req = 0;
+    int i, n = 0, call = pos_req, bcn = bcn_st == 1, own = own_req;
+    if (!call && !bcn && !own) return;
+    pos_req = 0; own_req = 0;
     for (i = 0; i < 104; i++) s[i] = 0;
     src = set8(0x11C0u);                        /* 401: 0..4 stored, else GPS */
     if (src < 5u) n = RMC_MEM((int)src, 4, s, 100);
     else if (set8(0x1100u) == 1u) n = RMC_LIVE(4, s, 100);                  /* 400 Built-in GPS */
     if (n < 20 || n > 100 || !pos_parse_rmc(s, set8(0x1101u), &lat, &lon) || (!lat && !lon)) {      /* 0, 0: a My Position never filled in */
         if (bcn) bcn_st = 3;
+        if (own) m17_pos_own(0, 0, 0);
         return;
     }
+    if (own) m17_pos_own(1, lat, lon);
     if (bcn) bcn_make(lat, lon);
     if (!call) return;
     p.w[8] = 0;

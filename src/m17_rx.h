@@ -85,6 +85,11 @@ typedef struct {
     /* the call's text: blocks as they come in the LSF and with the superframes */
     char     text[M17_TEXT_MAX + 1];
     uint8_t  text_want, text_have, text_done;
+    /* the caller's position (META GNSS Position Data, bytes 3 to 8: latitude, longitude), told with call_cb kind 5: the
+       first of a call, and a changed one M17_POS_EVERY later (a moving station sends a new one each superframe; the
+       display needs one now and then) */
+    uint8_t  pos[6], pos_told;
+    uint32_t pos_t;              /* (fe->t) when it was told */
     /* packet mode */
     int      pkt;                /* the LSF began a packet: its frames are due on the grid */
     int      pkt_n, pkt_len;     /* frames and bytes so far */

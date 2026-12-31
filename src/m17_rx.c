@@ -258,6 +258,18 @@ M17_COLD static void meta_text(m17_rx_t *m, const m17_lsf_t *l)
     if (k && m->call_cb) m->call_cb(m->ctx, 4, m->src, m->dst, (uint16_t)(l->type[0] << 8 | l->type[1]));
 }
 
+#define M17_POS_EVERY (250u * M17_SYMS * DMR_SPS)   /* (samples) between two positions told: 250 frames, 10 s */
+M17_COLD static void meta_pos(m17_rx_t *m, const m17_lsf_t *l)
+{
+    int i, same = 1;
+    if (!m17_type_gnss((unsigned)(l->type[0] << 8 | l->type[1])) || !(l->meta[1] & 0x80)) return;   /* validity: latitude and longitude */
+    for (i = 0; i < 6; i++) if (m->pos[i] != l->meta[3 + i]) same = 0;
+    if (m->pos_told && (same || m->fe->t - m->pos_t < M17_POS_EVERY)) return;
+    for (i = 0; i < 6; i++) m->pos[i] = l->meta[3 + i];
+    m->pos_told = 1; m->pos_t = m->fe->t;
+    if (m->call_cb) m->call_cb(m->ctx, 5, m->src, m->dst, (uint16_t)(l->type[0] << 8 | l->type[1]));
+}
+
 M17_COLD static void set_call(m17_rx_t *m, int kind)
 {
     uint16_t type = (uint16_t)(m->lsf.type[0] << 8 | m->lsf.type[1]);
@@ -269,9 +281,11 @@ M17_COLD static void set_call(m17_rx_t *m, int kind)
     m->mute = call_mute(m, type);
     m->lich_mask = 0;                               /* chunks of an earlier call: not into this one's LSF */
     m->pkt = 0; m->text_want = m->text_have = m->text_done = 0;
+    m->pos_told = 0;
     if (kind == 1) m->n_late++;
     if (m->call_cb) m->call_cb(m->ctx, kind, m->src, m->dst, type);
     meta_text(m, &m->lsf);
+    meta_pos(m, &m->lsf);
 }
 
 /* the running call's frames carry another LSF: its end and the next one's LSF were lost, or the pause was too short for
@@ -346,6 +360,7 @@ M17_COLD static void service_frame(m17_rx_t *m)
                 m->lich_mask = 0;
                 if (!m->in_call || other_call(m, l)) { m->lsf = *l; m->pol = m->fg > 0 ? -1 : 1; set_call(m, 1); }
                 else if (m17_type_text((unsigned)(l->type[0] << 8 | l->type[1]))) meta_text(m, l);
+                else if (m17_type_gnss((unsigned)(l->type[0] << 8 | l->type[1]))) meta_pos(m, l);
                 else if (!m->ecd && ecd_caller(l)) {   /* a gateway sends text or a position in turn with it */
                     int nw = differ(ecd_caller(l), m->caller);
                     set_caller(m, ecd_caller(l)); m->ecd = 1;
