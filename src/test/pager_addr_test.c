@@ -30,6 +30,29 @@ int main(void)
       for (i = 0; i < 7; i++) if (pager_tone(s[i], 0x43) != w[i]) { fails++; printf("FAIL tone '%s'\n", s[i]); } }
     t("PG5N", 0, 0); t("PG208NA", 0, 0);
     t("PG12 3", 0, 0); t("XPG12", 0, 0); t("PG9999999", 0, 0);
+    {   /* M17 texts: "M17" = the channel's destination, "M17" + callsign; never a page (a DMR text begins with D), and no page is one */
+        static const struct { const char *a; int want; } c[] = { { "M17", 1 }, { "M17      ", 1 }, { "M17DB0WIZ", 2 }, { "M17DL1ABC", 2 },
+            { "M17N0CALL", 2 }, { "M17A", 2 }, { "M17DL1/P ", 2 }, { "M17-672", 2 }, { "M17dl1abc", 0 }, { "M17 DL1AB", 0 }, { "M17DL1 AB", 0 },
+            { "M17DL1AB!", 0 }, { "M1", 0 }, { "M18DL1ABC", 0 }, { "PG208", 0 }, { "DM2621234", 0 }, { "DL1ABC", 0 }, { "", 0 } };
+        unsigned i;
+        for (i = 0; i < sizeof c / sizeof c[0]; i++) {
+            uint8_t a[9]; uint32_t r, f;
+            memset(a, 0, 9); memcpy(a, c[i].a, strlen(c[i].a));
+            if (m17_addr(a) != c[i].want || (c[i].want && pager_addr(a, &r, &f))) { fails++; printf("FAIL M17 addressee '%s': %d\n", c[i].a, m17_addr(a)); }
+        }
+    }
+    {   /* a received M17 text is UTF-8, the display ASCII */
+        static const struct { const char *in; int max; const char *out; } c[] = {
+            { "Hello, world!", 67, "Hello, world!" }, { "Gr\xC3\xBC\xC3\x9F" "e aus K\xC3\xB6ln, \xC3\x84\xC3\x96\xC3\x9C \xC3\xA4", 67, "Gruesse aus Koeln, AeOeUe ae" },
+            { "a\nb\tc\x7F", 67, "a b c?" }, { "\xE2\x82\xAC" "5 \xF0\x9F\x98\x80!", 67, "?5 ?!" }, { "caf\xC3\xA9", 67, "caf?" },
+            { "x\xC3", 67, "x?" }, { "\x80\x80y", 67, "?y" }, { "abcdef", 3, "abc" }, { "ab\xC3\xBC", 3, "abu" }, { "", 67, "" } };
+        unsigned i;
+        for (i = 0; i < sizeof c / sizeof c[0]; i++) {
+            char o[80]; int n = m17_ascii(c[i].in, (int)strlen(c[i].in), o, c[i].max);
+            o[n] = 0;
+            if (strcmp(o, c[i].out)) { fails++; printf("FAIL M17 text '%s': '%s'\n", c[i].out, o); }
+        }
+    }
     {   /* digits only: a numeric page */
         static const struct { const char *s; int num; } c[] = { { "12345", 1 }, { "0681 123-45", 1 }, { "(0681) 1", 1 },
             { "", 0 }, { " - ", 0 }, { "12a", 0 }, { "+49", 0 }, { "U1", 0 }, { "1*2", 0 }, { "DL1ABC: 12", 0 } };

@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory() as t:
             got = [l for l in o.splitlines() if 'M17' in l]
             print('  noise %.0f:' % noise, got)
             want = text[9 * ric:]
-            assert '[hook] M17 text band 1 from N0CALL: "%s"' % want in o, o
+            assert '[arm] M17 text band 1 from N0CALL to %s: "%s"' % (dst, want) in o, o
             assert len(got) == 1
     # a job with nothing to send (a destination that is no callsign): refused, nothing modulated as M17
     o = sim(t, t + '/in.wav', SIM_TXCFG='4,0,7,0,N0CALL', SIM_M17DST='ECHO', SIM_PAGE='1,1024,DB0WIZ!  x', SIM_DVTX='400,3000,' + t + '/tx.raw', SIM_REL='100')

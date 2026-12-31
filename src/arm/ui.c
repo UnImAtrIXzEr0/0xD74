@@ -31,6 +31,7 @@
  * (src/dsp/hook.c txcfg_read(): a DV key-up is DMR / YSF only when the UR says so).
  */
 #include <stdint.h>
+#include "m17_text.h"
 #include "dapnet.h"
 #include "../m17.h"
 
@@ -1001,6 +1002,10 @@ static void m17_call(const volatile uint8_t *in, char *out)    /* base-40 -> tex
     }
     out[n] = 0;
 }
+/* the call's text (META Text Data; the DSP sends it behind the call, m17_text_done): its first 20 characters stand in
+   the message line, as a D-STAR call's message does */
+static char m17_ct[21];
+static uint8_t m17_ct_band;
 static void m17_msg(const volatile uint8_t *d)
 {
     char src[12], dst[12];
@@ -1018,6 +1023,7 @@ static void m17_msg(const volatile uint8_t *d)
     }
     if (lh.live && (lh.ysf != 3 || !same)) call_change();
     if (!lh.live) {
+        m17_ct[0] = 0;                                   /* another call: the text was the last one's */
         lh_start(3, d[12] & 1, 0, 0, 0, src);
         for (i = 0; i < 10 && dst[i]; i++) lh.dcall[i] = dst[i];
         lh.dcall[i] = 0;
@@ -1039,7 +1045,7 @@ static void m17_msg(const volatile uint8_t *d)
             ds_lines(mu == 2 ? "M17 ENC" : mu ? "M17 DATA" : "M17", msg, 0);
             if (mu) q = put_s(q, mu == 2 ? " ENC" : " DATA");
             *q = 0;
-            ds_call(d[12] & 1, src, "M17 ", ur, 0, msg);
+            ds_call(d[12] & 1, src, "M17 ", ur, 0, m17_ct[0] && m17_ct_band == (d[12] & 1) ? m17_ct : msg);
         }
     }
     call_band = d[12] & 1; call_live = 1;
@@ -1169,14 +1175,16 @@ void list_full_note(const char to[9])
     msg_popup(rec, 8);
 }
 /* DSP-control task -> UI task; full: dropped (the page is in PAGES.CSV, DAPNET repeats news and time) */
-enum { UQ_PAGE, UQ_OTHER, UQ_NEWS, UQ_ONEWS, UQ_TIME, UQ_SMS, UQ_SMSBAD };       /* UQ_SMS: a text over DMR, ric = the sender */
+enum { UQ_PAGE, UQ_OTHER, UQ_NEWS, UQ_ONEWS, UQ_TIME, UQ_SMS, UQ_SMSBAD, UQ_M17, UQ_OM17 };   /* UQ_SMS: a text over DMR, ric = the sender;
+                                                         UQ_M17: an M17 text, from = the sender column; UQ_OM17: one for somebody else */
                                                          /* 662 Monitor: UQ_OTHER a page for somebody else, UQ_ONEWS news of a rubric not selected */
 #define UQ_N 8u
-static struct { uint32_t ric; uint8_t kind, r, slot, len; char t[PG_MAX]; } uq[UQ_N];
+static struct { uint32_t ric; uint8_t kind, r, slot, len; char t[PG_MAX]; char from[10]; } uq[UQ_N];   /* from: UQ_M17, UQ_OM17 */
                                                          /* pages: r = sub-RIC; UQ_TIME: t = yy MM dd HH mm ss */
 static volatile uint8_t uq_wr, uq_rd;
 void ui_wake_dsp(void);                                  /* pghot.c */
-static void uq_put(int kind, uint32_t ric, int r, int slot, const char *t, int n)
+#define uq_put(kind, ric, r, slot, t, n) uq_put_f(kind, ric, r, slot, t, n, 0)
+static void uq_put_f(int kind, uint32_t ric, int r, int slot, const char *t, int n, const char *from)
 {
     uint32_t k = uq_wr % UQ_N;
     int i;
@@ -1184,6 +1192,8 @@ static void uq_put(int kind, uint32_t ric, int r, int slot, const char *t, int n
     if (n > PG_MAX) n = PG_MAX;
     uq[k].kind = (uint8_t)kind; uq[k].ric = ric; uq[k].r = (uint8_t)r; uq[k].slot = (uint8_t)slot; uq[k].len = (uint8_t)n;
     for (i = 0; i < n; i++) uq[k].t[i] = t[i];
+    for (i = 0; i < 9 && from && from[i]; i++) uq[k].from[i] = from[i];
+    uq[k].from[i] = 0;
     __asm__ volatile("" ::: "memory");                   /* the entry before its index */
     uq_wr++;
     ui_wake_dsp();
@@ -1304,6 +1314,11 @@ void ui_queue_run(void)
             f = put_dec(f, uq[k].ric);
             msg_to_aprs(from, (int)(f - from), uq[k].t, uq[k].len, uq[k].kind == UQ_SMSBAD);
         }
+        else if (uq[k].kind == UQ_M17 || uq[k].kind == UQ_OM17) {
+            int fl = 0;
+            while (fl < 9 && uq[k].from[fl]) fl++;
+            msg_to_aprs(uq[k].from, fl, uq[k].t, uq[k].len, uq[k].kind == UQ_OM17);
+        }
         else TIME_SET((const uint8_t *)uq[k].t);
         __asm__ volatile("" ::: "memory");               /* done with the entry */
         uq_rd++;
@@ -1405,9 +1420,60 @@ static void page_done(void)
     }
 }
 
+/* ---- M17 texts (DSP cmd 0x5E with bit 7 of the flags; chunks: m17_text.h m17_asm) ----
+ * A packet's text (SMS) goes to the message list as one from "M17" + the sender's callsign (Reply then answers over M17,
+ * pager_tx.c), longer than a list entry in parts as a text over DMR. Addressed to another station than us it is only
+ * shown, as the stock shows another station's APRS message ("oM"), and not kept. */
+#define MT_MAX M17_ASM_MAX
+static m17_asm_t mt;
+static char mt_txt[MT_MAX + 12];
+#define mt_raw   mt.raw
+#define mt_src   mt.src
+#define mt_dst   mt.dst
+#define mt_flags mt.flags
+#define mt_len   mt.len
+static void m17_text_done(void)
+{
+    static char call[12], from[10], part[0x43];
+    const volatile uint8_t *my = MY_CALL(MY_SEL < 6 ? MY_SEL : 0);
+    int band = mt_flags & 1, n = 0, i, k, l, fl = 3, parts, mine;
+    if (mt_flags & 2) {                                  /* the call's text: into the line of the call it belongs to */
+        n = m17_ascii(mt_raw, mt_len, mt_txt, 20);
+        for (i = 0; i < n; i++) m17_ct[i] = mt_txt[i];
+        m17_ct[i] = 0; m17_ct_band = (uint8_t)band;
+        if (n) { call_redo = 1; call_do(CALL_REDO, 0); }   /* the call shown again: an M17 call on that band takes the text */
+        return;
+    }
+    m17_call(mt_src, call);
+    from[0] = 'M'; from[1] = '1'; from[2] = '7';
+    for (i = 0; call[i] && call[i] != ' ' && fl < 9; i++) from[fl++] = call[i];
+    from[fl] = 0;
+    if (call[i]) {                                       /* a callsign the sender column cannot hold: in front of the text */
+        for (i = 0; call[i]; i++) mt_txt[n++] = call[i];
+        mt_txt[n++] = ':'; mt_txt[n++] = ' ';
+    }
+    n += m17_ascii(mt_raw, mt_len, mt_txt + n, MT_MAX - n);
+    if ((mt_flags & 8) && n >= 3) { mt_txt[n - 3] = ' '; mt_txt[n - 2] = '>'; mt_txt[n - 1] = '>'; }   /* the DSP kept its beginning only */
+    /* for us: to our callsign (MY, as we send it), or to everybody */
+    m17_call(mt_dst, call);
+    for (i = 0; i < 8 && my[i] > ' ' && call[i] == (char)my[i]; i++) ;
+    mine = call[0] == '@' || (i && (i == 8 || my[i] <= ' ') && !call[i]);
+    arm_trail(0x47, (uint32_t)n, (uint32_t)mine | (uint32_t)band << 8);
+    DISP_REFRESH();
+    LAMP_REQUEST(0, 0);
+    parts = n <= 0x43 ? 1 : (n + 62) / 63;
+    if (parts == 1) { uq_put_f(mine ? UQ_M17 : UQ_OM17, 0, 0, 0, mt_txt, n, from); return; }
+    for (k = parts - 1; k >= 0; k--) {                   /* the last part first: they read downwards in the list */
+        part[0] = (char)('1' + k); part[1] = '/'; part[2] = (char)('0' + parts); part[3] = ' ';
+        l = n - 63 * k; if (l > 63) l = 63;
+        for (i = 0; i < l; i++) part[4 + i] = mt_txt[63 * k + i];
+        uq_put_f(mine ? UQ_M17 : UQ_OM17, 0, 0, 0, part, 4 + l, from);
+    }
+}
 void ui_page(const volatile uint8_t *d)
 {
     int idx = d[0] & 0x7F, last = (d[0] & 0x80) != 0, i, from, n;
+    if (d[1] & 0x80) { if (m17_asm(&mt, d)) m17_text_done(); return; }
     if (idx == 0) {
         pg_ric = ((uint32_t)d[2] << 16) | ((uint32_t)d[3] << 8) | d[4];
         pg_len = d[5] > PG_MAX ? PG_MAX : d[5];

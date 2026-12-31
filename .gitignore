@@ -74,6 +74,7 @@ src/test/nxdn_file
 src/test/pocsag_file
 src/test/m17_ref_check
 src/test/m17_tx_test
+src/test/m17_pkt_test
 src/test/c2_ref
 src/test/c2s_test
 src/test/c2s_test_dsp

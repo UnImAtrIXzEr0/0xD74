@@ -280,9 +280,34 @@ static uint32_t pg_pages, pg_dropped, pg_chunks;
 #define MT_MAX  248                       /* what the ARM shows of a text (4 list entries); the packet's rest is cut */
 #define MTQ     2
 static uint8_t m17_pkt_keep[2][MT_MAX + 2] DDRBSS;     /* per band: the packet's beginning (type, text) */
-static struct { uint8_t src[6], flags, len; char t[MT_MAX]; } mtq[MTQ] DDRBSS;
+static struct { uint8_t src[6], dst[6], flags, len; char t[MT_MAX]; } mtq[MTQ] DDRBSS;
 static int mtq_head, mtq_tail, mt_chunk;
 static uint32_t mt_texts, mt_dropped;
+#ifdef HOST
+void (*sim_m17_chunk)(const uint8_t *);    /* hook_sim: takes each chunk as the ARM would */
+#endif
+/* chunk number k of text q, 16 bytes (the ARM puts them together: src/arm/m17_text.h m17_asm); 1 = it is the last:
+   [0] chunk index | 0x80 last; [1] 0x80 | band | kind << 1 (0 a packet's text, 1 the text of the call shown) | cut << 3;
+   chunk 0: [2] text length, [3..8] the sender, [9..14] the destination (base-40, as on air), [15] text 0;
+   chunk k: [2..15] text 1 + 14 (k - 1).. */
+COLD static int mt_chunk_make(int q, int k, uint8_t c[16])
+{
+    int i, from, last, len = mtq[q].len;
+    for (i = 0; i < 16; i++) c[i] = 0;
+    c[1] = mtq[q].flags;
+    if (k == 0) {
+        c[2] = (uint8_t)len;
+        for (i = 0; i < 6; i++) { c[3 + i] = mtq[q].src[i]; c[9 + i] = mtq[q].dst[i]; }
+        c[15] = (uint8_t)mtq[q].t[0];
+        last = len <= 1;
+    } else {
+        from = 1 + 14 * (k - 1);
+        for (i = 0; i < 14 && from + i < len; i++) c[2 + i] = (uint8_t)mtq[q].t[from + i];
+        last = from + 14 >= len;
+    }
+    c[0] = (uint8_t)(k | (last ? 0x80 : 0));
+    return last;
+}
 /* debug control word in shared RAM (written with thd74dbg poke): {magic "CTRL", flags};
    bit 0 = NXDN RX off, bit 1 = POCSAG RX off */
 #define DBGCTL_ADDR 0x80001FA0u
@@ -1343,26 +1368,11 @@ COLD static void pg_send(void)
     if (last) { pg_chunk = 0; pgq_head = (pgq_head + 1) % PGQ; } else pg_chunk++;
 }
 
-/* next 16-byte chunk of the oldest queued M17 text:
-   [0] chunk index | 0x80 last; [1] 0x80 | band | kind << 1 (0 a packet's text, 1 the text of the call shown) | cut << 3;
-   chunk 0: [2] text length, [3..8] the sender (base-40, as on air), [9..15] text 0..6; chunk k: [2..15] text 7 + 14 (k - 1).. */
+/* the oldest queued M17 text's next chunk to the ARM (mt_chunk_make) */
 COLD static void mt_send(void)
 {
     uint8_t c[16];
-    int i, from, last, len = mtq[mtq_head].len;
-    for (i = 0; i < 16; i++) c[i] = 0;
-    c[1] = mtq[mtq_head].flags;
-    if (mt_chunk == 0) {
-        c[2] = (uint8_t)len;
-        for (i = 0; i < 6; i++) c[3 + i] = mtq[mtq_head].src[i];
-        for (i = 0; i < 7 && i < len; i++) c[9 + i] = (uint8_t)mtq[mtq_head].t[i];
-        last = len <= 7;
-    } else {
-        from = 7 + 14 * (mt_chunk - 1);
-        for (i = 0; i < 14 && from + i < len; i++) c[2 + i] = (uint8_t)mtq[mtq_head].t[from + i];
-        last = from + 14 >= len;
-    }
-    c[0] = (uint8_t)(mt_chunk | (last ? 0x80 : 0));
+    int last = mt_chunk_make(mtq_head, mt_chunk, c);
     pg_tick = blocks;
     if (!mb_send(0x5E, c, 16)) return;
     if (last) { mt_chunk = 0; mtq_head = (mtq_head + 1) % MTQ; } else mt_chunk++;
@@ -1556,20 +1566,22 @@ COLD static void m17_text(int band, int kind, const char *t, int n, int cut)
     int nt = (mtq_tail + 1) % MTQ, i, k = 0;
     while (k < n && k < MT_MAX && t[k]) k++;
     if (k < n && t[k]) cut = 1;
-#ifdef HOST
-    {   extern int printf(const char *, ...);
-        printf("  [hook] M17 %s band %d from %s%s: \"%.*s\"\n", kind ? "call text" : "text", band, m->src, cut ? " (cut)" : "", k, t);
-        mtq_head = mtq_tail;                         /* no ARM in the simulation: drain */
-    }
-#endif
     if (!k) return;
     if (nt == mtq_head) { mt_dropped++; return; }
-    for (i = 0; i < 6; i++) mtq[mtq_tail].src[i] = m->caller[i];
+    for (i = 0; i < 6; i++) { mtq[mtq_tail].src[i] = m->caller[i]; mtq[mtq_tail].dst[i] = m->lsf.dst[i]; }
     mtq[mtq_tail].flags = (uint8_t)(0x80 | (band & 1) | (kind & 1) << 1 | (cut ? 8 : 0));
     mtq[mtq_tail].len = (uint8_t)k;
     for (i = 0; i < k; i++) mtq[mtq_tail].t[i] = t[i];
-    mtq_tail = nt;
     mt_texts++;
+#ifdef HOST
+    {   /* no ARM in the simulation: the chunks go to hook_sim, which puts them together as the ARM does */
+        uint8_t c[16];
+        int ch = 0, last;
+        do { last = mt_chunk_make(mtq_tail, ch++, c); if (sim_m17_chunk) sim_m17_chunk(c); } while (!last);
+        return;
+    }
+#endif
+    mtq_tail = nt;
 }
 /* a packet came in whole: a text (type 5: "null-terminated, UTF-8 encoded string") goes to the ARM, anything else (APRS,
    AX.25, IP, raw) has nobody to take it here */
