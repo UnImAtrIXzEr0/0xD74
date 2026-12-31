@@ -6,6 +6,7 @@
        [--on US] [--off US] [--pre MS] [--stag US] [--max S]
        variant R also: [--up DAC:US,DAC:US,...] [--gap DAC] [--lead US] [--down US] [--tail US] [--split US]
        (a DAC value is 0 .. 255, or with a % sign part of the learnt one)
+       or instead of these a free table: --steps BITS:DAC:US,BITS:DAC:US,... [--rf N]
   slotkey.py --port P curve HZ,HZ,... [--shift US] [--space US]
                                       a frequency curve against the jump after every switch-on: up to 56 points in Hz, 250 us
                                       apart or as given (missing ones 0), from the moment the ARM sends "on" + shift (negative = earlier).
@@ -26,6 +27,11 @@ most 2 ms in all), then the learnt value. At the end the DAC goes to 0 for --dow
 off, and --tail later band switch and driver off. --split: the band switch goes on after and off before the driver by this much
 (negative: the driver on after and off before the band switch). --on counts from the start of the rise to the soft off, --on plus
 --off is the period. Begin with short times in --up and lengthen them: too long means too much power at first.
+--steps: 2 to 16 steps in order. BITS is any of b (band switch on), d (driver on), s (soft off), or - for none. DAC may be left out:
+it stays as it is. US 100 .. 60000, or * once for the rest of the period (--on plus --off). --rf N: RF begins to rise at step N, counted
+from 0 (the curve and the phase count from there); without it the first step with band switch, driver and a DAC value.
+The last step is the gap: band switch and driver off, with a DAC value not above the learnt one.
+Example: --steps d:20%:300,bd::200,bd:255:1200,bd:130%:300,bd:100%:27000,bds:0:1500,-:20%:*
 """
 import argparse
 import os
@@ -132,6 +138,46 @@ def soft(learnt, up, gap, lead, down, tail, split, on, off):
     return len(st), rf, st
 
 
+def free(learnt, text, rf, period):
+    """--steps as (number of steps, the one at which RF begins, [(bits, DAC, us), ...]); the same rules as steps_ok"""
+    st, star = [], None
+    for i, x in enumerate(text.split(',')):
+        p = x.strip().split(':')
+        if len(p) != 3 or not p[0] or p[0] != '-' and (set(p[0]) - set('bds') or len(set(p[0])) != len(p[0])):
+            sys.exit(f'--steps: {x}: BITS:DAC:US, BITS of b, d, s or -')
+        bits = sum({'b': BAND, 'd': DRV, 's': SOFT}[c] for c in p[0] if c != '-')
+        v = dac(p[1], learnt) if p[1].strip() else 0
+        if p[1].strip():
+            bits |= DAC
+        if p[2].strip() == '*' and star is None:
+            star = i
+        elif not p[2].strip().isdigit():
+            sys.exit(f'--steps: {x}: US is a number, or * once')
+        st.append([bits, v, 0 if star == i else int(p[2])])
+    if star is not None:
+        st[star][2] = period - sum(x[2] for x in st)
+    if not 2 <= len(st) <= MAXST:
+        sys.exit(f'--steps: {len(st)} steps, 2 .. {MAXST} are possible')
+    if any(not 100 <= x[2] <= 60000 for x in st):
+        sys.exit('every step needs 100 .. 60000 us: ' + ', '.join(str(x[2]) for x in st))
+    last = st[-1]
+    if last[0] & (BAND | DRV) or not last[0] & DAC or last[1] > learnt:
+        sys.exit('the last step must have band switch and driver off and a DAC value not above the learnt one')
+    now = up = 0
+    for bits, v, us in st:
+        now = v if bits & DAC else now
+        up += us if now > learnt else 0
+    if up > 2000:
+        sys.exit(f'above the learnt value for {up} us, at most 2000')
+    if sum(x[2] for x in st) != period or not 10000 <= period <= 120000:
+        sys.exit(f"the steps are {sum(x[2] for x in st)} us long, --on plus --off {period} (10000 .. 120000)")
+    if rf is None:
+        rf = next((i for i, x in enumerate(st) if x[0] & (BAND | DRV | DAC) == BAND | DRV | DAC), None)
+    if rf is None or not 0 <= rf < len(st) or sum(x[2] for x in st[:rf]) > 20000:
+        sys.exit('--rf: a step number, at most 20000 us after the start')
+    return len(st), rf, [tuple(x) for x in st]
+
+
 def pack_steps(n, rf, st):
     """bytes for ADDR + 0x3C"""
     return struct.pack('<4B', n, rf, 0, 0) + b''.join(struct.pack('<2BH', *x) for x in st).ljust(4 * MAXST, b'\0')
@@ -184,6 +230,8 @@ def main():
     ap.add_argument('--down', type=int, default=300)
     ap.add_argument('--tail', type=int, default=1500)
     ap.add_argument('--split', type=int, default=0)
+    ap.add_argument('--steps')
+    ap.add_argument('--rf', type=int)
     ap.add_argument('--space', type=int, default=250)
     ap.add_argument('--shift', type=int, default=0)
     argv = sys.argv[1:]
@@ -193,6 +241,8 @@ def main():
     a = ap.parse_args(argv)
     if (a.op in ('arm', 'curve')) != bool(a.variant) or a.op == 'arm' and a.variant not in list('ABCDER'):
         ap.error('arm needs a variant A .. E or R, curve its points or off, the others nothing')
+    if (a.steps or a.rf is not None) and not (a.op == 'arm' and a.variant == 'R' and a.steps):
+        ap.error('--steps and --rf belong to arm R')
     cur = curve(a.variant, a.shift, a.space) if a.op == 'curve' and a.variant != 'off' else None
     new = settings(a.variant, a.on, a.off, a.pre, a.stag, a.max) if a.op == 'arm' else None
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -212,7 +262,8 @@ def main():
     if a.op == 'arm' and a.variant == 'R':
         if not d['l_ok']:
             sys.exit('nothing learnt yet: one ordinary DMR transmission of at least 2 s first')
-        ramp = pack_steps(*soft(d['l_d1'], a.up, a.gap, a.lead, a.down, a.tail, a.split, a.on, a.off))
+        ramp = pack_steps(*(free(d['l_d1'], a.steps, a.rf, a.on + a.off) if a.steps else
+                            soft(d['l_d1'], a.up, a.gap, a.lead, a.down, a.tail, a.split, a.on, a.off)))
     if a.op == 'curve':
         cmd(s, f'ZW {CURVE:08X},00000000')
         if cur:
