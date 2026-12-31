@@ -15,6 +15,13 @@ see [README](README.md#what-has-been-tested).
   LASTHEARD.CSV show that station instead of the repeater. Not tried on a radio yet.
 - **`tools/thd74dbg.py shot --read`:** a copy of the radio's screen from a normal build, by reading only. Not tried on a radio yet.
 
+- **M17 text messages** (Packet Mode, SMS): received ones come into the APRS message list, and a message to `M17` or `M17<callsign>`
+  goes out as a packet on an M17 channel. Checked symbol by symbol against libm17 on the PC. Not tried on a radio yet.
+- **M17 Channel Access Number:** a memory name with `CANn` (0 to 15) sends that number and plays only calls that carry it. Without it:
+  CAN 0 and every call, as before.
+- **M17:** the text in a voice call's META field is shown in the call's line. UR `M17BERT` sends the specification's bit error test signal.
+- **DMR and NXDN:** an encrypted call shows `ENC` and `Encrypted` and stays silent. It was played as noise.
+
 ### Changed
 - **New name: Kenwouldn't** in the installer, the build script, the codeplug editor and the README. File names, the folder
   `/KENWOOD/TH-D74/0XD74/` on the microSD and the hotspot identification stay as they were.
@@ -26,6 +33,11 @@ see [README](README.md#what-has-been-tested).
   did before.
 
 ### Fixed
+- **M17 reception:** only what the call's TYPE field calls 3200 bit/s voice is played (specification 2.2.0, both layouts of the field). A
+  frame whose sync word was found counts as received for the 240 ms limit, as the specification says.
+- **M17 reception:** on M17 channels the receiver uses the specification's own filter (root raised cosine 0.5) in place of the DMR one:
+  in the PC simulation 75.0 instead of 68.8 % of the frames at 4 dB C/N. Other channels keep the DMR filter.
+- **P25:** the header of a unit-to-unit call carried the destination as talk group. It now carries talk group 0.
 - **M17 reception, weak signals and dropouts:** a frame that cannot be decoded is no longer played as a burst of noise, and no longer ends
   the call by a chance end flag. A call goes on over up to 240 ms without signal (spec 2.2.0; 120 ms before), and a frame whose sync word
   was lost is still read. PC simulation only, not tried on a radio.

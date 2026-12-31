@@ -537,6 +537,7 @@ our mode targets (for example `TG91`) listens for that mode instead.
 | `NX26363`, memory name `ECHO RAN26` | a two-digit RAN that still does not fit: a word in the name |
 | `NXPC4128`, `NXP41280` | NXDN unit call |
 | `M17ECHO`, `M17672E` | M17 to the gateway echo / reflector M17-672 E. A bare `M17` never transmits. |
+| `M17BERT` | M17 bit error test signal (no voice), as long as PTT is held |
 | `P2510` | P25 group call to talkgroup 10 (shown as `P25 TG10`; TG 10 = the gateway's parrot); source = your DMR ID |
 | `U3100000` | P25 unit call to ID 3100000 (shown as `P25 U3100000`) |
 | anything else | D-STAR (stock) |
@@ -607,6 +608,22 @@ silently: wait for the TX indicator before you talk. The display stays lit for t
 For testing, use parrots (DMR 9990 private call, YSF parrot, NXDN TG 10, M17 echo, P25 TG 10) rather than live talkgroups.
 
 **M17.** An encrypted call or a data transmission stays muted and shows `M17 ENC` or `M17 DATA`.
+
+- **Channel Access Number.** A memory name with the word `CAN` and a number from 0 to 15, such as `DB0XYZ CAN5`, transmits with that number
+  and plays only calls that carry it; the others are shown, not played. Without the word the radio sends CAN 0 and plays every CAN, as before.
+- **Text messages (M17 Packet Mode, SMS).** On an M17 channel, write an APRS message to `M17` (to the channel's destination) or to `M17` and
+  a callsign of up to 6 characters, such as `M17DL1ABC`. It goes out once as one packet. M17 has no confirmation, so `Delivered.` only means
+  that it was sent. On any other channel, or while the channel is busy, it is refused with the deny beep. Received texts to your MY
+  callsign or to `@ALL` come into the message list with pop-up and beep, sender `M17` and the callsign; texts to others only show a pop-up.
+  At most 248 characters are kept (a cut text ends in ` >>`), umlauts are written out, other special characters become `?`.
+  Other packet types (APRS, IP, raw) are not shown.
+- **A call's text** (the text in a voice call's META field) is shown in the call's line, the first 20 characters. We don't send one.
+- **Bit error test.** UR `M17BERT` and PTT sends the specification's BERT signal for another receiver to count on. The radio can't
+  receive BERT itself.
+- **Not there:** receiving BERT, digital signatures, encryption, the position of others, the 1600 bit/s voice-and-data mode (shown as
+  `M17 DATA`, not played).
+
+None of this has been tried on a radio yet.
 
 **P25.** Set UR to `P25` plus a talkgroup number, such as `P2510`, or name an FM memory channel `P25…` (receive only).
 The radio then decodes P25 Phase 1 voice from any NAC, and shows the caller (P25 IDs on the hotspot networks are DMR
