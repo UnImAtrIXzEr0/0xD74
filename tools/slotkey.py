@@ -28,12 +28,15 @@ off, and --tail later band switch and driver off. --split: the band switch goes 
 (negative: the driver on after and off before the band switch). --on counts from the start of the rise to the soft off, --on plus
 --off is the period. Begin with short times in --up and lengthen them: too long means too much power at first.
 --steps: 2 to 16 steps in order. BITS is any of b (band switch on), d (driver on), s (soft off), or - for none. DAC may be left out:
-it stays as it is. US 100 .. 60000, or * once for the rest of the period (--on plus --off). --rf N: RF begins to rise at step N, counted
+it stays as it is. US 100 .. 60000, * once for the rest of the period (--on plus --off), or auto once
+in a step above the learnt value: the time the power voltage needs from the gap's value to the learnt one, --tau x ln((DAC - gap) /
+(DAC - learnt)), so that the edge stays right when the learnt value moves (3160 us fits power EL from 0, 3000 L from 20 %). --rf N: RF begins to rise at step N, counted
 from 0 (the curve and the phase count from there); without it the first step with band switch, driver and a DAC value.
 The last step is the gap: band switch and driver off, with a DAC value not above the learnt one.
 Example: --steps d:20%:300,bd::200,bd:255:1200,bd:130%:300,bd:100%:27000,bds:0:1500,-:20%:*
 """
 import argparse
+import math
 import os
 import struct
 import sys
@@ -138,9 +141,9 @@ def soft(learnt, up, gap, lead, down, tail, split, on, off):
     return len(st), rf, st
 
 
-def free(learnt, text, rf, period):
+def free(learnt, text, rf, period, tau=3160):
     """--steps as (number of steps, the one at which RF begins, [(bits, DAC, us), ...]); the same rules as steps_ok"""
-    st, star = [], None
+    st, star, auto = [], None, None
     for i, x in enumerate(text.split(',')):
         p = x.strip().split(':')
         if len(p) != 3 or not p[0] or p[0] != '-' and (set(p[0]) - set('bds') or len(set(p[0])) != len(p[0])):
@@ -151,9 +154,16 @@ def free(learnt, text, rf, period):
             bits |= DAC
         if p[2].strip() == '*' and star is None:
             star = i
+        elif p[2].strip() == 'auto' and auto is None:
+            auto = i
         elif not p[2].strip().isdigit():
-            sys.exit(f'--steps: {x}: US is a number, or * once')
-        st.append([bits, v, 0 if star == i else int(p[2])])
+            sys.exit(f'--steps: {x}: US is a number, * once or auto once')
+        st.append([bits, v, 0 if i in (star, auto) else int(p[2])])
+    if auto is not None:
+        top, gap = st[auto][1], st[-1][1]
+        if not st[auto][0] & DAC or not gap <= learnt < top:
+            sys.exit('auto: only in a step with a DAC value above the learnt one, and a gap not above it')
+        st[auto][2] = round(tau * math.log((top - gap) / (top - learnt)))
     if star is not None:
         st[star][2] = period - sum(x[2] for x in st)
     if not 2 <= len(st) <= MAXST:
@@ -232,6 +242,7 @@ def main():
     ap.add_argument('--split', type=int, default=0)
     ap.add_argument('--steps')
     ap.add_argument('--rf', type=int)
+    ap.add_argument('--tau', type=int, default=3160)
     ap.add_argument('--space', type=int, default=250)
     ap.add_argument('--shift', type=int, default=0)
     argv = sys.argv[1:]
@@ -262,7 +273,7 @@ def main():
     if a.op == 'arm' and a.variant == 'R':
         if not d['l_ok']:
             sys.exit('nothing learnt yet: one ordinary DMR transmission of at least 2 s first')
-        ramp = pack_steps(*(free(d['l_d1'], a.steps, a.rf, a.on + a.off) if a.steps else
+        ramp = pack_steps(*(free(d['l_d1'], a.steps, a.rf, a.on + a.off, a.tau) if a.steps else
                             soft(d['l_d1'], a.up, a.gap, a.lead, a.down, a.tail, a.split, a.on, a.off)))
     if a.op == 'curve':
         cmd(s, f'ZW {CURVE:08X},00000000')
