@@ -64,7 +64,7 @@ static void thr_arm(void) { thr_flush(); thr_pending = 1; }
 static uint32_t lsr_now(void) { return now < uart_until ? 0 : lsr; }
 #define UART_LSR lsr_now()
 #define PLL_LOCK lockbit
-static uint32_t tim(void) { return (uint32_t)(now % PER); }
+static int spin; static uint32_t tim(void) { if (spin) now += 90; return (uint32_t)(now % PER); }
 #define TIM tim()
 #define TMR_START(t) (due = (uint32_t)((now + (t)) % PER), tmr_armed = 1)
 static int inside, stretch;                      /* ticks lost inside the interrupt, before the next value is set */
@@ -74,7 +74,20 @@ static int inside, stretch;                      /* ticks lost inside the interr
 #define LOCK(f) (*(f) = 1, locked++)
 #define UNLOCK(f) ((void)(f), locked--)
 #define TXCFG txcfg_
-static uint32_t skc_on;
+static uint32_t skc_on, skc_boost;
+#define SKC_BOOST skc_boost
+/* the DAC over the SPI from the interrupt */
+static int spi_stuck, rev = 3, spi_bad, spi_rx; static uint8_t dacsh[8]; static uint32_t spi_reg;
+static struct { uint64_t t; int v; } dl[90000]; static int ndl;
+static void spi_go(void) { int ch0 = rev >= 2; if ((spi_reg & 0xFFFFFF00u) != (0x05FD0000u | (ch0 ? 0x800u : 0x200u)) || spi_stuck) spi_bad++; dac1 = (int)(spi_reg & 255u); if (ndl < 90000) { dl[ndl].t = now; dl[ndl++].v = dac1; } }
+static uint32_t *spi_w(void) { spin = 1; return &spi_reg; }
+static uint32_t spi_r(void) { spin = 0; spi_rx++; spi_go(); return 0; }
+#define SPI_IDLE (!spi_stuck)
+#define SPI_FLG 0x200u
+#define SPI_DAT1 (*spi_w())
+#define SPI_BUF spi_r()
+#define BOARD_REV ((unsigned)rev)
+#define DAC_SHADOW dacsh
 #define SKC_ON skc_on
 #define DSP_MS ((uint32_t)(now / 92800u))
 #include "../arm/slotkey.c"
@@ -95,7 +108,7 @@ static void run_to(uint64_t end)                 /* the timer and its interrupt 
             sk_isr(); thr_flush();
             if (!busy_p && !inside && !stretch && nlg && !was && (lg[nlg - 1].v & D_BANDS)) {   /* RF comes on: did the DSP know when? */
                 pub_n++;
-                if (pub == SKC_NONE || (now % PER + PER - pub) % PER > 2800u) pub_bad++;
+                if (pub == SKC_NONE || (now % PER + PER - pub + (sk.variant == 'R' ? sk_lead : 0)) % PER > 2800u) pub_bad++;
             }
         }
         uq_busy = 0;
@@ -175,7 +188,7 @@ int main(void)
 {
     double m, w; uint64_t t; int i, v, k;
     srand(7);
-    ck("size of the block tools/slotkey.py reads", sizeof sk, 60);
+    ck("size of the block tools/slotkey.py reads", sizeof sk, 128);
     now = MS(5000); dmr();
     puts("-- not armed: the stock way, and the power value is learnt");
     ck("DMR, not armed: stock way", keyup(0), 0);
@@ -278,6 +291,79 @@ int main(void)
     for (i = 1; i + 4 < nlg && lg[i].v != 0x23; i++) ;
     ck("variant D: band switch first", lg[i].v, 0x23); ck("  then the driver", lg[i + 1].v, 0x63); ck("  driver off", lg[i + 2].v, 0x23); ck("  band switch off", lg[i + 3].v, 0x03);
     range("  driver later by, us", (double)(lg[i + 1].t - lg[i].t) / 92.8, 960, 1040); keydown();
+    puts("-- variant R: soft edges");
+    {
+        static const struct { uint8_t b, d; uint16_t us; } T[] = { { 3, 0, 1000 }, { 11, 255, 500 }, { 11, 80, 29500 }, { 15, 36, 1500 }, { 8, 36, 27500 } };
+        for (i = 0; i < 5; i++) { sk.st[i].bits = T[i].b; sk.st[i].dac = T[i].d; sk.st[i].us = T[i].us; }
+        sk.n_step = 5; sk.rf_step = 1;
+    }
+    sk.variant = 'R'; pub_n = pub_bad = 0; ndl = 0;
+    ck("taken", keyup(0), 1);
+    {
+        int n1 = 0, wrong = 0; double wb = 0, wh = 0; uint64_t ton = 0, tb = 0, th = 0;
+        ck("  DAC before the clock runs", dac1, 36);
+        run_to(now + MS(3000));
+        for (i = 1; i + 2 < nlg; i++) {                     /* every burst: on, boost, hold, soft off, off */
+            int a, j;
+            if (lg[i].v != 0x63) continue;
+            ton = lg[i].t; n1++;
+            for (a = 0; a < ndl && dl[a].t < ton; a++) ;
+            if (a + 2 >= ndl) break;
+            tb = dl[a].t; th = dl[a + 1].t;
+            if (dl[a].v != 255 || dl[a + 1].v != 80 || dl[a + 2].v != 36) wrong++;
+            if (lg[i + 1].v != 0x67 || lg[i + 2].v != 0x03) wrong++;
+            for (j = 0; j < 1; j++) { double d = (double)(th - tb) / 92.8 - 500; if (d < 0) d = -d; if (d > wb) wb = d; }
+            { double d = (double)(lg[i + 1].t - tb) / 92.8 - 30000; if (d < 0) d = -d; if (d > wh) wh = d; }
+            { double d = (double)(tb - ton) / 92.8; if (d < 940 || d > 1060) wrong++; d = (double)(lg[i + 2].t - lg[i + 1].t) / 92.8; if (d < 1440 || d > 1560) wrong++; }
+        }
+        ck("  bursts seen", n1 > 45, 1); ck("  on, boost, value, soft off, off: every burst in this order and at its time", wrong, 0);
+        range("  boost length off by at most, us", wb, 0, 45); range("  RF start to soft off, off by at most, us", wh, 0, 45);
+        ck("  the DSP is told the start of the ramp, not of the band switch", pub_n > 40 && !pub_bad, 1);
+        ck("  every DAC word is well formed and sent on an idle bus", spi_bad, 0);
+    }
+    keydown(); ck("  key-down: DAC 0, marker gone", dac1 | (int)skc_boost, 0);
+    for (k = 0, i = 0; i < 6000; i++) {
+        uint64_t kd;
+        busy_p = i & 1 ? 300 : 0; keyup(0); run_to(now + (uint64_t)(rand() % 200000) * 93u);
+        kd = now + 1; now++; keydown();
+        k += last_rf_after(kd) + (band != 4) + (tmr_armed != 0) + (sk.run != 0) + (dac1 != 0) + (skc_boost != 0);
+    }
+    busy_p = 0; ck("6000 key-downs at any moment: RF, clock, DAC or marker afterwards", k, 0);
+    keyup(0); run_to(now + MS(400)); while (!skc_boost) run_to(now + MS(1) / 20); spi_stuck = 1; t = now; run_to(now + MS(20));
+    for (i = nlg - 1; i > 0 && rf(lg[i - 1].v) == 0; i--) ;
+    ck("SPI blocked during the boost: off", rf(band), 0); range("  after, ms", (double)(lg[i].t - t) / 92800., 0, 2.8); ck("  reason", sk.end, SKE_SPI); ck("  the DSP is asked to end it", txcfg_[15] & 4u, 4);
+    spi_stuck = 0; keydown(); ck("  key-down: DAC 0", dac1, 0);
+    keyup(0); run_to(now + MS(400)); while (!skc_boost) run_to(now + MS(1) / 20); tmr_armed = 0; run_to(now + MS(5));
+    ck("timer dead during the boost: the marker stands for the DSP", skc_boost, 1); sk_kill(); q_run(); ck("  its request: off", rf(band), 0); ck("  DACs 0, marker gone", dac1 | dac2 | (int)skc_boost, 0); keydown();
+    sk.st[1].us = 2100; ck("above the learnt value for more than 2 ms: refused", keyup(0), 2); ck("  reason", sk.end, SKE_STEPS); sk.st[1].us = 500;
+    sk.st[2].bits = 3; ck("no step that ends the boost: refused", keyup(0), 2); sk.st[2].bits = 11;
+    sk.st[4].dac = 81; ck("resting above the learnt value: refused", keyup(0), 2); sk.st[4].dac = 36;
+    sk.st[4].bits = 9; ck("last step not off: refused", keyup(0), 2); sk.st[4].bits = 0; ck("last step without a DAC value: refused", keyup(0), 2); sk.st[4].bits = 8;
+    sk.st[0].us = 99; ck("step under 100 us: refused", keyup(0), 2); sk.st[0].us = 1000;
+    sk.n_step = 17; ck("17 steps: refused", keyup(0), 2); sk.n_step = 0; ck("no steps (as after power-on): refused", keyup(0), 2); sk.n_step = 5;
+    sk.rf_step = 5; ck("RF step outside: refused", keyup(0), 2); sk.rf_step = 1;
+    keyup(0); run_to(now + MS(30000)); ck("PTT held for 30 s: the time limit", sk.end, SKE_LIMIT); ck("  RF off, DAC 0", rf(band) | dac1, 0); keydown();
+    rev = 1; spi_bad = 0; keyup(0); run_to(now + MS(300)); keydown(); ck("older board: the other DAC channel", spi_bad, 0); rev = 3;
+    {   /* what the tool makes with --split 300 and three values up, --down 300 */
+        static const struct { uint8_t b, d; uint16_t us; } T[] = { { 2, 0, 300 }, { 3, 0, 700 }, { 11, 255, 600 }, { 11, 160, 300 }, { 11, 104, 300 }, { 11, 80, 28500 },
+            { 11, 0, 300 }, { 7, 0, 1200 }, { 6, 0, 300 }, { 8, 36, 27500 } };
+        static const int V[] = { 0x43, 0x63, 0x67, 0x47, 0x03 }, D[] = { 255, 160, 104, 80, 0, 36 };
+        int e = 0, m, j; double w = 0;
+        for (i = 0; i < 10; i++) { sk.st[i].bits = T[i].b; sk.st[i].dac = T[i].d; sk.st[i].us = T[i].us; }
+        sk.n_step = 10; sk.rf_step = 2; pub_n = pub_bad = 0; keyup(0); ndl = 0; i = nlg; run_to(now + MS(6000));
+        for (m = 0; i + m < nlg; m++) if (lg[i + m].v != V[m % 5]) e++;
+        for (j = 0; j < ndl; j++) if (dl[j].v != D[j % 6]) e++;
+        for (j = 6; j < ndl; j++) { double d = (double)(dl[j].t - dl[j - 6].t) / 92.8 - 60000; if (d < 0) d = -d; if (d > w) w = d; }
+        ck("ten steps: band switch and driver apart, three values up: all in order", e, 0); ck("  commands seen", m > 480 && ndl > 580, 1);
+        range("  period of every DAC value, worst deviation, us", w, 0, 45); keydown();
+        for (k = 0, i = 0; i < 6000; i++) {
+            uint64_t kd;
+            busy_p = i & 1 ? 300 : 0; keyup(0); run_to(now + (uint64_t)(rand() % 200000) * 93u);
+            kd = now + 1; now++; keydown(); k += last_rf_after(kd) + (band != 4) + (tmr_armed != 0) + (sk.run != 0) + (dac1 != 0) + (skc_boost != 0);
+        }
+        busy_p = 0; ck("  6000 key-downs at any moment: anything afterwards", k, 0);
+    }
+    sk.variant = 'B'; ndl = 0; keyup(0); run_to(now + MS(500)); ck("variant B leaves the DAC alone", ndl, 0); keydown();
     ck("interrupt locks balanced", locked, 0);
     printf("%d checks, %d wrong\n", checks, bad);
     return bad != 0;

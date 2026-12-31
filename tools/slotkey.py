@@ -4,9 +4,11 @@
   slotkey.py --port P status          what is learnt, what the last transmission did
   slotkey.py --port P arm VARIANT     the next DMR key-up (one) is switched on and off, 30 ms each, unmodulated
        [--on US] [--off US] [--pre MS] [--stag US] [--max S]
-  slotkey.py --port P curve HZ,HZ,... [--shift US]
-                                      a frequency curve against the jump after every switch-on: up to 24 points in Hz, 0.25 ms
-                                      apart (missing ones 0), from the moment the ARM sends "on" + shift (negative = earlier).
+       variant R also: [--up DAC:US,DAC:US,...] [--gap DAC] [--lead US] [--down US] [--tail US] [--split US]
+       (a DAC value is 0 .. 255, or with a % sign part of the learnt one)
+  slotkey.py --port P curve HZ,HZ,... [--shift US] [--space US]
+                                      a frequency curve against the jump after every switch-on: up to 56 points in Hz, 250 us
+                                      apart or as given (missing ones 0), from the moment the ARM sends "on" + shift (negative = earlier).
                                       It stays until power-off; the sign and the shift are to be found by measuring
   slotkey.py --port P curve off
   slotkey.py --port P disarm          the next DMR key-up is an ordinary one (also after every power-off)
@@ -18,6 +20,12 @@ goes back to receive by itself, also while PTT is held.
 
 Variants, what is switched off in the gap: A band switch, B band switch and driver supply, C driver supply only, D as B with
 the driver switched on later and off earlier, E nothing (steady carrier for comparison).
+R soft edges, all of it to be tuned by measuring. In the gap the power voltage waits at --gap. Band switch and driver go on;
+--lead later RF begins to rise: the DAC takes the values of --up one after the other, each for its time (above the learnt value at
+most 2 ms in all), then the learnt value. At the end the DAC goes to 0 for --down (rounds the edge a little, 0 = not), then soft
+off, and --tail later band switch and driver off. --split: the band switch goes on after and off before the driver by this much
+(negative: the driver on after and off before the band switch). --on counts from the start of the rise to the soft off, --on plus
+--off is the period. Begin with short times in --up and lengthen them: too long means too much power at first.
 """
 import argparse
 import os
@@ -25,13 +33,15 @@ import struct
 import sys
 
 ADDR = 0xC019FF00
-FMT = '<I4B3H2BI4B4B8I'                          # struct sk_s, src/arm/slotkey.c
+FMT = '<I4B3H2BI4B4B8I4B64s'                          # struct sk_s, src/arm/slotkey.c
 NAMES = ('magic arm variant max_s pre_ms on_us off_us stag_us run end l_hz l_pwr l_d1 l_d2 l_ok l_d0 d_on d_off d_last '
-         'n_edge n_defer lat_max late_max n_unlock n_keyed n_slip live_ms').split()
+         'n_edge n_defer lat_max late_max n_unlock n_keyed n_slip live_ms n_step rf_step spare1 spare2 steps').split()
 END = ['no transmission since', 'key-down', 'time limit', 'the TX state changed by itself', 'UART blocked',
        'refused: power is not EL or L', 'refused: no value learnt for this frequency and power', 'refused: settings out of range',
        'no RF: unknown entry in the stock table', 'ended by the DSP (its own time limit)', 'refused: no DMR ID set (993)',
-       'refused: the learnt value is far above the start value (antenna, battery?)', 'refused: the learnt value is older than 10 minutes']
+       'refused: the learnt value is far above the start value (antenna, battery?)', 'refused: the learnt value is older than 10 minutes',
+       'ended: the power DAC could not be set back in time (SPI blocked)',
+       'refused: the steps of variant R break a rule']
 PWR = ['H', 'M', 'L', 'EL']
 
 
@@ -43,11 +53,11 @@ def decode(raw):
 
 
 CURVE = 0x80001C00                               # src/dsp/hook.c sk_out
-CURVE_MAGIC, CURVE_N = 0x31434B53, 24
+CURVE_MAGIC, CURVE_N = 0x31434B53, 56
 
 
-def curve(text, shift):
-    """(shift in us, 24 points) -> bytes for CURVE + 8 and CURVE + 0x40"""
+def curve(text, shift, space=250):
+    """(shift in us, points, their spacing in us) -> bytes for CURVE + 8, CURVE + 0x40 and CURVE + 0x10"""
     try:
         v = [int(round(float(x))) for x in text.split(',')]
     except ValueError:
@@ -56,17 +66,82 @@ def curve(text, shift):
         sys.exit(f'curve: at most {CURVE_N} points, -1500 .. 1500 Hz')
     if not -20000 <= shift <= 20000:
         sys.exit('--shift: -20000 .. 20000')
-    return struct.pack('<i', shift), struct.pack(f'<{CURVE_N}h', *(v + [0] * (CURVE_N - len(v))))
+    if not 100 <= space <= 1000:
+        sys.exit('--space: 100 .. 1000')
+    return struct.pack('<i', shift), struct.pack(f'<{CURVE_N}h', *(v + [0] * (CURVE_N - len(v)))), struct.pack('<I', space)
 
 
 def show_curve(raw):
-    magic, _, shift = struct.unpack_from('<IIi', raw)
+    magic, _, shift, _, space = struct.unpack_from('<IIiII', raw)
     if magic != CURVE_MAGIC:
         print('curve: off')
         return
-    n, late = struct.unpack_from('<II', raw, 0x80)
-    print(f"curve: shift {shift} us, {','.join(str(x) for x in struct.unpack_from(f'<{CURVE_N}h', raw, 0x40))} Hz; "
+    n, late = struct.unpack_from('<II', raw, 0xC0)
+    print(f"curve: shift {shift} us, every {space} us, {','.join(str(x) for x in struct.unpack_from(f'<{CURVE_N}h', raw, 0x40))} Hz; "
           f"last time {n} samples corrected, DSP block at most {late / 92.8:.0f} us late")
+
+
+BAND, DRV, SOFT, DAC, MAXST = 1, 2, 4, 8, 16
+
+
+def dac(text, learnt):
+    t = text.strip()
+    try:
+        v = round(float(t[:-1]) * learnt / 100) if t.endswith('%') else int(t)
+    except ValueError:
+        v = -1
+    if not 0 <= v <= 255:
+        sys.exit(f'DAC value {text}: 0 .. 255, or a percentage of the learnt value')
+    return v
+
+
+def soft(learnt, up, gap, lead, down, tail, split, on, off):
+    """variant R as (number of steps, the one at which RF begins, [(bits, DAC, us), ...]); the same rules as steps_ok"""
+    rest = dac(gap, learnt)
+    ramp = []
+    for x in up.split(','):
+        d, _, us = x.partition(':')
+        if not us.strip().isdigit():
+            sys.exit('--up: DAC:US,DAC:US,...')
+        ramp.append((dac(d, learnt), int(us)))
+    allon, first = BAND | DRV, DRV if split > 0 else BAND
+    sp = abs(split)
+    st = [(first, 0, sp)] if sp else []
+    st.append((allon, 0, lead - sp))
+    rf = len(st)
+    st += [(allon | DAC, d, us) for d, us in ramp]
+    st.append((allon | DAC, learnt, on - sum(us for _, us in ramp) - down))
+    if down:
+        st.append((allon | DAC, 0, down))
+    st.append((allon | SOFT | (0 if down else DAC), 0, tail - sp))
+    if sp:
+        st.append((first | SOFT, 0, sp))
+    st.append((DAC, rest, off - lead - tail))
+    if len(st) > MAXST:
+        sys.exit(f'{len(st)} steps, at most {MAXST}: fewer values in --up')
+    if any(not 100 <= us <= 60000 for _, _, us in st):
+        sys.exit('every step needs 100 .. 60000 us: ' + ', '.join(str(us) for _, _, us in st))
+    if sum(us for d, us in ramp if d > learnt) > 2000:
+        sys.exit('--up: above the learnt value for more than 2 ms')
+    if rest > learnt:
+        sys.exit('--gap is above the learnt value')
+    if lead > 20000:
+        sys.exit('--lead: at most 20000')
+    if not 10000 <= on + off <= 120000:
+        sys.exit('--on plus --off: 10000 .. 120000')
+    return len(st), rf, st
+
+
+def pack_steps(n, rf, st):
+    """bytes for ADDR + 0x3C"""
+    return struct.pack('<4B', n, rf, 0, 0) + b''.join(struct.pack('<2BH', *x) for x in st).ljust(4 * MAXST, b'\0')
+
+
+def show_steps(d):
+    for i in range(min(d['n_step'], MAXST)):
+        bits, v, us = struct.unpack_from('<2BH', d['steps'], 4 * i)
+        print(f"  {'RF ' if i == d['rf_step'] else '   '}{us:6d} us  band {'on ' if bits & BAND else 'off'}  driver {'on ' if bits & DRV else 'off'}"
+              f"{'  soft off' if bits & SOFT else ''}{f'  DAC {v}' if bits & DAC else ''}")
 
 
 def settings(variant, on, off, pre, stag, max_s):
@@ -81,6 +156,8 @@ def settings(variant, on, off, pre, stag, max_s):
 def show(d):
     print(f"test {'ARMED, variant ' + chr(d['variant']) if d['arm'] else 'not armed'}: on {d['on_us']} us, off {d['off_us']} us, "
           f"first burst {d['pre_ms']} ms after live, at most {d['max_s']} s" + (f", driver {d['stag_us']} us apart" if d['variant'] == 68 else ''))
+    if d['variant'] == 82:
+        show_steps(d)
     if d['l_ok']:
         print(f"learnt: {d['l_hz'] / 1e6:.4f} MHz, power {PWR[d['l_pwr'] & 3]}, DAC {d['l_d1']} / {d['l_d2']} (stock starts at {d['l_d0']})")
     else:
@@ -95,21 +172,28 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--port')
     ap.add_argument('op', choices=['status', 'arm', 'disarm', 'curve'])
-    ap.add_argument('variant', nargs='?', help='A .. E, or the curve')
+    ap.add_argument('variant', nargs='?', help='A .. E, R, or the curve')
     ap.add_argument('--on', type=int, default=30000)
     ap.add_argument('--off', type=int, default=30000)
     ap.add_argument('--pre', type=int, default=40)
     ap.add_argument('--stag', type=int, default=1000)
     ap.add_argument('--max', type=int, default=2)
+    ap.add_argument('--up', default='255:600,160:300,130%:300')
+    ap.add_argument('--gap', default='45%')
+    ap.add_argument('--lead', type=int, default=1000)
+    ap.add_argument('--down', type=int, default=300)
+    ap.add_argument('--tail', type=int, default=1500)
+    ap.add_argument('--split', type=int, default=0)
+    ap.add_argument('--space', type=int, default=250)
     ap.add_argument('--shift', type=int, default=0)
     argv = sys.argv[1:]
     for i, x in enumerate(argv):                 # a curve may begin with a minus sign: not an option
         if x == 'curve' and i + 1 < len(argv) and argv[i + 1][:1] == '-' and argv[i + 1][1:2].isdigit():
             argv[i + 1] = ' ' + argv[i + 1]
     a = ap.parse_args(argv)
-    if (a.op in ('arm', 'curve')) != bool(a.variant) or a.op == 'arm' and a.variant not in list('ABCDE'):
-        ap.error('arm needs a variant A .. E, curve its points or off, the others nothing')
-    cur = curve(a.variant, a.shift) if a.op == 'curve' and a.variant != 'off' else None
+    if (a.op in ('arm', 'curve')) != bool(a.variant) or a.op == 'arm' and a.variant not in list('ABCDER'):
+        ap.error('arm needs a variant A .. E or R, curve its points or off, the others nothing')
+    cur = curve(a.variant, a.shift, a.space) if a.op == 'curve' and a.variant != 'off' else None
     new = settings(a.variant, a.on, a.off, a.pre, a.stag, a.max) if a.op == 'arm' else None
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from thd74dbg import cmd, open_port
@@ -124,24 +208,35 @@ def main():
     d = read()
     if d['run']:
         sys.exit('it is transmitting: release PTT first')
+    ramp = None
+    if a.op == 'arm' and a.variant == 'R':
+        if not d['l_ok']:
+            sys.exit('nothing learnt yet: one ordinary DMR transmission of at least 2 s first')
+        ramp = pack_steps(*soft(d['l_d1'], a.up, a.gap, a.lead, a.down, a.tail, a.split, a.on, a.off))
     if a.op == 'curve':
         cmd(s, f'ZW {CURVE:08X},00000000')
         if cur:
             cmd(s, f'ZW {CURVE + 8:08X},{cur[0].hex().upper()}')
             for o in range(0, len(cur[1]), 16):
                 cmd(s, f'ZW {CURVE + 0x40 + o:08X},{cur[1][o:o + 16].hex().upper()}')
-            back = mem(CURVE, 0x70)
-            if back[8:12] != cur[0] or back[0x40:0x70] != cur[1]:
+            cmd(s, f'ZW {CURVE + 0x10:08X},{cur[2].hex().upper()}')
+            back = mem(CURVE, 0xB0)
+            if back[8:12] != cur[0] or back[0x40:0xB0] != cur[1] or back[0x10:0x14] != cur[2]:
                 sys.exit('the curve did not arrive as sent: it stays off')
             cmd(s, f"ZW {CURVE:08X},{struct.pack('<I', CURVE_MAGIC).hex().upper()}")
     elif a.op != 'status':
         cmd(s, f'ZW {ADDR + 4:08X},00')
         if new:
             cmd(s, f'ZW {ADDR + 5:08X},{new.hex().upper()}')
+            if ramp:
+                for o in range(0, len(ramp), 16):
+                    cmd(s, f'ZW {ADDR + 0x3C + o:08X},{ramp[o:o + 16].hex().upper()}')
+                if mem(ADDR + 0x3C, len(ramp)) != ramp:
+                    sys.exit('the steps did not arrive as sent: not armed')
             cmd(s, f'ZW {ADDR + 4:08X},01')
         d = read()
     show(d)
-    show_curve(mem(CURVE, 0x88))
+    show_curve(mem(CURVE, 0xC8))
 
 
 if __name__ == '__main__':

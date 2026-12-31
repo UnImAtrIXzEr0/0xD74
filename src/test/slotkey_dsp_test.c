@@ -99,8 +99,17 @@ int main(void)
     curve_run(0, 0, 5000); ck("curve, even calls: worst error away from its step, Hz", (int)(worst_hz + .5) <= 2, 1); ck("  something is sent", n_out > 1000, 1);
     curve_run(-3000, 0, 9000000); ck("curve 3 ms before the switch-on, timer going round: the same", (int)(worst_hz + .5) <= 2, 1);
     curve_run(1500, 9280, 700); printf("  worst %.1f Hz, mean %.2f\n", worst_hz, mean_err); ck("calls up to 100 us late at random: within 10 Hz", worst_hz < 10, 1);
+    { int k; double T = 92800.0 * 60, on = 92800.0 * 5;         /* points 500 us apart: twice as slow */
+      int16_t *tab = (int16_t *)(sim_skc + 16); int16_t o[24]; double w = 0;
+      (void)T; for (k = 0; k < SKC_N; k++) tab[k] = (int16_t)(10 * k);
+      sim_skc[0] = SKC_MAGIC; sim_skc[1] = (uint32_t)on; sim_skc[2] = 0; sim_skc[4] = 500; sk_clk_ok = 0;
+      for (k = 0; k < 40; k++) { double t = 100 + k * 46400.0, x; sim_tim = (uint32_t)t; sk_out(o); x = (t - on) / 46400.0; if (x > 0) { double e = o[0] * 1200.0 / 2453 - 10 * x; if (e < 0) e = -e; if (e > w) w = e; } }
+      ck("points 500 us apart: error under 1 Hz", w < 1, 1); sim_skc[4] = 0; }
     sim_skc[1] = 0xFFFFFFFFu; { int16_t o[24]; int s = 0; for (int i = 0; i < 24; i++) o[i] = 3000; sk_out(o); for (int i = 0; i < 24; i++) s |= o[i]; ck("clock stopped: silent", s, 0); }
     sim_skc[0] = 0; sk_clk_ok = 0; sim_skc[1] = sim_tim; { int16_t o[24]; int s = 0; for (int i = 0; i < 24; i++) o[i] = 3000; sk_out(o); for (int i = 0; i < 24; i++) s |= o[i]; ck("no curve loaded: silent", s, 0); }
+    sim_skc[0] = 0; keyup(dmr, MARK); ck("no boost marker: not ended", denied_ms, 0);
+    sim_skc[3] = 1; keyup(dmr, MARK); ck("boost marker left standing: ended after, ms", denied_ms >= 5 && denied_ms <= 7, 1); ck("  the ARM is asked", drops > 0, 1);
+    sim_skc[3] = 0; keyup(dmr, MARK); ck("  and the next key-up is free of it", denied_ms, 0);
     printf("%s\n", bad ? "WRONG" : "all ok");
     return bad != 0;
 }
