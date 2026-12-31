@@ -36,6 +36,7 @@ static void vsrc(void *c, uint8_t c2[8])
 }
 static void vquiet(void *c, uint8_t c2[8]) { (void)c; memset(c2, 0, 8); }
 static int fade, garble; /* ms */
+static int canf;         /* -can n: the receiver plays Channel Access Number n only */
 static int m17ch;        /* -m17ch: as on a channel that is M17 only: the matched filter of the specification */
 static int late_skip;   /* frames the receiver missed at the start (late entry) */
 static void vcb(void *c, const uint8_t c2[8])
@@ -117,6 +118,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[ai], "-ecd") && ai + 1 < argc) { ecd = atoi(argv[ai + 1]); ai += 2; }
         else if (!strcmp(argv[ai], "-i")) { invert = 1; ai++; }
         else if (!strcmp(argv[ai], "-meta")) { meta = 1; ai++; }
+        else if (!strcmp(argv[ai], "-can") && ai + 1 < argc) { canf = atoi(argv[ai + 1]) + 1; ai += 2; }
         else if (!strcmp(argv[ai], "-m17ch")) { m17ch = 1; ai++; }
         else if (!strcmp(argv[ai], "-garble") && ai + 1 < argc) { garble = atoi(argv[ai + 1]); ai += 2; }
         else if (!strcmp(argv[ai], "-type") && ai + 1 < argc) { type = (int)strtol(argv[ai + 1], 0, 16); ai += 2; }
@@ -131,6 +133,7 @@ int main(int argc, char **argv)
     ysf_rx_init(&ys, &fe, 0, 0, 0);
     m17_rx_init(&mr, &fe, vcb, ccb, 0);
     dmr_rx_filter(&fe, m17ch);
+    mr.can_flt = canf;
     if (zs > 0) {
         if (noise_rms == 0) noise_rms = 3000;
         for (long k = 0; k < (long)(zs * 2000); k++) { memset(b, 0, sizeof b); rx_block(b); }
@@ -159,7 +162,7 @@ int main(int argc, char **argv)
     m17_call_encode("N0CALL", tx.lsf.src);
     m17_call_encode("M17-672 E", tx.lsf.dst);
     tx.lsf.type[0] = (uint8_t)(type >> 8); tx.lsf.type[1] = (uint8_t)type;
-    mute = m17_type_mute((unsigned)type) != 0;
+    mute = m17_type_mute((unsigned)type) != 0 || (canf && m17_type_can((unsigned)type) != (unsigned)(canf - 1));
     if (ecd == 1 || ecd == 3) { tx.lsf.type[1] |= 0x40; m17_call_encode("N7ORIG", tx.lsf.meta); }
     tx.n_pre = 1; tx.amp = 8000.0f; tx.voice = vsrc;
     late_skip = (int)(late / 0.02);

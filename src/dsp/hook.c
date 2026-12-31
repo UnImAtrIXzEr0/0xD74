@@ -367,6 +367,7 @@ COLD static void rxmode_read(void)
         rx_tg[b] = m[0] == RXCFG_MAGIC ? m[1 + b] >> 8 : 0;
         rx_pc[b] = m[0] == RXCFG_MAGIC && (m[1 + b] >> 5 & 1u);
         rx_ts[b] = m[0] == RXCFG_MAGIC ? (int)(m[1 + b] >> 6 & 3u) : 0;
+        m17s[b]->can_flt = nm[b] == RXM_M17 ? (int)(rx_tg[b] & 31u) : 0;   /* an M17 channel: CAN + 1 to play, 0 = any */
     }
     {   /* our DMR ID (TX config [14]; [3] is the channel's own: NXDN ID, M17 text; written by the ARM): private calls to us pass a private-call
            filter (the answer to a call can come from another ID: BrandMeister's parrot answers PC 262997 from 9990) */
@@ -3747,7 +3748,10 @@ COLD static int m17_tx_setup(void)
     /* the source is a callsign: "A hash address shall not be used as a source address", broadcast is "valid only for a
        destination" (specification 2.2.0, Address Encoding) */
     if (!n || c[0] == '#' || c[0] == '@' || m17_call_encode(c, mtx.lsf.src)) return 0;
-    mtx.lsf.type[0] = (uint8_t)(M17_TYPE_VOICE_3200 >> 8); mtx.lsf.type[1] = (uint8_t)M17_TYPE_VOICE_3200;
+    {   /* Channel Access Number (the ARM: memory name "CANn", else 0): TYPE bits 7-10 */
+        unsigned ty = M17_TYPE_VOICE_3200 | (unsigned)(txcfg.mode >> 16 & 15u) << 7;
+        mtx.lsf.type[0] = (uint8_t)(ty >> 8); mtx.lsf.type[1] = (uint8_t)ty;
+    }
     mtx.n_pre = m17_npre_ovr ? m17_npre_ovr : TX_M17_NPRE;
     mtx.n_lsf = m17_nlsf_ovr ? m17_nlsf_ovr : TX_M17_NLSF;
     mtx.n_lead = m17_nlead_ovr == 31 ? 0 : m17_nlead_ovr ? m17_nlead_ovr : TX_M17_NLEAD;

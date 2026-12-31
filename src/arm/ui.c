@@ -150,7 +150,8 @@ static uint32_t dmr_cc(uint32_t band)                                   /* memor
 
 /* ---- UR-field mode selector ---- */
 typedef struct { int kind, flco, slot; uint32_t dst, dst2; } urmode_t;   /* kind 0 D-STAR, 1 DMR, 2 YSF, 3 NXDN (slot = RAN),
-                                                                         4 M17 (dst/dst2 = destination text, 5 chars),
+                                                                         4 M17 (dst/dst2 = destination text, 5 chars;
+                                                                           slot = CAN),
                                                                          5 P25 (dst = talkgroup, or unit ID with flco 1;
                                                                            src = DMR ID) */
 
@@ -171,6 +172,10 @@ static void parse_ur(uint32_t band, urmode_t *m)
             if (i - 3 < 4) m->dst |= c << (8 * (i - 3)); else m->dst2 |= c << (8 * (i - 7));
         }
         m->kind = 4;
+        {   /* Channel Access Number: memory name "CANn", else 0 */
+            int can = name_word(band, "CAN", 15);
+            m->slot = can < 0 ? 0 : can;
+        }
         return;
     }
     if (n >= 2 && u[0] == 'U') {
@@ -333,12 +338,17 @@ static uint32_t rx_mode(uint32_t band)
    Filter, 0 = all calls (no group-call target, private calls); the UR's timeslot ("TG91" TS2, "TG91/1", memory name
    "... TS1") with TS / TG+TS Filter, 0 = both. A private-call UR ("PC262997") with TG / TG+TS Filter: only private calls
    to or from that ID (its answers), flagged by bit 5 (0xD74 12/2026: before, a private call let every call through).
-   Returns TG << 8 | TS << 6 | private << 5 for the RXCFG mode word. */
+   Returns TG << 8 | TS << 6 | private << 5 for the RXCFG mode word. On an M17 channel the TG field is the Channel
+   Access Number + 1 to play, 0 = any. */
 static uint32_t rx_filter(uint32_t band)
 {
     uint8_t cls = BAND_CLASS(band);
     uint32_t f = dmrmon_get(), r = 0;
     urmode_t m;
+    if (rx_mode(band) == RXM_M17) {             /* M17: a memory name with "CANn" plays that Channel Access Number only */
+        int can = name_word(band, "CAN", 15);
+        return can < 0 ? 0 : (uint32_t)(can + 1) << 8;
+    }
     if (f == 3u || (cls != 2 && cls != 3)) return 0;
     parse_ur(band, &m);
     if (m.kind != 1) return 0;

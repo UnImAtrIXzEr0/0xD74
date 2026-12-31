@@ -202,6 +202,13 @@ static int differ(const uint8_t *a, const uint8_t *b)       /* two callsigns */
     return 0;
 }
 
+/* not to be played: what the TYPE says (m17_type_mute), 3 = another Channel Access Number than the one asked for */
+static int call_mute(const m17_rx_t *m, unsigned type)
+{
+    int mu = m17_type_mute(type);
+    return !mu && m->can_flt && m17_type_can(type) != (unsigned)(m->can_flt - 1) ? 3 : mu;
+}
+
 M17_COLD static void set_call(m17_rx_t *m, int kind)
 {
     uint16_t type = (uint16_t)(m->lsf.type[0] << 8 | m->lsf.type[1]);
@@ -210,7 +217,7 @@ M17_COLD static void set_call(m17_rx_t *m, int kind)
     set_caller(m, e ? e : m->lsf.src);
     m17_call_decode(m->lsf.dst, m->dst);
     m->in_call = 1;
-    m->mute = m17_type_mute(type);
+    m->mute = call_mute(m, type);
     m->lich_mask = 0;                               /* chunks of an earlier call: not into this one's LSF */
     if (kind == 1) m->n_late++;
     if (m->call_cb) m->call_cb(m->ctx, kind, m->src, m->dst, type);
@@ -223,7 +230,7 @@ M17_COLD static int other_call(const m17_rx_t *m, const m17_lsf_t *l)
     const uint8_t *e = ecd_caller(l);
     if (differ(l->src, m->lsf.src) || differ(l->dst, m->lsf.dst)) return 1;
     if (e && m->ecd && differ(e, m->caller)) return 1;      /* the next station over the same repeater */
-    return m->mute && !m17_type_mute((unsigned)(l->type[0] << 8 | l->type[1]));
+    return m->mute && !call_mute(m, (unsigned)(l->type[0] << 8 | l->type[1]));
 }
 
 /* stage 0: frame type, soft bits, derandomize, deinterleave, LICH */

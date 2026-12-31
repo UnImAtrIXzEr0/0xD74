@@ -58,7 +58,11 @@ typedef struct {
     int      pol;                /* band polarity: +1 / -1, 0 unknown */
     uint32_t expect;
     int      fly_ok, fly_run, in_call;
-    int      mute;               /* the call is data or encrypted (m17_type_mute): shown, but no voice frames go out */
+    int      mute;               /* the call is data or encrypted (m17_type_mute), or 3: of another Channel Access Number
+                                    than can_flt asks for: shown, but no voice frames go out */
+    int      can_flt;            /* the caller's: Channel Access Number + 1 to play, 0 = any (the specification: "A receiver
+                                    may optionally allow reception from sources only if their transmitted CAN value
+                                    matches the receiver's own") */
     m17_lsf_t lsf;
     uint8_t  lich_buf[30];
     int      lich_mask;
