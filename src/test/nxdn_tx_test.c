@@ -26,7 +26,7 @@ static void vsrc(void *c, char d[49])
 }
 #include "fmchan.h"
 static fmchan_t fmc; static double cn_db = -1; static int cn_seed = 1;     /* -cn dB [-seed n] [-ppm p]: an FM channel with noise */
-static int cn_right, cn_wrong, cn_recv; static long cn_err;
+static int cn_right, cn_wrong, cn_recv; static long cn_err, cn_e24, cn_f24;
 static rs_t rs; static double ppm;
 static void vcb(void *c, char fr[4][24])
 {
@@ -41,6 +41,8 @@ static void vcb(void *c, char fr[4][24])
         cn_recv++;
         if (best < 0 || bd > 14) { cn_wrong++; return; }
         cn_err += bd;
+        for (i = 0; i < 24; i++) cn_e24 += d[i] != sent[best][i];
+        cn_f24 += memcmp(d, sent[best], 24) != 0;
         if (bd) cn_wrong++; else cn_right++;
         nr = best + 1;
         return;
@@ -161,6 +163,7 @@ int main(int argc, char **argv)
            nmatch, ns, nr, first_ok, ecc_total);
     if (cn_db >= 0) {
         printf("C/N %.1f dB: %d right %d wrong of %d\n", cn_db, cn_right, cn_wrong, ns);
+        printf("SPLIT %ld %ld %d %ld\n", cn_e24, cn_err - cn_e24, cn_right + cn_wrong, cn_f24);
         printf("BER %ld 0 sacch %u %u facch %u %u\n", cn_err, nx.n_sacch_ok, nx.n_sacch_bad, nx.n_facch_ok, nx.n_facch_bad);
         return 0;
     }

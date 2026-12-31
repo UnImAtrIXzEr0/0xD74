@@ -3,13 +3,16 @@
  * Freestanding C99 (host + C674x).
  */
 #include "p25_rx.h"
+#include "ambe_soft.h"
 #include "vocoder/imbe.h"
 
 #ifndef P25_COLD
 #if defined(__TMS320C6X__) || defined(_TMS320C6X)
 #define P25_COLD __attribute__((section(".ddrtext")))
+#define P25_COLDDATA __attribute__((section(".ddrbss")))
 #else
 #define P25_COLD
+#define P25_COLDDATA
 #endif
 #endif
 
@@ -76,6 +79,7 @@ static int d_sym(int d)
     return m + m / 35 - P25_SYNC_SYMS;              /* + status symbols before it */
 }
 static int d_bit(const p25_rx_t *p, int d) { return (p->dib[d_sym(d)] >> (1 - (d & 1))) & 1; }
+static int d_rel(const p25_rx_t *p, int d) { return (p->dib[d_sym(d)] >> ((d & 1) ? 5 : 2)) & 7; }
 static int d_ready(const p25_rx_t *p, int d) { return d_sym(d) < p->nsym; }
 
 static int pc32(uint32_t x)
@@ -258,6 +262,11 @@ P25_COLD static void decode_imbe(p25_rx_t *p, int k)
     int t, r, c, base = imbe_base[k], errs;
     for (r = 0; r < 8; r++) for (c = 0; c < 23; c++) fr[r][c] = 0;
     for (t = 0; t < 144; t++) fr[imbe_row[t]][imbe_col[t]] = (char)d_bit(p, base + t);
+    {   /* the FEC words with how sure each bit is (ambe_soft.h), before the vocoder's decoder corrects and counts */
+        static uint8_t rel[7][23] P25_COLDDATA;
+        for (t = 0; t < 144; t++) if (imbe_row[t] < 7) rel[imbe_row[t]][imbe_col[t]] = (uint8_t)d_rel(p, base + t);
+        imbe_soft(fr, (const uint8_t (*)[23])rel);
+    }
     errs = imbe_ecc(fr, d, 0);
     p->n_imbe++; p->n_imbe_errs += (uint32_t)errs;
     if (p->encrypted) { p->n_enc++; return; }
@@ -370,6 +379,14 @@ P25_COLD __attribute__((noinline)) static void tm_step(p25_rx_t *p, float e)
     if (p->tf > 0.5f) { p->ts++; p->tf -= 1.0f; p->n_tadj++; } else if (p->tf < -0.5f) { p->ts--; p->tf += 1.0f; p->n_tadj++; }
 }
 
+/* a dibit stored, and with it how sure its two bits are (ambe_soft.h), in three bits each: for the voice frames' FEC */
+P25_COLD __attribute__((noinline)) static void put_dib(p25_rx_t *p, float v, int dib)
+{
+    uint8_t rh, rl;
+    ambe_rel((v - p->c) / p->g, &rh, &rl);
+    p->dib[p->nsym++] = (uint8_t)(dib | (rh >> 5) << 2 | (rl >> 5) << 5);
+}
+
 void p25_rx_block(p25_rx_t *p)
 {
     dmr_rx_t *fe = p->fe;
@@ -382,12 +399,12 @@ void p25_rx_block(p25_rx_t *p)
             if ((int32_t)(fe->t - 1 - (tt + DMR_SPS)) < 0) break;
             v = sym_at(p, tt);
             dib = slice((v - p->c) / p->g);
-            p->dib[p->nsym++] = (uint8_t)dib;
+            put_dib(p, v, dib);
             /* decision-directed level refit and early/late timing per 36-symbol status block */
             s = (float)level_of(dib);
             if (p->nsym > 2) {
-                float nb = s + (float)level_of(p->dib[p->nsym - 3]);
-                p->eq_e += nb * (DMR_YAT(fe, tt - DMR_SPS) - p->c - p->g * (float)level_of(p->dib[p->nsym - 2]));
+                float nb = s + (float)level_of(p->dib[p->nsym - 3] & 3);
+                p->eq_e += nb * (DMR_YAT(fe, tt - DMR_SPS) - p->c - p->g * (float)level_of(p->dib[p->nsym - 2] & 3));
                 p->eq_q += nb * nb;
             }
             p->bs_y += v; p->bs_sy += s * v; p->bs_ss += s * s; p->bs_s1 += s;

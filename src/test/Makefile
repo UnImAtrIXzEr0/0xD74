@@ -24,15 +24,15 @@ c2host.stamp: $(C2HOST_SRC)
 	for f in $(C2HOST_SRC); do $(CC) -O2 -w -DCODEC2_MODE_EN_DEFAULT=0 -DCODEC2_MODE_3200_EN=1 -I../codec2 \
 	    -ffunction-sections -fdata-sections -c $$f -o c2host/$$(basename $$f .c).o || exit 1; done
 	touch $@
-hook_sim: hook_sim.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../golay24.c ../ysf_tx.c ../nxdn_rx.c ../nxdn_tx.c ../k5.c \
+hook_sim: hook_sim.c ../dsp/hook.c ../dmr_rx.c ../ambe_soft.c ../dmr_tx.c ../ysf_rx.c ../golay24.c ../ysf_tx.c ../nxdn_rx.c ../nxdn_tx.c ../k5.c \
           ../pocsag_rx.c ../pocsag_tx.c ../m17_rx.c ../m17_tx.c ../m17.c ../p25_rx.c ../p25_tx.c ../arm/pos.c $(VOC) c2host.stamp
 	$(CC) $(CFLAGS) -DHOST -DPOS_HOST_TEST -I../codec2 -o $@ $(filter %.c %.o,$^) c2host/*.o -lm -Wl,-dead_strip
 # DMR channel change: no timing or polarity from the old channel (src/dsp/hook.c): ./chan_test
-chan_test: chan_test.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../golay24.c ../ysf_tx.c ../nxdn_rx.c ../nxdn_tx.c ../k5.c \
+chan_test: chan_test.c ../dsp/hook.c ../dmr_rx.c ../ambe_soft.c ../dmr_tx.c ../ysf_rx.c ../golay24.c ../ysf_tx.c ../nxdn_rx.c ../nxdn_tx.c ../k5.c \
           ../pocsag_rx.c ../pocsag_tx.c ../m17_rx.c ../m17_tx.c ../m17.c ../p25_rx.c ../p25_tx.c ../arm/pos.c $(VOC) c2host.stamp
 	$(CC) $(CFLAGS) -DHOST -DPOS_HOST_TEST -I../codec2 -o $@ $(filter-out ../dsp/hook.c,$(filter %.c %.o,$^)) c2host/*.o -lm -Wl,-dead_strip
 # 15.4 s after our own transmission, when the DSP's counter comes round, a received call must go on (src/dsp/hook.c): ./tsc_test
-tsc_test: tsc_test.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../golay24.c ../ysf_tx.c ../nxdn_rx.c ../nxdn_tx.c ../k5.c \
+tsc_test: tsc_test.c ../dsp/hook.c ../dmr_rx.c ../ambe_soft.c ../dmr_tx.c ../ysf_rx.c ../golay24.c ../ysf_tx.c ../nxdn_rx.c ../nxdn_tx.c ../k5.c \
           ../pocsag_rx.c ../pocsag_tx.c ../m17_rx.c ../m17_tx.c ../m17.c ../p25_rx.c ../p25_tx.c ../arm/pos.c $(VOC) c2host.stamp
 	$(CC) $(CFLAGS) -DHOST -DPOS_HOST_TEST -I../codec2 -o $@ $(filter-out ../dsp/hook.c,$(filter %.c %.o,$^)) c2host/*.o -lm -Wl,-dead_strip
 # APRS addressee -> page RIC (src/arm/pager_tx.c): ./pager_addr_test
@@ -73,8 +73,8 @@ hs_arm_race.inc: hs_arm.inc
 hs_race_test: hs_race_test.c hs_arm_race.inc hs_dsp.inc
 	$(CC) -O1 -w -I. -o $@ $<
 # DMR polarity proof with a weak signal (src/dmr_rx.c): ./pol_test
-pol_test: pol_test.c ../dmr_rx.c ../dmr_rx.h
-	$(CC) $(CFLAGS) -I.. -o $@ pol_test.c -lm
+pol_test: pol_test.c ../dmr_rx.c ../ambe_soft.c ../golay24.c ../dmr_rx.h
+	$(CC) $(CFLAGS) -I.. -o $@ pol_test.c ../ambe_soft.c ../golay24.c -lm
 
 # own position in YSF / M17 calls (src/arm/pos.c): ./pos_test
 pos_test: pos_test.c ../arm/pos.c ../arm/pos.h
@@ -118,7 +118,7 @@ pocsag_tx_test: pocsag_tx_test.c ../pocsag_tx.c ../pocsag_rx.c
 pgst_gen: pgst_gen.c ../pocsag_tx.c ../pocsag_rx.c
 	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
 # P25 receiver vs tools/p25_gen.py:  ./p25_test in48k.wav truth.bin [-i]
-p25_test: p25_test.c ../p25_rx.c ../dmr_rx.c $(VOC)
+p25_test: p25_test.c ../p25_rx.c ../dmr_rx.c ../ambe_soft.c ../golay24.c $(VOC)
 	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
 # P25 transmitter: ./p25_tx_test out.wav truth.bin dibits.bin, then ./p25_test out.wav truth.bin and
 #   tools/p25_tx_check.py dibits.bin truth.bin
@@ -135,17 +135,17 @@ voc_rest_test: voc_rest_test.c $(VOC)
 voc_compare: voc_compare.c $(VOC)
 	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
 # DMR TX encoder/modulator round trip:  ./dmr_tx_test params.bin [bursts.bin [baseband.wav]]
-dmr_tx_test: dmr_tx_test.c ../dmr_tx.c ../dmr_rx.c $(VOC)
+dmr_tx_test: dmr_tx_test.c ../dmr_tx.c ../dmr_rx.c ../ambe_soft.c ../golay24.c $(VOC)
 	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
 # P25 voice through an FM channel with noise:  ./p25_cn_test -cn 6 [-seed n] [-ppm p]
-p25_cn_test: p25_cn_test.c fmchan.h ../p25_tx.c ../p25_rx.c ../dmr_rx.c $(VOC)
+p25_cn_test: p25_cn_test.c fmchan.h ../p25_tx.c ../p25_rx.c ../dmr_rx.c ../ambe_soft.c ../golay24.c $(VOC)
 	$(CC) $(CFLAGS) -DHOST -o $@ $(filter-out %.h,$^) -lm
 # DMR voice through an FM channel with noise:  ./dmr_cn_test -cn 6 [-seed n] [-ppm p] [-bs]
-dmr_cn_test: dmr_cn_test.c fmchan.h ../dmr_tx.c ../dmr_rx.c $(VOC)
+dmr_cn_test: dmr_cn_test.c fmchan.h ../dmr_tx.c ../dmr_rx.c ../ambe_soft.c ../golay24.c $(VOC)
 	$(CC) $(CFLAGS) -DHOST -o $@ $(filter-out %.h,$^) -lm
 # DMR LC error correction, header and embedded (src/dmr_rx.c): ./dmr_lc_test
-dmr_lc_test: dmr_lc_test.c ../dmr_rx.c ../dmr_rx.h ../dmr_tx.c
-	$(CC) $(CFLAGS) -DHOST -o $@ dmr_lc_test.c ../dmr_tx.c -lm
+dmr_lc_test: dmr_lc_test.c ../dmr_rx.c ../ambe_soft.c ../golay24.c ../dmr_rx.h ../dmr_tx.c
+	$(CC) $(CFLAGS) -DHOST -o $@ dmr_lc_test.c ../dmr_tx.c ../ambe_soft.c ../golay24.c -lm
 # bursts from dmr_tx_test decoded by MMDVMHost's own classes (needs ref/MMDVMHost clone; json stub only for Log.h)
 MMH    := ../../ref/MMDVMHost
 mmdvm_check: mmdvm_check.cpp
@@ -153,7 +153,7 @@ mmdvm_check: mmdvm_check.cpp
 	$(CXX) -std=c++17 -O1 -w -Istub -I$(MMH) -o $@ $< $(addprefix $(MMH)/,DMRSlotType.cpp DMREMB.cpp DMREmbeddedData.cpp \
 	    DMRFullLC.cpp DMRCSBK.cpp DMRLC.cpp AMBEFEC.cpp BPTC19696.cpp Golay2087.cpp Golay24128.cpp QR1676.cpp RS129.cpp \
 	    CRC.cpp Hamming.cpp Utils.cpp)
-dmr_test: dmr_test.c ../dmr_rx.c xombe_host.o
+dmr_test: dmr_test.c ../dmr_rx.c ../ambe_soft.c ../golay24.c xombe_host.o
 	$(CC) $(CFLAGS) -o $@ $^ -lm
 ambe_file: ambe_file.c xombe_host.o
 	$(CC) $(CFLAGS) -o $@ $^ -lm
@@ -171,7 +171,7 @@ xe_test: xe_test.c ../vocoder/xe.c ../vocoder/xc.c xombe_host.o
 p25_voice_cmp: p25_voice_cmp.c ../vocoder/xe.c ../vocoder/xc.c $(VOC)
 	$(CC) $(CFLAGS) -DHOST -I$(XO)/src -o $@ $^ -lm
 # YSF TX encoder/modulator round trip through dmr_rx + ysf_rx:  ./ysf_tx_test [frames.bin [baseband.wav]]
-ysf_tx_test: ysf_tx_test.c ../ysf_tx.c ../ysf_rx.c ../golay24.c ../dmr_rx.c ../dmr_tx.c ../vocoder/imbe_enc.c ../vocoder/imbe.c ../vocoder/imbe_tab.c xombe_host.o
+ysf_tx_test: ysf_tx_test.c ../ysf_tx.c ../ysf_rx.c ../golay24.c ../dmr_rx.c ../ambe_soft.c ../dmr_tx.c ../vocoder/imbe_enc.c ../vocoder/imbe.c ../vocoder/imbe_tab.c xombe_host.o
 	$(CC) $(CFLAGS) -DHOST -DYSF_TX_VD1 -o $@ $^ -lm
 # frames from ysf_tx_test decoded by MMDVMHost's own YSF classes
 ysf_mmdvm_check: ysf_mmdvm_check.cpp
@@ -180,7 +180,7 @@ ysf_mmdvm_check: ysf_mmdvm_check.cpp
 	    Golay24128.cpp CRC.cpp Utils.cpp AMBEFEC.cpp Hamming.cpp Golay2087.cpp)
 # NXDN TX encoder/modulator round trip through nxdn_rx:
 #   ./nxdn_tx_test [-n noise] [-i] [frames.bin [baseband.wav]]
-nxdn_tx_test: nxdn_tx_test.c ../nxdn_tx.c ../nxdn_rx.c ../k5.c ../dmr_tx.c $(VOC)
+nxdn_tx_test: nxdn_tx_test.c ../nxdn_tx.c ../nxdn_rx.c ../ambe_soft.c ../golay24.c ../k5.c ../dmr_tx.c $(VOC)
 	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
 # frames from nxdn_tx_test decoded by MMDVMHost's own NXDN classes
 nxdn_mmdvm_check: nxdn_mmdvm_check.cpp
@@ -188,7 +188,7 @@ nxdn_mmdvm_check: nxdn_mmdvm_check.cpp
 	$(CXX) -std=c++17 -O1 -w -DUSE_NXDN -Istub -I$(MMH) -o $@ $< $(addprefix $(MMH)/,NXDNLICH.cpp NXDNSACCH.cpp \
 	    NXDNFACCH1.cpp NXDNConvolution.cpp NXDNCRC.cpp NXDNLayer3.cpp NXDNAudio.cpp Golay24128.cpp Utils.cpp) log_stub.cpp
 # NXDN decode of a 48 kHz FM-discriminator WAV (e.g. HackRF via tools/sdr_fm.py) with per-frame levels / offset
-nxdn_file: nxdn_file.c ../nxdn_rx.c ../k5.c $(VOC)
+nxdn_file: nxdn_file.c ../nxdn_rx.c ../ambe_soft.c ../golay24.c ../k5.c $(VOC)
 	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
 # POCSAG decode of a 48 kHz FM-discriminator WAV (tools/pocsag_gen.py --wav, or HackRF via sdr_fm.py)
 pocsag_file: pocsag_file.c ../pocsag_rx.c
@@ -200,11 +200,11 @@ m17_ref_check: m17_ref_check.c ../m17_tx.c ../m17.c ../k5.c ../golay24.c
 	    $(LM17)/math/*.c $(LM17)/phy/*.c $(LM17)/decode/*.c) -lm
 # M17 TX encoder/modulator round trip through dmr_rx (+ YSF sharing the front end) + m17_rx:
 #   ./m17_tx_test [-n noise] [-i] [-late s] [-meta] [-type hex] [-after hex] [-fade ms] [-ecd 1..3] [-nosync] [-1] [-busy] [-z s] [baseband.wav]
-m17_tx_test: m17_tx_test.c ../m17_tx.c ../m17_rx.c ../m17.c ../k5.c ../dmr_rx.c ../ysf_rx.c ../golay24.c ../vocoder/imbe.c ../vocoder/imbe_tab.c xombe_host.o
+m17_tx_test: m17_tx_test.c ../m17_tx.c ../m17_rx.c ../m17.c ../k5.c ../dmr_rx.c ../ambe_soft.c ../ysf_rx.c ../golay24.c ../vocoder/imbe.c ../vocoder/imbe_tab.c xombe_host.o
 	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
 # M17 Packet Mode (texts) and the text in a call's META field, sender to receiver:
 #   ./m17_pkt_test [-n noise] [-i] [-m17ch] [-1] [-busy] [-seed n] [-ppm n]
-m17_pkt_test: m17_pkt_test.c ../m17_tx.c ../m17_rx.c ../m17.c ../k5.c ../dmr_rx.c ../golay24.c ../vocoder/imbe.c ../vocoder/imbe_tab.c xombe_host.o
+m17_pkt_test: m17_pkt_test.c ../m17_tx.c ../m17_rx.c ../m17.c ../k5.c ../dmr_rx.c ../ambe_soft.c ../golay24.c ../vocoder/imbe.c ../vocoder/imbe_tab.c xombe_host.o
 	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
 # Codec2 3200 (vendored subset src/codec2, LGPL-2.1): reference round trip with host libm
 C2SRC := $(addprefix ../codec2/,codec2.c quantise.c lsp.c interp.c phase.c sine.c nlp.c postfilter.c lpc.c kiss_fft.c \

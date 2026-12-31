@@ -14,6 +14,7 @@
  * Copyright (C) 2010 DSD Author).
  */
 #include "dmr_rx.h"
+#include "ambe_soft.h"
 #include "dmr_rrc.h"
 #include "m17_rrc.h"            /* the same length: the matched filter of an M17-only channel (dmr_rx_filter) */
 
@@ -191,6 +192,7 @@ RX_COLD static void fly_a(dmr_rx_t *rx, dmr_pend_t *p, int best_d)
 }
 
 static char s_fr[4][24];
+static unsigned char s_rel[2][108] RX_COLDDATA;    /* how sure each dibit's first and second bit is (burst_out) */
 
 /* one 72-bit voice frame as it stands in a burst (36 dibits) -> the four rows the vocoder takes. YSF V/D mode 1 sends its
    voice in the same frames (ysf_rx.c) */
@@ -204,7 +206,19 @@ RX_COLD void dmr_voice_rows(const unsigned char dib[36], char fr[4][24])
     }
 }
 
-RX_COLD static void emit_frames(dmr_rx_t *rx, const unsigned char dib[108], int burst)
+/* the frame's two Golay words decoded with how sure each dibit's first (rh) and second bit (rl) is: ambe_soft.h */
+RX_COLD int dmr_voice_soft(char fr[4][24], const unsigned char rh[36], const unsigned char rl[36])
+{
+    static uint8_t rel[2][24] RX_COLDDATA;
+    int i;
+    for (i = 0; i < 36; i++) {
+        if (rW[i] < 2) rel[(int)rW[i]][(int)rX[i]] = rh[i];
+        if (rY[i] < 2) rel[(int)rY[i]][(int)rZ[i]] = rl[i];
+    }
+    return ambe_soft(fr, (const uint8_t (*)[24])rel);
+}
+
+RX_COLD static void emit_frames(dmr_rx_t *rx, const unsigned char dib[108], int burst, int soft /* s_rel belongs to dib */)
 {
     int f, i;
     for (f = 0; f < 3; f++) {
@@ -214,6 +228,9 @@ RX_COLD static void emit_frames(dmr_rx_t *rx, const unsigned char dib[108], int 
             int d = dib[f * 36 + i];
             fr[(int)rW[i]][(int)rX[i]] = (char)((d >> 1) & 1);
             fr[(int)rY[i]][(int)rZ[i]] = (char)(d & 1);
+        }
+        if (soft) {
+            dmr_voice_soft(fr, &s_rel[0][f * 36], &s_rel[1][f * 36]);
         }
         rx->n_frames++;
         if (rx->voice_cb) rx->voice_cb(rx->ctx, fr, burst, f);
@@ -444,6 +461,7 @@ static void burst_out(dmr_rx_t *rx, dmr_pend_t *p)
         for (j = 0; j < 108; j++) {
             float v = (yfr(rx, payload_time(p->ts + best_d, j), p->fr) - c) * ig;
             dib[j] = (unsigned char)sym2dibit(slice(v));
+            ambe_rel(v, &s_rel[0][j], &s_rel[1][j]);
         }
     }
     rx->n_voice_bursts++;
@@ -452,7 +470,7 @@ static void burst_out(dmr_rx_t *rx, dmr_pend_t *p)
                      slice_err(rx, p->ts + best_d, g, c) / 108.0f);
     if (p->burst == 0) cc_seen(rx, -1); else emb_cc(rx, p->ts + (uint32_t)best_d, g, c);
     if (!cc_pass(rx)) return;
-    emit_frames(rx, dib, p->burst);
+    emit_frames(rx, dib, p->burst, 1);
 }
 
 
@@ -593,7 +611,7 @@ RX_COLD void dmr_rx_bits(dmr_rx_t *rx, const uint8_t b[33], int voice, int burst
         int k = j < 54 ? j : j + 24;
         s_dib[j] = (unsigned char)((b[k >> 2] >> (6 - 2 * (k & 3))) & 3);
     }
-    if (voice) { rx->n_voice_bursts++; emit_frames(rx, s_dib, burst); return; }
+    if (voice) { rx->n_voice_bursts++; emit_frames(rx, s_dib, burst, 0); return; }
     for (j = 0; j < 108; j++) { s_bits[2 * j] = (unsigned char)(s_dib[j] >> 1); s_bits[2 * j + 1] = (unsigned char)(s_dib[j] & 1); }
     dt = s_bits[102] << 3 | s_bits[103] << 2 | s_bits[104] << 1 | s_bits[105];
     if (dt != 1 && dt != 2) return;                    /* idle, CSBK, data: nothing to show */

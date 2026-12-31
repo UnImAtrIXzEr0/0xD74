@@ -12,7 +12,7 @@
 
 #define NV 900                                    /* 50 LDUs, 9 s */
 static char sent[NV + 64][88];
-static int ns, nr, n_right, n_wrong, n_other; static long n_err;
+static int ns, nr, n_right, n_wrong, n_other; static long n_err, n_f81;
 static uint32_t seed = 1;
 static void vsrc(void *c, char d[88])
 {
@@ -28,6 +28,7 @@ static void vcb(void *c, const char d[88], int e)
     for (k = nr; k < ns && k < nr + 60; k++) { int dd = 0; for (i = 0; i < 87; i++) dd += d[i] != sent[k][i]; if (dd < bd) { bd = dd; best = k; } }
     if (best < 0 || bd > 24) { n_other++; if (getenv("P_DBG")) printf("other at nr %d ns %d e %d bd %d\n", nr, ns, e, bd); return; }
     n_err += bd;
+    n_f81 += memcmp(d, sent[best], 81) != 0;
     if (bd) n_wrong++; else n_right++;
     nr = best + 1;
 }
@@ -62,6 +63,7 @@ int main(int argc, char **argv)
     }
     printf("C/N %.1f dB: %d right %d wrong of %d\n", cn, n_right, n_wrong, ns);
     if (getenv("P_DBG")) printf("hdu %u ldu1 %u ldu2 %u tdu %u tdulc %u other %u imbe %u; tx frames %u\n", pr.n_hdu, pr.n_ldu1, pr.n_ldu2, pr.n_tdu, pr.n_tdulc, pr.n_other, pr.n_imbe, t.n_frames);
+    printf("SPLIT %ld 0 %d %ld\n", n_err, n_right + n_wrong, n_f81);
     printf("BER %ld other %d syncs %u nid ok %u bad %u fly %u tadj %u\n", n_err, n_other, pr.n_sync, pr.n_nid_ok, pr.n_nid_bad, pr.n_fly, pr.n_tadj);
     return 0;
 }

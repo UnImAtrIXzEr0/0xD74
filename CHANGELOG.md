@@ -49,6 +49,13 @@ see [README](README.md#what-has-been-tested).
   - **P25:** 20 to 30 % fewer voice bit errors at 5 to 7 dB. The timing is followed in steps finer than a sample and carried from one
     data unit to the next.
   `dmr_cn_test`, `p25_cn_test` and the option `-cn` of the M17, YSF and NXDN tests measure this.
+- **Voice error correction with the receiver's knowledge of each bit** (DMR, NXDN, YSF, P25). The vocoder's decoder takes the bits
+  as they are and corrects three in a Golay word, one in a Hamming word. The receiver knows which bits were close calls, and with
+  that the right word is found with four and five wrong bits too (`src/ambe_soft.c`). The same simulation: DMR frames played with a
+  wrong protected word 2.1 instead of 4.4 % at 5 dB, 0.4 instead of 1.0 % at 6 dB, and fewer frames muted; NXDN a third fewer;
+  P25 24 to 31 % fewer voice bit errors, 85.5 instead of 81.9 % of the frames without any at 6 dB. Bits without protection (25 of
+  an AMBE+2 frame's 49) stay as they are. When a call breaks off, about one more frame of noise (20 ms) gets past the vocoder's
+  mute than before. Not tried on a radio, DSP time estimated only.
 
 ### Fixed
 - **M17 reception:** only what the call's TYPE field calls 3200 bit/s voice is played (specification 2.2.0, both layouts of the field). A

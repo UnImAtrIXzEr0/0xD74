@@ -2,6 +2,7 @@
  * YSF receiver (see ysf_rx.h).
  */
 #include "ysf_rx.h"
+#include "ambe_soft.h"
 #include "golay24.h"
 #include "vocoder/imbe.h"
 #ifdef YSF_TRACE
@@ -13,8 +14,10 @@
 
 #ifdef __TMS320C6X__
 #define YSF_COLD __attribute__((section(".ddrtext"), noinline))
+#define YSF_COLDDATA __attribute__((section(".ddrbss")))
 #else
 #define YSF_COLD
+#define YSF_COLDDATA
 #endif
 
 #define FRAME_SPACING  (YSF_SYMS * DMR_SPS)   /* 4800 samples = 100 ms */
@@ -230,6 +233,11 @@ YSF_COLD static void decode_vd1_voice(ysf_rx_t *y)
         int off = 30 * 8 + j * 144 + 72;
         for (i = 0; i < 36; i++) dib[i] = (unsigned char)(rd(y->frame, off + 2 * i) << 1 | rd(y->frame, off + 2 * i + 1));
         dmr_voice_rows(dib, fr);
+        {   /* the two Golay words with how sure each bit is (ambe_soft.h) */
+            unsigned char rh[36], rl[36];
+            for (i = 0; i < 36; i++) ambe_rel((y->sv[off / 2 + i - YSF_SYNC_SYMS] - y->lc) * y->lig, &rh[i], &rl[i]);
+            dmr_voice_soft(fr, rh, rl);
+        }
         y->n_vframes++;
         if (y->fr_cb) y->fr_cb(y->ctx, fr);
     }
@@ -424,10 +432,18 @@ YSF_COLD static void decode_vw_voice(ysf_rx_t *y)
     static const unsigned char rlen[8] = {23, 23, 23, 23, 15, 15, 15, 7};
     char fr[8][23], d[88];
     int off = 30 * 8 + y->vw_j * 144, r = 0, t = 0, i, errs;
+    static uint8_t rel[7][23] YSF_COLDDATA;
     for (i = 0; i < 144; i++) {
-        fr[r][rlen[r] - 1 - t] = (char)rd(y->frame, off + 6 * (i % 24) + ((i / 24) ^ (i & 1)));
+        int q = off + 6 * (i % 24) + ((i / 24) ^ (i & 1));
+        fr[r][rlen[r] - 1 - t] = (char)rd(y->frame, q);
+        if (r < 7) {                              /* how sure the bit is, for the FEC words (ambe_soft.h) */
+            uint8_t rh, rl;
+            ambe_rel((y->sv[q / 2 - YSF_SYNC_SYMS] - y->lc) * y->lig, &rh, &rl);
+            rel[r][rlen[r] - 1 - t] = q & 1 ? rl : rh;
+        }
         if (++t == rlen[r]) { r++; t = 0; }
     }
+    imbe_soft(fr, (const uint8_t (*)[23])rel);
     errs = imbe_ecc(fr, d, 0);
     y->n_vframes++;
     y->n_vch_errs += (uint32_t)errs;

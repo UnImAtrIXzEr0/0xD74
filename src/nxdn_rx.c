@@ -3,14 +3,17 @@
  */
 #include "nxdn_rx.h"
 #include "k5.h"
+#include "ambe_soft.h"
 #include "nxdn_rrc.h"
 
 #ifdef __TMS320C6X__
 #define NX_COLD __attribute__((section(".ddrtext"), noinline))
 #define NX_HOT  __attribute__((section(".l2text")))   /* per sample: L2 */
+#define NX_COLDDATA __attribute__((section(".ddrbss")))
 #else
 #define NX_COLD
 #define NX_HOT
+#define NX_COLDDATA
 #endif
 
 #ifdef NXDN_TRACE
@@ -142,6 +145,15 @@ NX_COLD static void emit_voice(nxdn_rx_t *n, int ofs)
     }
     n->n_vframes++;
     if (n->in_call && n->enc) return;                  /* ciphered: noise to us */
+    {   /* the two Golay words with how sure each bit is (ambe_soft.h): the soft bit's distance from the middle */
+        static uint8_t rel[2][24] NX_COLDDATA;
+        for (i = 0; i < 36; i++) {
+            int h = n->soft[ofs + 2 * i] - K5_ERASE, l = n->soft[ofs + 2 * i + 1] - K5_ERASE;
+            if (rW[i] < 2) rel[(int)rW[i]][(int)rX[i]] = (uint8_t)((h < 0 ? -h : h) > 5 ? 5 : (h < 0 ? -h : h));
+            if (rY[i] < 2) rel[(int)rY[i]][(int)rZ[i]] = (uint8_t)((l < 0 ? -l : l) > 5 ? 5 : (l < 0 ? -l : l));
+        }
+        ambe_soft(fr, (const uint8_t (*)[24])rel);
+    }
     if (n->voice_cb) n->voice_cb(n->ctx, fr);
 }
 
