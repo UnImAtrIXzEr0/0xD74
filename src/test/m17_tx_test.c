@@ -36,6 +36,7 @@ static void vsrc(void *c, uint8_t c2[8])
 }
 static void vquiet(void *c, uint8_t c2[8]) { (void)c; memset(c2, 0, 8); }
 static int fade, garble; /* ms */
+static int m17ch;        /* -m17ch: as on a channel that is M17 only: the matched filter of the specification */
 static int late_skip;   /* frames the receiver missed at the start (late entry) */
 static void vcb(void *c, const uint8_t c2[8])
 {
@@ -116,6 +117,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[ai], "-ecd") && ai + 1 < argc) { ecd = atoi(argv[ai + 1]); ai += 2; }
         else if (!strcmp(argv[ai], "-i")) { invert = 1; ai++; }
         else if (!strcmp(argv[ai], "-meta")) { meta = 1; ai++; }
+        else if (!strcmp(argv[ai], "-m17ch")) { m17ch = 1; ai++; }
         else if (!strcmp(argv[ai], "-garble") && ai + 1 < argc) { garble = atoi(argv[ai + 1]); ai += 2; }
         else if (!strcmp(argv[ai], "-type") && ai + 1 < argc) { type = (int)strtol(argv[ai + 1], 0, 16); ai += 2; }
         else if (!strcmp(argv[ai], "-after") && ai + 1 < argc) { after = (int)strtol(argv[ai + 1], 0, 16); ai += 2; }
@@ -128,6 +130,7 @@ int main(int argc, char **argv)
     dmr_rx_init(&fe, 0, 0, 0); fe.dmr_off = 0;
     ysf_rx_init(&ys, &fe, 0, 0, 0);
     m17_rx_init(&mr, &fe, vcb, ccb, 0);
+    dmr_rx_filter(&fe, m17ch);
     if (zs > 0) {
         if (noise_rms == 0) noise_rms = 3000;
         for (long k = 0; k < (long)(zs * 2000); k++) { memset(b, 0, sizeof b); rx_block(b); }

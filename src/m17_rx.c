@@ -14,6 +14,10 @@
 #define FRAME_SAMPLES (M17_SYMS * DMR_SPS)   /* 1920 = 40 ms */
 #define FLY_MAX     6                         /* M17_LOST_SAMPLES */
 #define FLY_LATE    400                      /* samples after its sync a frame can still be started: the LSF's result takes 11 blocks */
+#ifndef GRID_ON
+#define GRID_ON     8                        /* samples around where a frame is due: a sync word further off is not that
+                                                frame's (noise where it was lost: the frame was read a symbol off) */
+#endif
 #define FLY_C2      0.45f                    /* a flywheel frame gives way to a real sync on the grid */
 #define AVG_MAX     12                       /* frames in the level average */
 /* a stream frame is noise when the Viterbi decoder had to go against its soft bits by more than this (sum over the
@@ -100,7 +104,7 @@ M17_COLD static void on_sync(void *ctx, uint32_t t, int sign, float c2)
         de = (int32_t)(t - m->expect);
         if (!m->active && de > FLY_LATE) { m->fly_ok = 0; de = 0; }    /* long past, m17_rx_block has not run since */
     }
-    if (de < -30 || de > 30) {
+    if (de < -GRID_ON || de > GRID_ON) {
         if (!new_lsf(m, t)) return;
         m->fly_ok = 0; m->active = 0;
     }
@@ -108,7 +112,7 @@ M17_COLD static void on_sync(void *ctx, uint32_t t, int sign, float c2)
     if (start_frame(m, t)) {
         de = (int32_t)(m->ts - m->expect);
         m->start_c2 = c2;
-        m->on_grid = m->fly_ok && de > -20 && de < 20;
+        m->on_grid = m->fly_ok && de > -GRID_ON && de < GRID_ON;
         if (m->on_grid) m->fly_run = 0;
     }
 }
@@ -126,7 +130,7 @@ void m17_rx_block(m17_rx_t *m)
             m->active = 0; m->ready = 1; m->ready_ts = m->ts;
             if (m->fly_ok) {                         /* the previous frame's result may have come after this one's sync */
                 int32_t de = (int32_t)(m->ts - m->expect);
-                if (de > -20 && de < 20) { if (!m->on_grid) m->fly_run = 0; m->on_grid = 1; }
+                if (de > -GRID_ON && de < GRID_ON) { if (!m->on_grid) m->fly_run = 0; m->on_grid = 1; }
             }
             m->fg = m->g; m->fc = m->c; m->fpre = m->pre; m->fgrid = m->on_grid;
             /* a stream sync word of the call, where its frames are due: received, whatever its payload turns out to be */
@@ -231,10 +235,14 @@ M17_COLD static void service_frame(m17_rx_t *m)
     if ((m->fe->t - m->last_rx_t) > M17_LOST_SAMPLES) { m->in_call = 0; m->lich_mask = 0; }
     if (!m->fgrid && m->fly_ok) {                   /* the previous frame's result may have come after this sync */
         int32_t de = (int32_t)(m->ready_ts - m->expect);
-        if (de > -20 && de < 20) { m->fgrid = 1; m->fly_run = 0; }
+        if (de > -GRID_ON && de < GRID_ON) { m->fgrid = 1; m->fly_run = 0; }
     }
     if (m->pol) lsf = (m->fg > 0) == (m->pol > 0);
     else lsf = m->fpre >= PRE_MIN;
+    /* where a frame of the running call is due, an LSF's sync word without the preamble an LSF follows ("only one LSF
+       Sync Burst may be present, and it shall immediately follow the Preamble") is that frame's, misread: the stream
+       frame, at the levels of the frames before */
+    if (lsf && m->pol && m->fgrid && m->in_call && m->fpre < PRE_MIN) { lsf = 0; m->fg = -m->ag; m->fc = m->ac; }
     m->kind = lsf ? 0 : 1;
     gn = lsf ? m->fg : -m->fg; cn = m->fc;
     if (!lsf && m->fgrid && m->an && m->bad_run < 2) {   /* two bad frames: perhaps another station's levels by now */

@@ -496,6 +496,7 @@ COLD static void band_restart(int b)
     if (aux_ysf >= 0) r->aux_on[aux_ysf] = (uint8_t)WANT_YSF(b);
     if (aux_m17 >= 0) r->aux_on[aux_m17] = (uint8_t)WANT_M17(b);
     if (p25s[b]->aux >= 0) r->aux_on[p25s[b]->aux] = (uint8_t)WANT_P25(b);
+    dmr_rx_filter(r, rxm[b] == RXM_M17);          /* an M17 channel: its own matched filter */
 }
 
 /* good syncs / headers seen on a band, all modes (presence detection) */
@@ -2465,7 +2466,8 @@ static nxdn_tx_t ntx DDRBSS;
 #define TX_M17_DEV (2400.0f / 1944.0f)    /* M17 outer symbol +-2400 Hz vs DMR +-1944 Hz */
 #endif
 #ifndef TX_M17_NLSF
-#define TX_M17_NLSF 1                     /* LSF frames (repeats: see m17_tx.h n_lsf) */
+#define TX_M17_NLSF 1                     /* LSF frames. The specification allows one ("only one LSF Sync Burst may be
+                                             present"); more only by the debug control word, for tests */
 #endif
 #ifndef TX_M17_NLEAD
 #define TX_M17_NLEAD 8                    /* silent stream frames before the voice (m17_tx.h n_lead): the hotspot
@@ -3742,7 +3744,9 @@ COLD static int m17_tx_setup(void)
     if (m17_call_encode(d, mtx.lsf.dst)) return 0;
     for (n = 0; n < 8 && txcfg.call[n] > ' '; n++) c[n] = txcfg.call[n];
     c[n] = 0;
-    if (!n || m17_call_encode(c, mtx.lsf.src)) return 0;
+    /* the source is a callsign: "A hash address shall not be used as a source address", broadcast is "valid only for a
+       destination" (specification 2.2.0, Address Encoding) */
+    if (!n || c[0] == '#' || c[0] == '@' || m17_call_encode(c, mtx.lsf.src)) return 0;
     mtx.lsf.type[0] = (uint8_t)(M17_TYPE_VOICE_3200 >> 8); mtx.lsf.type[1] = (uint8_t)M17_TYPE_VOICE_3200;
     mtx.n_pre = m17_npre_ovr ? m17_npre_ovr : TX_M17_NPRE;
     mtx.n_lsf = m17_nlsf_ovr ? m17_nlsf_ovr : TX_M17_NLSF;

@@ -15,6 +15,7 @@
  */
 #include "dmr_rx.h"
 #include "dmr_rrc.h"
+#include "m17_rrc.h"            /* the same length: the matched filter of an M17-only channel (dmr_rx_filter) */
 
 /* rarely executed code -> DDR on the DSP */
 #ifdef __TMS320C6X__
@@ -663,6 +664,8 @@ RX_COLD int dmr_rx_add_sync(dmr_rx_t *rx, const signed char *sym, int len, float
     return a;
 }
 
+RX_COLD void dmr_rx_filter(dmr_rx_t *rx, int m17) { rx->taps = m17 ? m17_rrc_taps : dmr_rrc_taps; }
+
 RX_COLD void dmr_rx_init(dmr_rx_t *rx, dmr_voice_cb vcb, dmr_event_cb ecb, void *ctx)
 {
     unsigned i;
@@ -673,6 +676,7 @@ RX_COLD void dmr_rx_init(dmr_rx_t *rx, dmr_voice_cb vcb, dmr_event_cb ecb, void 
     rx->emb_n[0] = rx->emb_n[1] = -1;
     rx->cc_want = rx->cc_rx = rx->cc_alt = -1;
     rx->pol = 1.0f;
+    rx->taps = dmr_rrc_taps;
     init_pay_off();
     cc_tables();
     for (i = 0; i < 48; i++) {
@@ -697,7 +701,7 @@ void dmr_rx_process(dmr_rx_t *rx, const int16_t *x, int n)
         {
             /* 40 symmetric pairs, 4 independent partial sums (breaks the ADDSP latency chain) */
             float a0 = 0, a1 = 0, a2 = 0, a3 = 0;
-            const float *hh = dmr_rrc_taps, *lo = w, *hi = w + DMR_RRC_NTAPS - 1;
+            const float *hh = rx->taps, *lo = w, *hi = w + DMR_RRC_NTAPS - 1;
 #ifdef __TI_COMPILER_VERSION__
 #pragma MUST_ITERATE(10, 10)         /* 40 pairs, 4 a pass: TI software-pipelines it */
 #endif
@@ -707,7 +711,7 @@ void dmr_rx_process(dmr_rx_t *rx, const int16_t *x, int n)
                 a2 += hh[k + 2] * (lo[k + 2] + hi[-k - 2]);
                 a3 += hh[k + 3] * (lo[k + 3] + hi[-k - 3]);
             }
-            acc = (a0 + a1) + (a2 + a3) + dmr_rrc_taps[(DMR_RRC_NTAPS - 1) / 2] * w[(DMR_RRC_NTAPS - 1) / 2];
+            acc = (a0 + a1) + (a2 + a3) + hh[(DMR_RRC_NTAPS - 1) / 2] * w[(DMR_RRC_NTAPS - 1) / 2];
         }
         YAT(rx, t) = acc;
 

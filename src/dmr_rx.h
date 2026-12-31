@@ -51,6 +51,7 @@ typedef struct {
        like variance during silence), recomputed exactly once per 24 symbols */
     double   ph_s[DMR_SPS][1 + DMR_MAXAUX], ph_q[DMR_SPS][1 + DMR_MAXAUX];
     float    y[DMR_RB];          /* matched-filter output ring */
+    const float *taps;           /* the matched filter (dmr_rx_filter) */
     uint32_t t;                  /* number of filtered samples produced */
     /* sync peak tracking */
     int      trk;
@@ -126,6 +127,9 @@ typedef struct {
 void dmr_rx_init(dmr_rx_t *rx, dmr_voice_cb vcb, dmr_event_cb ecb, void *ctx);
 void dmr_rx_process(dmr_rx_t *rx, const int16_t *x, int n);
 void dmr_rx_restart(dmr_rx_t *rx);   /* after skipping input (idle band) */
+/* the matched filter: 0 = root-raised cosine alpha 0.2 (DMR, YSF; P25 and M17 beside them), 1 = alpha 0.5, what the M17
+   specification asks of a receiver (2.2.0, 4FSK Generation), for a channel that is M17 only */
+void dmr_rx_filter(dmr_rx_t *rx, int m17);
 /* a clean 33-byte burst from an MMDVM host (terminal mode): voice (burst 0 = A .. 5 = F) -> voice_cb; a data burst
    (voice = 0) with an LC header / terminator -> lc_cb */
 void dmr_rx_bits(dmr_rx_t *rx, const uint8_t b[33], int voice, int burst);
