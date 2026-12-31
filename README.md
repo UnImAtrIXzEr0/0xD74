@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="src/arm/boot_logo.png" alt="0xD74 power-on logo" width="480">
+  <img src="docs/logo.svg" alt="Kenwouldn't. So we did." width="480">
 </p>
 
-<h1 align="center">0xD74</h1>
+<h1 align="center">Kenwouldn't</h1>
 
 <p align="center">
-  <b>Open-source digital voice modes for the Kenwood TH-D74</b><br>
+  <b>Digital voice modes for the Kenwood TH-D74, a fork of 0xD74</b><br>
   DMR · YSF · NXDN · M17 · P25 · POCSAG, on the radio's own DSP, alongside stock FM, D-STAR and APRS
 </p>
 
@@ -18,16 +18,23 @@
 
 ---
 
-0xD74 is a set of firmware modifications for the **Kenwood TH-D74** handheld (firmware **V1.11**). It adds digital
+Kenwouldn't is a set of firmware modifications for the **Kenwood TH-D74** handheld (firmware **V1.11**). It adds digital
 voice modes the radio was never sold with. The demodulators, modulators and vocoders run on the radio's own
 TI C674x DSP; the user interface runs on its ARM9. There is no external hardware: you flash two patched firmware
 segments, and the radio keeps every stock feature.
 
-0xD74 started as a fork of [OpenD74](https://github.com/cspencer49519/OpenD74) by cspencer49519 and is now
-developed as a project of its own.
+Kenwouldn't is a fork of [0xD74](https://github.com/jcmerg/0xD74) by jcmerg, which began as a fork of
+[OpenD74](https://github.com/cspencer49519/OpenD74) by cspencer49519. The digital modes, the hotspot and pager functions, the installer and
+the codeplug editor are their work. This fork corrects faults, checks the signals against the standards, and measures on the radio what
+can be measured: see [What this fork changes](#what-this-fork-changes). Thanks to everybody it stands on: see [Credits](#credits-and-thanks).
+
+Kenwouldn't is a private amateur radio project. It is not connected with Kenwood, nor with the projects it builds on, and none of them has
+checked or endorsed it. File names, the folder `0XD74` on the microSD and the hotspot identification keep the name 0xD74, so existing cards
+and programs go on working.
 
 ## Contents
 
+- **[What this fork changes](#what-this-fork-changes)** · [What has been tested](#what-has-been-tested)
 - [Features](#features)
 - [Screenshots](#screenshots)
 - [Known issues](#known-issues)
@@ -35,7 +42,64 @@ developed as a project of its own.
 - [How it works](#how-it-works-short)
 - [Using it](#using-it) · [Codeplug editor](#codeplug-editor) · [APRS digipeater](#aprs-digipeater)
 - **[Install](#install)** · [Build from source](#build) · [Flash by hand](#flash) · [Troubleshooting](#troubleshooting)
-- [Changelog](CHANGELOG.md) · [Repository layout](#repository-layout) · [Credits](#credits-and-references) · [Licence](#licence)
+- [Changelog](CHANGELOG.md) · [Repository layout](#repository-layout) · [Credits](#credits-and-thanks) · [Licence](#licence)
+
+## What this fork changes
+
+Compared with 0xD74 V2.15. The [changelog](CHANGELOG.md) has every change.
+
+- **M17 receive:** joining a call in progress works reliably (it failed in 12 of 24 simulated runs when the sender's extra data kept
+  changing, now in none). Encrypted calls and data show as `M17 ENC` and `M17 DATA` instead of playing as noise.
+- **DMR receive:** caller and talkgroup are read with bit errors too: at 2.5 % bit errors 97 % of the call headers instead of 9 %
+  (simulated). With a talkgroup filter, weak calls stayed silent before.
+- **P25 and YSF receive:** after a P25 call that broke off, a quiet channel no longer reads as new calls. A damaged frame early in a YSF VW
+  call no longer costs voice.
+- **Transmit filters:** P25 now has the standard's, about 1 to 1.5 dB better at a standard radio (simulated). NXDN's is closer to the
+  specification: better at a standard radio (0.4 to 0.9 dB) and in the adjacent channel, slightly worse (0.2 to 0.3 dB) between two
+  radios with this firmware, all simulated.
+- **Transmit deviation** of DMR, YSF, NXDN, M17 and P25: it was computed 3.7 % too high (NXDN 7.8 %) and jumped after the first 40 ms.
+  Now it is set from D-STAR's as measured on a radio.
+- **After your own digital call** there was a dropout every 15 seconds. It is gone.
+- **MMDVM terminal and hotspot mode:** several cases in which the transmitter stayed on, the radio stayed silent, or MMDVMHost could send no
+  further call.
+- **Text messages over DMR:** confirmed ETSI short data is shown and acknowledged, and a text that was cut says so.
+- **Codeplug editor:** backups can be put back, no unsaved change is lost when you read again, a write that breaks off leaves the repeater
+  and callsign lists readable, and the pager rubrics can be written.
+- **Smaller ones:** a stray byte on USB or Bluetooth no longer swallows CAT commands, very long APRS packets no longer overwrite memory in the
+  digipeater, `PAGES.CSV` keeps its lines whole.
+- **Installer:** it reports a flash only as done when the radio confirmed it, and copes with slow ports on Linux.
+
+FM, APRS, stock D-STAR and the radio's factory adjustment are left as Kenwood made them.
+
+### What has been tested
+
+**On one TH-D74, with V2.15-f5** (30 December 2026):
+- Both parts flashed from Linux, checked by the radio, and the version read back.
+- The deviation, one transmission of each mode at the lowest power, received off the air (its first 40 ms were not measured):
+
+  | | D-STAR (stock) | DMR | M17 | YSF | P25 | NXDN |
+  |---|---:|---:|---:|---:|---:|---:|
+  | Nominal | 1200 Hz | 1944 Hz | 2400 Hz | 2700 Hz | 1800 Hz | 1050 Hz |
+  | Measured | 1204 Hz | 1899 Hz | 2348 Hz | 2642 Hz | 1762 Hz | 1038 Hz |
+  | Difference | +0.3 % | −2.3 % | −2.2 % | −2.1 % | −2.1 % | −1.1 % |
+
+- DMR to the parrot through a duplex MMDVM hotspot, 18 calls: 0.5 to 2.2 % bit errors when the hotspot heard the radio at −62 dBm or
+  better, 4 to 12.6 % at −69 dBm and below.
+- The DMR carrier stays on during the other timeslot. **So do not transmit DMR on a shared repeater**, see
+  [Transmit](#transmit-put-the-band-in-dv-mode-and-set-the-ur-call). Whether the radio can switch its carrier per timeslot is being
+  tried out separately; it is not part of this version, and it may turn out not to be possible.
+
+**On the computer only:** the corrections to the receivers and filters, to terminal and hotspot mode and to the text messages, with recorded, generated
+or simulated signals; the signals of M17, DMR, YSF, NXDN and P25 also against a second,
+independent decoder ([sdrpp-air-interface-analyzer](https://github.com/UnImAtrIXzEr0/sdrpp-air-interface-analyzer)), and YSF with two public
+recordings of a Yaesu FTM-400D.
+
+**Not tested on a radio yet:** those corrections in everyday use, the codeplug editor with a real radio, battery life, and the new power-on
+logo and name: the V2.15-f5 that was flashed still had the old ones, and no firmware has been built with the new ones yet. Both would show
+the same version on the radio.
+
+**Taken over from 0xD74:** where this README says *0xD74's tests*, and in the figures under [Known issues](#known-issues), the results are
+those of 0xD74 or OpenD74 with their versions. This fork has not repeated them.
 
 ## Features
 
@@ -78,8 +142,8 @@ Also included:
 - **Mode icons** DMR, YSF, NXD, M17 and P25 in place of DV/DR while one of these calls is on the band, or while UR
   selects the mode.
 - **UR-field transmit targets.** Type `TG91`, `YSF`, `NX10`, `M17ECHO` or `P2510` as the UR call in DV mode.
-- **Menu items** for DMR ID, DMR color code, NXDN ID, Pager RIC, Digital TX Trim, MMDVM and P25 NAC
-  (Configuration → System 992–998), and Voice AGC, DMR RX filter, DMR OVCM, YSF TX, Position TX and DMR APRS ID (Digital Modes 650–655), and Pager TX Rate, Pager TX Call, Pager RX and Pager Clock (Pager 660–663), Rubric 1–10 (Rubrics 670–679). Menu 991 shows the 0xD74 version (V2.14, also shown as "Current Version" in
+- **Menu items** for DMR ID, DMR color code, NXDN ID, Pager RIC, Frequency Trim, MMDVM and P25 NAC
+  (Configuration → System 992–998), and Voice AGC, DMR RX filter, DMR OVCM, YSF TX, Position TX and DMR APRS ID (Digital Modes 650–655), and Pager TX Rate, Pager TX Call, Pager RX and Pager Clock (Pager 660–663), Rubric 1–10 (Rubrics 670–679). Menu 991 shows this firmware's version (V2.15-f5, also shown as "Current Version" in
   programming mode), while CAT `FV` still reports V1.11 so Kenwood's software keeps working.
 - **Text messages over DMR** (BrandMeister's SMS and other radios), written and read like APRS messages. See
   [Text messages over DMR](#receive-each-channel-monitors-what-it-is-for).
@@ -88,17 +152,40 @@ Also included:
 - **SD-card logs:** received calls (last heard) and pages, as CSV.
 - **A full-screen power-on logo**, replaceable with any 240 × 180 image.
 - **A single-band status strip** for the hidden band.
-- **A one-command installer**: give it Kenwood's V1.11 updater and it guides you through the rest, with nothing to compile.
+- **A one-command installer**: give it Kenwood's V1.11 updater and it guides you through the rest, once [`build.py`](#install) has built the firmware.
   See [Install](#install).
 
-> **Status:** hobby modifications, tested on a TH-D74E (and a TH-D74A for the OpenD74 base) against an MMDVM duplex hotspot: parrots and echoes for
-> every mode, and BrandMeister for DMR. Expect rough edges, and read [Known issues](#known-issues) first.
+> **Status:** hobby modifications. Expect rough edges, and read [What has been tested](#what-has-been-tested) and
+> [Known issues](#known-issues) first. 0xD74's tests were on a TH-D74E (and a TH-D74A for the OpenD74 base) against an MMDVM duplex hotspot:
+> parrots and echoes for every mode, and BrandMeister for DMR.
+>
+> **This is the current source, not a tested release.** The new name and the power-on screen have not been built into a firmware yet, let
+> alone been seen on a radio, and most of this fork's corrections have been tested on the computer only. There is no finished firmware to
+> download.
 
 ## Screenshots
 
-These are taken from the radio's own framebuffer over USB with `tools/thd74dbg.py shot` (needs a `DEBUG=1` or
-`CRASHLOG=1` build, see [Build](#build)). Callsigns, names and IDs are blanked. The pictures of the hotspot and
-terminal mode and of the IDs are from earlier versions.
+These five pictures are **generated illustrations**, neither photos nor copies of the radio's screen. The texts are the ones the
+firmware's code puts there; the font, the shapes and the colors are ours and the radio's look different. Callsign, frequencies and
+talkgroup are made up. They are drawn by `tools/readme_screens.py`.
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/images/gen_power_on.png" width="240"><br><sub><b>Power-on screen</b> of this fork<br>(<code>make arm LOGO="--image your.png"</code>)</sub></td>
+    <td align="center"><img src="docs/images/gen_main_dmr.png" width="240"><br><sub><b>DMR on band B</b>: talkgroup and<br>timeslot from the UR call</sub></td>
+    <td align="center"><img src="docs/images/gen_rx_dmr.png" width="240"><br><sub><b>DMR call received</b>: talkgroup name,<br>timeslot, color code, caller</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/gen_rx_m17_enc.png" width="240"><br><sub><b>Encrypted M17 call</b>:<br>shown, not played</sub></td>
+    <td align="center"><img src="docs/images/gen_rx_m17_data.png" width="240"><br><sub><b>M17 data call</b>: shown, not played<br>(new in this fork)</sub></td>
+    <td></td>
+  </tr>
+</table>
+
+The pictures below are **real copies of the radio's screen**, taken by jcmerg with 0xD74 V2.14 and earlier; this fork has not changed
+these screens. They come from the radio's framebuffer over USB with `tools/thd74dbg.py shot` (needs a `DEBUG=1` or `CRASHLOG=1` build,
+see [Build](#build); `shot --read` is meant for the normal build and has not been tried on a radio yet). Callsigns, names and IDs are
+blanked.
 
 <table>
   <tr>
@@ -136,13 +223,9 @@ terminal mode and of the IDs are from earlier versions.
     <td align="center"><img src="docs/images/sms.png" width="240"><br><sub><b>Text message over DMR</b> to<br>BrandMeister (<code>DM262993</code>)</sub></td>
     <td align="center"><img src="docs/images/menu_ids.png" width="240"><br><sub><b>IDs</b>: DMR ID, NXDN ID and Pager RIC<br>(Configuration → System)</sub></td>
   </tr>
-  <tr>
-    <td align="center" colspan="3"><img src="src/arm/boot_logo.png" width="240"><br><sub><b>Power-on logo</b>
-      (<code>make arm LOGO="--image your.png"</code>)</sub></td>
-  </tr>
 </table>
 
-The codeplug editor, with made-up data:
+The codeplug editor of this fork, with made-up data:
 
 <table>
   <tr>
@@ -164,13 +247,18 @@ The codeplug editor, with made-up data:
 
 ## Known issues
 
-- **Digital TX frequency trim (menu 996).** D-STAR and FM don't mind a transmitter that is a few hundred Hz off, but
+- **Frequency trim (menu 996).** D-STAR and FM don't mind a transmitter that is a few hundred Hz off, but
   MMDVM hotspots decode DMR, YSF, NXDN, M17 and P25 badly then: YSF at the test hotspot had 0.2–0.6% BER within ±50 Hz
   and broke up at 100 Hz. Both ends can be off: 1 ppm is 430 Hz at 433 MHz.
 
-  **Menu → Configuration → System → 996 Digital TX Trim** moves the TX frequency of these key-ups on every channel, from
-  −1000 to +1000 Hz in 50 Hz steps. The default is 0 Hz; FM and D-STAR are never shifted. It is meant for your radio's
-  own error. If a hotspot is off, correct it there (`RXOffset` in MMDVMHost).
+  **Menu → Configuration → System → 996 Frequency Trim** adds −20 to +20 steps to Kenwood's own setting of the radio's
+  reference oscillator. The whole radio follows: both bands, transmit and receive, in every mode. One step is about
+  0.07 ppm: 29 Hz at 433 MHz, 10 Hz at 145 MHz (calculated, not measured yet). A higher value is a higher frequency. The
+  default is 0, which is Kenwood's alignment; the factory value itself is never changed. A new value counts from the
+  next change of frequency or key-up. It is meant for your radio's own error, best measured on a warm radio against a
+  GPS-locked receiver. If a hotspot is off, correct it there (`RXOffset` in MMDVMHost).
+
+  Up to V2.15 this was *Digital TX Trim*, in Hz and for digital key-ups only. A value set there counts as 0 now.
 
   If digital calls break up or do not get through although the signal is strong:
   1. Key up to a parrot.
@@ -219,7 +307,7 @@ The codeplug editor, with made-up data:
 - **The receivers pause while we transmit** in DMR, YSF, NXDN, M17 or P25. During your own digital key-up our
   receivers decode nothing. This keeps the transmitter on time: the AMBE+2 encoder uses most of each 0.5 ms DSP
   block while it runs.
-- **DSP headroom** (memory: V2.14, from the linker map; cycles: measured on the radio with V2.01, decoding has become cheaper since). The DSP has no
+- **DSP headroom** (memory: V2.14, from the linker map; cycles: measured on the radio with V2.01, decoding has become cheaper since; not measured again for this fork). The DSP has no
   other memory the stock firmware leaves free: new features have to fit in what is left here.
 
   | Memory region | Size | Used | Free | Holds |
@@ -249,11 +337,11 @@ The codeplug editor, with made-up data:
 * **No Kenwood firmware is included or distributed.** You need a copy of Kenwood's TH-D74 V1.11 updater. The installer or build extracts
   the stock segments from it and patches them locally. The resulting images contain Kenwood's code: do not
   redistribute them.
-* **No finished firmware, and why.** 0xD74 contains voice codecs. AMBE+2 (DMR, YSF DN, NXDN) may be covered by patents in
+* **No finished firmware, and why.** Kenwouldn't contains voice codecs. AMBE+2 (DMR, YSF DN, NXDN) may be covered by patents in
   your country, and P25's and YSF VW's IMBE runs on the same code. **This project grants no patent licence.** So there is no
   compiled firmware here, neither in the repository nor in the releases: you [build it yourself](#install) with one command.
-  The codec, [xombe](https://github.com/x0rro/xombe), is not included as a whole either (only 0xD74's changes to it and the IMBE part): the build fetches its pinned release from its own
-  project and applies 0xD74's changes. Check whether you need a licence, and get it from the patent holder, before you build,
+  The codec, [xombe](https://github.com/x0rro/xombe), is not included as a whole either (only this project's changes to it and the IMBE part): the build fetches its pinned release from its own
+  project and applies this project's changes. Check whether you need a licence, and get it from the patent holder, before you build,
   use or pass on the firmware. Please don't publish images or patch files you built.
 * This is a free, non-commercial amateur radio project.
 * Not affiliated with Kenwood / JVCKENWOOD, DVSI, or any network named here.
@@ -275,7 +363,7 @@ The DSP code is built with TI's C6000 compiler.
 entries and calls. It provides:
 - received calls in the stock D-STAR call display, and the mode icons;
 - the UR-field mode selector and per-channel receive modes;
-- the DMR repeater walk and the digital TX trim;
+- the DMR repeater walk;
 - the menu items;
 - dual D-STAR receive;
 - MMDVM terminal and hotspot modes;
@@ -464,7 +552,7 @@ under **Menu → Configuration → System**:
 - **993 DMR ID**: your own ID from [RadioID.net](https://radioid.net). DMR and P25 need it: without one, PTT sends D-STAR;
 - **994 NXDN ID**;
 - **995 Pager RIC**: pages to this RIC are yours; 0 takes every page as yours (see menu 662 Pager RX);
-- **996 Digital TX Trim**: see [Known issues](#known-issues);
+- **996 Frequency Trim**: see [Known issues](#known-issues);
 - **997 MMDVM**: **Off** (the default), **Terminal** (see
   [MMDVM terminal mode](#mmdvm-terminal-mode-bluedv-mmdvmhost)) or **Hotspot** (see
   [MMDVM hotspot mode](#mmdvm-hotspot-mode));
@@ -533,6 +621,8 @@ silently: wait for the TX indicator before you talk. The display stays lit for t
 
 For testing, use parrots (DMR 9990 private call, YSF parrot, NXDN TG 10, M17 echo, P25 TG 10) rather than live talkgroups.
 
+**M17.** An encrypted call or a data transmission stays muted and shows `M17 ENC` or `M17 DATA`.
+
 **P25.** Set UR to `P25` plus a talkgroup number, such as `P2510`, or name an FM memory channel `P25…` (receive only).
 The radio then decodes P25 Phase 1 voice from any NAC, and shows the caller (P25 IDs on the hotspot networks are DMR
 IDs, so names come from `DMR.DB`) and the talkgroup. Encrypted calls are detected and stay muted. PTT sends a P25
@@ -565,7 +655,7 @@ FM key-ups transmit normally; only DV/DR key-ups go to the host. The CAT port ke
 alongside (MMDVM frames and CAT commands share it). Set 997 back to Off for normal over-the-air
 D-STAR and our digital modes.
 
-Tested through the REF001 E echo with **BlueDV Connect** on an Android tablet (Bluetooth) and **DroidStar** on macOS
+0xD74's tests: through the REF001 E echo with **BlueDV Connect** on an Android tablet (Bluetooth) and **DroidStar** on macOS
 (USB): the key-up reached the reflector with the transmitter off and the echo played back on band A. The no-RF key-up was also verified with a hotspot log and a HackRF
 scan (`tools/rf_power.py`); `tools/mmdvm_test.py` checks the protocol. Tips:
 - On macOS pick the `cu.usbmodem…` port, not `tty.usbmodem…`. DroidStar keeps the port open after Disconnect:
@@ -611,7 +701,7 @@ What happens then:
 You are the licensee of an unattended transmitter: follow your country's rules for hotspots (frequency, ID,
 control), and pick a frequency your band plan sets aside for simplex digital or hotspots, not a repeater input.
 
-**Tested** with `tools/mmdvm_test.py` as the host and a Pi-Star duplex hotspot as the "other radio", through the
+**0xD74's tests**, with `tools/mmdvm_test.py` as the host and a Pi-Star duplex hotspot as the "other radio", through the
 REF001 E echo:
 - the Pi-Star decoded the D74's host-keyed transmission (header, 4.8 s of voice, BER 0.1%);
 - the echo came back on band A and reached the host intact (audio level matched the original second by second);
@@ -627,9 +717,9 @@ Your own DV/FM key-ups and terminal mode (transmitter off) were re-checked as un
 
 ### Codeplug editor
 
-Kenwood's MCP-D74 and other programs see a P25 or DMR channel as just "DV" with an odd UR call. 0xD74 has its own
-editor: one file, **`0xd74-editor.html`**, attached to each [release](https://github.com/jcmerg/0xD74/releases) and in
-[editor/web/](editor/web/). Download it and open it with a double click in **Chrome or Edge** on a desktop computer
+Kenwood's MCP-D74 and other programs see a P25 or DMR channel as just "DV" with an odd UR call. Kenwouldn't has its own
+editor: one file, **`0xd74-editor.html`**, in [editor/web/](editor/web/). (The one attached to 0xD74's releases is the original, without this
+fork's corrections.) Download it and open it with a double click in **Chrome or Edge** on a desktop computer
 (Windows, macOS, Linux). Nothing else is needed: no Python, no server, and an internet connection only to download the
 talkgroup and callsign lists. It reaches the radio
 with the browser's Web Serial; Firefox, Safari and phones have none, and there it can only open and save codeplug files.
@@ -651,7 +741,7 @@ with the browser's Web Serial; Firefox, Safari and phones have none, and there i
 | APRS | User phrases and status texts |
 | DTMF | DTMF and EchoLink memories |
 | FM radio | The 10 FM broadcast memories |
-| Settings | Every menu setting by its menu number, with the radio's own choices, 0xD74's included |
+| Settings | Every menu setting by its menu number, with the radio's own choices, this firmware's included |
 
 **Names for the SD card.** This button needs no codeplug. It downloads BrandMeister's talkgroup names, turns RadioID.net's
 `user.csv` (DMR and P25) and `nxdn.csv` (NXDN) into the radio's format, and copies them to the microSD card: set menu 980 to **Mass Storage** and connect USB,
@@ -673,7 +763,8 @@ restore the backup.
 **Restoring a backup.** Read the radio, then choose **Backups** and **Restore**, or **Restore from a file** for a codeplug you
 saved. The differences become changes like your own: look through them, undo what you don't want, and write. Channels,
 groups, lists and settings come back. The editor names what it does not take over, such as a frequency
-out of range or an interval in menu 654. The learned part of the TX trim and everything the editor does not edit stay as they are.
+out of range or an interval in menu 654. Everything the editor does not edit stays as it is. A *Digital TX Trim* in Hz from V2.15 or
+before is not taken over: menu 996 shows it as 0.
 
 It never writes the calibration, the factory data, Bluetooth pairings or the radio's logs.
 
@@ -689,7 +780,8 @@ repeater or a duplex hotspot ignores a direct call; Pi-Star then logs "non repea
 - It opens its own files only, not MCP-D74's `.d74` files, and it writes only changes to what it has just read from the
   radio. A restored backup covers what the editor can edit, not the position memories, Bluetooth pairings and the like: keep
   a copy of your radio's data made with MCP-D74 or the SD card export too.
-- It is tested in Chrome on macOS. Edge, and Linux and Windows, should work.
+- 0xD74's editor was tested in Chrome on macOS. This fork's changes have been tested against a simulated radio only: before the first write,
+  save your data with MCP-D74 as well. Edge, and Linux and Windows, should work.
 
 Everything stays in the page: the codeplug is not sent anywhere. Codeplug files and backups contain your callsign and
 IDs, so be careful who you share them with.
@@ -723,7 +815,7 @@ stock beacon: on the APRS data band, with the stock TX delay, DCD sense and powe
 seconds, or if another digipeater relays it first. The radio never relays its own packets, or a packet that already
 went through it.
 
-**Tested** on the air with packets from a HackRF: a `WIDE1-1,WIDE2-1` packet relayed by UIdigipeat, a `WIDE2-2` packet by
+**0xD74's tests** on the air, with packets from a HackRF: a `WIDE1-1,WIDE2-1` packet relayed by UIdigipeat, a `WIDE2-2` packet by
 UItrace, and a repeat of the same packet held back by UIcheck. Digipeat(MyCall), UIflood and the UIcheck timer are
 tested by the host tests (`src/test/digi_test.c`), not yet on the air.
 
@@ -740,7 +832,7 @@ Files live in `/KENWOOD/TH-D74/0XD74/` on the radio's microSD:
 
 ### Hotspot notes
 
-Tested with a duplex and a simplex MMDVM hotspot.
+0xD74's tests, with a duplex and a simplex MMDVM hotspot; this fork has only used DMR with a duplex one.
 - **DMR:** used with a duplex and a simplex hotspot (BrandMeister), and for direct calls between radios.
 - **NXDN:** needs a matching RAN.
 - **M17:** needs an M17-capable stack, because upstream MMDVMHost dropped M17. Examples: WPSD, or an M17 gateway.
@@ -761,11 +853,12 @@ You need:
   it can't be included here, so you have to find one yourself. The installer refuses a wrong or changed file;
 - Python 3.9 or newer;
 - **[Docker](https://www.docker.com/products/docker-desktop/)**, running, with about 4 GB of free disk space, and an internet
-  connection: 0xD74 is [not offered as a finished firmware](#important), your computer builds it.
+  connection: Kenwouldn't is [not offered as a finished firmware](#important), your computer builds it.
 
 1. Save your memories (MCP-D74, or the SD card export).
-2. [Download 0xD74](https://github.com/jcmerg/0xD74/archive/refs/heads/main.zip) (the original, V2.15) or this fork's branch, and unpack it.
-3. In a terminal window, in the 0xD74 folder, build the firmware:
+2. [Download Kenwouldn't](https://github.com/UnImAtrIXzEr0/kenwouldnt/archive/refs/heads/main.zip) and unpack it. (The original is at
+   [jcmerg/0xD74](https://github.com/jcmerg/0xD74).)
+3. In a terminal window, in the unpacked folder, build the firmware:
 
 ```sh
 python3 build.py
@@ -789,8 +882,9 @@ tells you when to press what, and installs both parts. It takes about 3 minutes.
 - The first run may download `pyserial`, Python's serial port library, into `.venv` in this folder.
 - On Linux your user must be in the group that owns the port (`dialout` on Debian and Ubuntu), and `python3-venv` must be installed.
   Stop the modem manager for the installation (`sudo systemctl stop ModemManager`): it looks at every new port for some seconds.
-- The radio must be on V1.11 (or any OpenD74 or 0xD74 version). The installer checks this.
-- Tested on a TH-D74E (and a TH-D74A for the OpenD74 base) from macOS, Linux and Windows (`py build.py`, `py install.py`). `--stock` on a real radio is untested.
+- The radio must be on V1.11 (or any OpenD74, 0xD74 or Kenwouldn't version). The installer checks this.
+- 0xD74's tests: a TH-D74E (and a TH-D74A for the OpenD74 base) from macOS, Linux and Windows (`py build.py`, `py install.py`). This fork:
+  one TH-D74 from Linux. `--stock` on a real radio is untested.
 
 The installer puts the result of your build (`build/0xd74.patch`) into the stock firmware from your copy of the updater.
 
@@ -846,7 +940,7 @@ PTT steps) in memory that survives a reset; about 20 s after the next boot it is
 
 The ARM adds its own CAT commands over USB. Every build has two read-only ones: `ZV` (version) and `ZR` (read memory),
 which the codeplug editor and the installer use. `make DEBUG=1 …` and `make CRASHLOG=1 …` add the development
-commands used by `tools/thd74dbg.py`: screenshots, memory writes, key presses and SD-card file access
+commands used by `tools/thd74dbg.py`: fast screenshots, memory writes, key presses and SD-card file access
 (`src/arm/catext.c`). The release leaves them out.
 
 The power-on logo defaults to `src/arm/boot_logo.png`. To use your own, give a 240 × 180 image:
@@ -861,7 +955,7 @@ make arm LOGO=                               # stock KENWOOD logo
 
 This is the manual way, for images you built yourself. Otherwise use the [installer](#install).
 
-0xD74 is **two firmware images, and you must flash both**:
+Kenwouldn't is **two firmware images, and you must flash both**:
 
 | Image | Built as | Radio flash segment | What it contains |
 |---|---|---|---|
@@ -902,7 +996,7 @@ programming mode, with a power-cycle in between. The order doesn't matter.
    ```sh
    make flash-arm PORT=/dev/cu.usbmodemXXXX
    ```
-4. Turn the radio off, then **on normally**. You should see the 0xD74 power-on logo, and
+4. Turn the radio off, then **on normally**. You should see the power-on logo (*Kenwouldn't. So we did.*), and
    **Menu → Configuration → System → 991 Version** should show **V2.15-r2**.
 
 Notes:
@@ -910,13 +1004,13 @@ Notes:
   with an image, programming mode still works, so you can always flash again.
 - **Interrupted flash** (cable pulled, battery flat): enter programming mode and flash the same image again.
 - **Back to stock:** flash the extracted stock segments the same way, or run Kenwood's own updater. That should
-  work on a radio running 0xD74: the update protocol treats a different version as "update required". It has not
+  work on a radio running Kenwouldn't: the update protocol treats a different version as "update required". It has not
   been tried yet.
   ```sh
   .venv/bin/python tools/thd74flash.py flashseg --port … --segment DATA_00E0 --image re/v111/02_DATA_00E0_00e00000.bin --execute
   .venv/bin/python tools/thd74flash.py flashstock --port … --firmware re/v111/00_FIRMWARE_00200000.bin --execute
   ```
-- **The version in programming mode** shows 0xD74's version (V2.15-r2). CAT `FV` keeps answering V1.11, so
+- **The version in programming mode** shows this firmware's version (V2.15-r2). CAT `FV` keeps answering V1.11, so
   Kenwood's PC programming software still recognises the radio.
 
 ## Troubleshooting
@@ -929,7 +1023,7 @@ Notes:
 | The radio still looks stock after flashing | Both parts are needed. With only the DSP part, nothing visible changes. |
 | Radio stuck at boot after a DSP flash | Flash the last good DSP image, or the stock `DATA_00E0`. Always build the DSP clean (`make dsp` does). |
 | Digital channel stays silent | Memory name prefix or UR call (see [Using it](#using-it)); the hotspot mode is enabled; the color code (menu 992 or `CC7` in the name), RAN or CAN matches. |
-| DMR key-ups wake the hotspot but no call follows | The channel's transmit shift: none for a simplex hotspot, the hotspot's or repeater's for a duplex one. Menu 996 TX trim, the color code, and the link (see [Known issues](#known-issues)). |
+| DMR key-ups wake the hotspot but no call follows | The channel's transmit shift: none for a simplex hotspot, the hotspot's or repeater's for a duplex one. Menu 996 Frequency Trim, the color code, and the link (see [Known issues](#known-issues)). |
 | D-STAR: the hotspot ignores the call | The channel is direct (DV). Use DR mode, or set it in the [codeplug editor](#codeplug-editor) to go through a repeater or hotspot. |
 | Two memories suddenly hold the same channel | [F] then [MR] stores the current channel into another memory. Press [MR] alone to recall one. |
 | Hear noise on a digital channel | Another mode is on the frequency. Stock audio is muted only while a digital-only channel hears a signal we do not decode. |
@@ -959,31 +1053,56 @@ docs/images/             README screenshots
 CHANGELOG.md             what changed in each version
 ```
 
-## Credits and references
+## Credits and thanks
 
-* DD4CR, TH-D74 updater format and flashing: https://github.com/cr/thd74
-* swiftraccoon, the segment checksum and transfer settings our flasher follows: https://github.com/swiftraccoon/thd75-fw
-* LA3QMA, TH-D74 CAT command reference: https://github.com/LA3QMA/TH-D74-Kenwood
-* xombe (x0rro), the AMBE+2 decoder and encoder: https://github.com/x0rro/xombe
-* urfd-ng's tcd: the speech AGC (`src/vocoder/agc.c`) is a port of its AGC, contributed by that AGC's author under
-  0xD74's licence
-* JMBE and OP25's imbe_vocoder, used to check the IMBE tables (not included)
-* DSD, DMR AMBE interleave tables: https://github.com/szechyjs/dsd
-* Codec2 (David Rowe): https://github.com/drowe67/codec2
-* Texas Instruments DSPLIB and MATHLIB (FFT and sines for the encoder)
-* G4KLX MMDVMHost and the M17 Project's libm17, used as test references (not included)
+Kenwouldn't exists because others did the hard part and published it. Thank you. (Being named here does not mean that anybody has checked or
+supports this fork.)
+
+**The projects this is built on**
+* **jcmerg**, [0xD74](https://github.com/jcmerg/0xD74): the direct basis. Nearly everything described here, from the receivers and
+  transmitters to the text messages, the pager, the MMDVM modes and the editor in the browser, comes from there or was carried on there. Also the speech AGC
+  (`src/vocoder/agc.c`), a port of the AGC in urfd-ng's tcd by the same author.
+* **cspencer49519**, [OpenD74](https://github.com/cspencer49519/OpenD74) (commits by GraFfiX420): where it began. The way into the radio's
+  DSP and user interface, the first digital modes, dual D-STAR, terminal and hotspot mode, the digipeater, the installer and the editor.
+
+**Knowledge about the radio**
+* **DD4CR**, [thd74](https://github.com/cr/thd74): the format of Kenwood's updater, and flashing.
+* **swiftraccoon**, [thd75-fw](https://github.com/swiftraccoon/thd75-fw): the segment checksum and transfer settings the flasher follows.
+* **LA3QMA**, [TH-D74-Kenwood](https://github.com/LA3QMA/TH-D74-Kenwood): the CAT command reference, and the helpers it thanks:
+  WM8S, M1HOG, AG6IE, KK4VCZ and DG6OBE.
+* **geepot**, [ghidra-c6000](https://github.com/geepot/ghidra-c6000): the Ghidra module for the DSP, credited by OpenD74.
+
+**Voice codecs and signal processing**
+* **x0rro**, [xombe](https://github.com/x0rro/xombe): the AMBE+2 decoder and encoder.
+* **David Rowe** and the authors named in its files (Jean-Marc Valin, Jeroen Vreeken, Bruce Perens, danilo),
+  [Codec2](https://github.com/drowe67/codec2): the voice of M17.
+* **Mark Borgerding**, KISS FFT, used in Codec2.
+* The author of [DSD](https://github.com/szechyjs/dsd): the AMBE interleave tables.
+* **Texas Instruments**, DSPLIB and MATHLIB: FFT and sines for the encoder.
+* The authors of [mbelib](https://github.com/szechyjs/mbelib) and [mbelib-neo](https://github.com/arancormonk/mbelib-neo): the decoder of
+  OpenD74 and early versions; no longer included.
+
+**References for checking** (not included)
+* **G4KLX**, [MMDVMHost](https://github.com/g4klx/MMDVMHost), and the **M17 Project**, [libm17](https://github.com/M17-Project/libm17).
+* JMBE and OP25's imbe_vocoder, for the IMBE tables.
+
+**Lettering:** Fraunces, by The Fraunces Project Authors, and Archivo Narrow in the generated pictures, by The Archivo
+Narrow Project Authors (both SIL Open Font License).
+
+Somebody missing, or named wrongly? Please open an issue.
 
 ## Contributing
 
 Issues and pull requests are welcome, especially:
-- reports from other TH-D74 units (A and E) and from other hotspot setups;
+- reports from other TH-D74 units (A and E) and from other hotspot setups. Say which version menu 991 shows. Please bring trouble with this
+  fork here, not to 0xD74 or OpenD74;
 - DSP performance work.
 
 Keep test transmissions on parrots and echoes, and keep `make` producing images that have been tested on the air.
 
 ## Licence
 
-0xD74 is released under the **GNU General Public License v2.0 or later** (`LICENSE`). Included third-party code
+Kenwouldn't is released under the **GNU General Public License v2.0 or later** (`LICENSE`). Included third-party code
 keeps its own licence:
 
 * xombe: MIT (`src/vocoder/xombe.LICENSE`), fetched by the build; `src/vocoder/xombe.diff` holds 0xD74's changes to it;
@@ -995,6 +1114,10 @@ keeps its own licence:
 
 Copyright (C) 2026 cspencer49519 and the contributors of OpenD74 (https://github.com/cspencer49519/OpenD74,
 GPL-2.0-or-later), on which 0xD74 is based.<br>
-Copyright (C) 2026 jcmerg and the contributors of 0xD74.
+Copyright (C) 2026 jcmerg and the contributors of 0xD74 (https://github.com/jcmerg/0xD74, GPL-2.0-or-later), on which
+Kenwouldn't is based.
 
-The power-on logo artwork (`src/arm/boot_logo.png`, set in Source Code Pro, SIL Open Font License) is part of 0xD74.
+Changes in this fork: 2026, UnImAtrIXzEr0 and contributors, under the same licence; the [changelog](CHANGELOG.md) lists them.
+
+The Kenwouldn't artwork (`src/arm/boot_logo.png`, `docs/logo.svg` and the editor's heading and icon) belongs to this fork. Its lettering is
+set in Fraunces (SIL Open Font License).

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Build 0xD74 for the Kenwood TH-D74 on your own computer.
+"""Build Kenwouldn't for the Kenwood TH-D74 on your own computer.
 
     python3 build.py                        finds Kenwood's updater, or asks for it
     python3 build.py TH-D74_V111_E.zip      uses this one (.zip or .exe)
 
-0xD74 is not offered as a finished firmware: it contains voice codecs (AMBE+2) that may be covered by patents in your
+Kenwouldn't is not offered as a finished firmware: it contains voice codecs (AMBE+2) that may be covered by patents in your
 country, and this project grants no patent licence. Check whether you need one before you build, use or pass on
 the result.
 
@@ -23,7 +23,7 @@ import install                                          # finds and checks Kenwo
 HERE = Path(__file__).resolve().parent
 IMAGE = "0xd74-build:1"
 SEGMENTS = {"FIRMWARE": "00_FIRMWARE_00200000.bin", "DATA_00E0": "02_DATA_00E0_00e00000.bin"}
-NOTICE = """0xD74 contains voice codecs (AMBE+2) that may be covered by patents in your country. This project grants no
+NOTICE = """Kenwouldn't contains voice codecs (AMBE+2) that may be covered by patents in your country. This project grants no
 patent licence. If you need one, get it from the patent holder before you build, use or pass on this firmware.
 """
 
@@ -49,7 +49,7 @@ def need_image(accepted):
           "  - TI C6000 Code Generation Tools 8.5.0.LTS, from ti.com, under TI's own licence:\n"
           "    https://www.ti.com/tool/C6000-CGT\n")
     if not accepted and install.ask("Do you accept TI's licence? (yes/no) ").lower() not in ("y", "yes"):
-        raise install.Stop("Without TI's compiler 0xD74 can't be built.")
+        raise install.Stop("TI's compiler is needed to build Kenwouldn't.")
     if docker("build", "--platform", "linux/amd64", "-t", IMAGE, str(HERE / "docker")).returncode:
         raise install.Stop("The compilers could not be set up. Check the internet connection and the messages above.")
 
@@ -58,7 +58,7 @@ def main():
     for f in (sys.stdout, sys.stderr):
         if hasattr(f, "reconfigure"):
             f.reconfigure(encoding="utf-8", errors="replace")
-    ap = argparse.ArgumentParser(description="Build 0xD74 for the Kenwood TH-D74 on your own computer.")
+    ap = argparse.ArgumentParser(description="Build Kenwouldn't for the Kenwood TH-D74 on your own computer.")
     ap.add_argument("updater", nargs="?", help="Kenwood's TH-D74 V1.11 updater (.zip or .exe)")
     ap.add_argument("--accept-ti-licence", action="store_true", help="do not ask about the licence of TI's compiler")
     a = ap.parse_args()

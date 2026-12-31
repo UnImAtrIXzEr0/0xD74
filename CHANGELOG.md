@@ -5,7 +5,10 @@ you update: see [Flash](README.md#flash).
 
 ## Unreleased
 
-This branch (polite transmit on DMR repeaters) shows its version as V2.15-r2, to tell it from the V2.15-f5 package it is based on. Not tested on a radio.
+This branch (polite transmit on DMR repeaters, steadier carrier) shows its version as V2.15-r2. Not tested on a radio.
+
+This fork of 0xD74 is now called **Kenwouldn't** (UnImAtrIXzEr0/kenwouldnt); the main branch shows its version as V2.15-f5. What was tested on a radio and what was not:
+see [README](README.md#what-has-been-tested).
 
 ### Added
 - **Codeplug editor:** a backup can be put back, from the browser's list or from a file. It becomes a list of changes to look through before
@@ -15,12 +18,23 @@ This branch (polite transmit on DMR repeaters) shows its version as V2.15-r2, to
   is not changed by this.
 - **For measurements only:** `make SLOTKEY=1` builds a test firmware (V2.15-T3) that switches the transmitter on and off in the DMR slot
   rhythm, without modulation, never on a repeater's channel. The ordinary build is the same byte for byte with and without this code.
+- **`tools/thd74dbg.py shot --read`:** a copy of the radio's screen from a normal build, by reading only. Not tried on a radio yet.
 
 ### Changed
 - **DMR, YSF, NXDN, M17, P25, transmit:** the radio's modulator does not pass the lowest frequencies, so the four levels wandered against
   the carrier with the data (measured on V2.15-f5: up to 125 Hz, after an M17 call the carrier was 900 Hz off). The signal is now
   shaped beforehand to cancel this. The first 0.1 s is a bare carrier instead of D-STAR's preamble. FM and D-STAR are not changed.
   Not measured on a radio yet.
+- **New name: Kenwouldn't** in the installer, the build script, the codeplug editor and the README. File names, the folder
+  `/KENWOOD/TH-D74/0XD74/` on the microSD and the hotspot identification stay as they were.
+- **Menu 996 is now Frequency Trim** and corrects the radio's reference oscillator: both bands, transmit and receive, in every mode, FM and
+  D-STAR included. −20 to +20 steps of about 0.07 ppm (29 Hz at 433 MHz, calculated), 0 by default. Kenwood's factory value is not changed.
+  It replaces Digital TX Trim, which moved only digital key-ups, by the same Hz on every band. **A value set there counts as 0: set it
+  anew.** Going back to V2.15 or before, set 996 anew too: it would read the steps as Hz (+5 as +250 Hz). Not tried on a radio yet.
+- **Power-on logo:** *Kenwouldn't. So we did.*, dark on cream, in place of the `0xD74` lettering.
+- **Codeplug editor:** new colours, heading and icon to match. Warnings are now red, confirmations green.
+- **README:** what this fork changed, what was tested by whom, credits, new pictures of the editor, and generated illustrations of the
+  radio's screen, marked as such.
 - **DMR:** the README now warns against transmitting on a shared two-slot repeater: the carrier stays on during the other timeslot, as it
   did before.
 

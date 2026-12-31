@@ -7711,7 +7711,7 @@
 {
 "id": "996",
 "menu": 996,
-"label": "Digital TX Trim",
+"label": "Frequency Trim",
 "group": "Configuration",
 "sub": "System",
 "conf": "H",
