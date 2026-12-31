@@ -16,6 +16,10 @@ see [README](README.md#what-has-been-tested).
 ### Changed
 - **New name: Kenwouldn't** in the installer, the build script, the codeplug editor and the README. File names, the folder
   `/KENWOOD/TH-D74/0XD74/` on the microSD and the hotspot identification stay as they were.
+- **Menu 996 is now Frequency Trim** and corrects the radio's reference oscillator: both bands, transmit and receive, in every mode, FM and
+  D-STAR included. −20 to +20 steps of about 0.07 ppm (29 Hz at 433 MHz, calculated), 0 by default. Kenwood's factory value is not changed.
+  It replaces Digital TX Trim, which moved only digital key-ups, by the same Hz on every band. **A value set there counts as 0: set it
+  anew.** Going back to V2.15 or before, set 996 anew too: it would read the steps as Hz (+5 as +250 Hz). Not tried on a radio yet.
 - **Power-on logo:** *Kenwouldn't. So we did.*, dark on cream, in place of the `0xD74` lettering.
 - **Codeplug editor:** new colours, heading and icon to match. Warnings are now red, confirmations green.
 - **README:** what this fork changed, what was tested by whom, credits, new pictures of the editor, and generated illustrations of the

@@ -205,7 +205,7 @@ def fuzz_image(seed, chain_ok=True):
             im[a:a + 8] = struct.pack('<II', v, v ^ 0xFFFFFFFF)
     if rnd.random() < .7:
         sel = rnd.randrange(256)
-        im[0x10EC:0x10F0] = struct.pack('<BBh', sel, sel ^ 0xFF, rnd.choice((327, -2000, 2001, -32768, 0)))
+        im[0x10EC:0x10F0] = struct.pack('<BBH', sel, sel ^ 0xFF, rnd.choice((0x4652, 0x4652, 0x4652, 327, 0x7FFF, 0)))
     for i in range(10):                                            # FM radio memories
         v = rnd.choice((0xFFFFFFFF, 101_100_000, 62500, 76_000_000, rnd.getrandbits(32), 87_550_000, 125500, 108_000_000))
         im[0x4CD00 + 24 * i:0x4CD04 + 24 * i] = struct.pack('<I', v)
@@ -296,7 +296,7 @@ store('ones', bytes([1]) * SIZE)
 s = bytearray(T.blank())
 for a, v in ((0x10E4, (7 ^ 1) << 24 | 1234), (0x10F0, 1234567), (0x10F8, 0x8293 << 16 | 4242)):
     s[a:a + 8] = struct.pack('<II', v, v ^ 0xFFFFFFFF)
-s[0x10EC:0x10F0] = struct.pack('<BBh', 0x80 | 25, 0xFF ^ (0x80 | 25), 327)
+s[0x10EC:0x10F0] = struct.pack('<BBH', 0x80 | 25, 0xFF ^ (0x80 | 25), 0x4652)
 store('set', s)
 backups = sorted(glob.glob(os.path.join(REPO, 'backups', 'editor', '*.od74')))
 for k, p in enumerate(backups):

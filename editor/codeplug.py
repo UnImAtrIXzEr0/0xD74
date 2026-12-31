@@ -160,9 +160,11 @@ def pair(img, addr):
 
 def settings(img):
     ric, ids, nx = pair(img, 0x10E4) or 0, pair(img, 0x10F0) or 0, pair(img, 0x10F8) or 0
-    sel, nsel, learned = struct.unpack('<BBh', img[0x10EC:0x10F0])
+    sel, nsel, mark = struct.unpack('<BBH', img[0x10EC:0x10F0])
     if sel ^ nsel != 0xFF or sel & 63 >= 42:
-        sel, learned = 0, 0x7FFF
+        sel = 0
+    if mark != TRIM_MARK:
+        sel &= 0xC0
     trim = sel & 63
     nac = nx >> 16
     my = img[0x2B0] if img[0x2B0] < 6 else 0
@@ -602,7 +604,8 @@ CS_TEXT.update({'call': 'capital letters, digits and -', 'callstar': 'capital le
                 'calls': 'capital letters, digits, - and commas', 'callsstar': 'capital letters, digits, -, * and commas',
                 'upper': 'capital letters and digits', 'digits': 'digits'})
 VFO_BANDS = [(136, 174), (216, 260), (410, 470)]          # the K model's factory limits, whole MHz
-TRIM = [f'{-1000 + 50 * n:+d} Hz'.replace('+0 Hz', '0 Hz') for n in range(41)]   # 996: stored n + 1; 0 (OpenD74's Auto) = 0 Hz
+TRIM = [f'{n - 20:+d}'.replace('+0', '0') for n in range(41)]   # 996 Frequency Trim, steps: stored n + 1; 0 = 0
+TRIM_MARK = 0x4652      # 0x10EE: a value without it is the old Digital TX Trim in Hz and counts as 0 (src/arm/trim.c)
 AGC = ['Off', 'Low', 'Normal', 'High']               # 650 Voice AGC (src/arm/menu.c agc_get)
 DMRRX = ['TG Filter', 'TS Filter', 'TG+TS Filter', 'Monitor']   # 651 DMR RX (src/arm/menu.c dmrmon_get)
 DMRRX_BITS = [0x80000000, 0x00800000, 0x80800000, 0]           # bit 31 TG filter, bit 23 TS filter (0: Monitor)
@@ -644,10 +647,10 @@ def _put_pair(out, a, v):
 
 
 def _trim(img):
-    sel, nsel, learned = struct.unpack('<BBh', img[0x10EC:0x10F0])
+    sel, nsel, mark = struct.unpack('<BBH', img[0x10EC:0x10F0])
     if sel ^ nsel != 0xFF or sel & 63 >= 42:
-        return 0, 0x7FFF
-    return sel, learned
+        return 0
+    return sel if mark == TRIM_MARK else sel & 0xC0
 
 
 def menu_value(img, m):
@@ -670,7 +673,7 @@ def menu_value(img, m):
         return [lo // 1_000_000, hi // 1_000_000 - 1]
     ric, ids, nx = pair(img, 0x10E4) or 0, pair(img, 0x10F0), pair(img, 0x10F8) or 0
     aprs = pair(img, APRSID)
-    sel, learned = _trim(img)
+    sel = _trim(img)
     if m['id'] in PGRX_IDS:
         w = pair(img, 0x1780) or 0
         if m['id'] in RUBRIC_IDS:
@@ -705,7 +708,7 @@ def menu_ranges(m):
     if t == 'aprscall':
         return [(0x1200, 0x1209)]
     if t == 'od74':
-        return [(0x10EC, 0x10EE)] if m['id'] in ('996', '997') else [(a, a + (12 if m['id'] in RUBRIC_IDS else 8))]
+        return [(0x10EC, 0x10F0)] if m['id'] in ('996', '997') else [(a, a + (12 if m['id'] in RUBRIC_IDS else 8))]
     return [(a, a + m['size'])]
 
 
@@ -823,12 +826,12 @@ def set_menu(img, sid, value):
                 raise ValueError('P25 NAC is Auto or 1 to 3 hex digits, 000 to FFF.')
             _put_pair(out, 0x10F8, nx & 0x7000FFFF | w << 16)      # bits 28-30: 660 / 661
         else:
-            sel, learned = _trim(img)
+            sel = _trim(img)
             if sid == '996':
                 sel = sel & 0xC0 | number(value, what, 0, 40) + 1
             else:
                 sel = sel & 0x3F | HS_BITS[number(value, what, 0, 2)]
-            out[0x10EC:0x10F0] = struct.pack('<BBh', sel, sel ^ 0xFF, learned)
+            out[0x10EC:0x10F0] = struct.pack('<BBH', sel, sel ^ 0xFF, TRIM_MARK)
     return bytes(out)
 
 
@@ -837,7 +840,7 @@ def menu(img):
 
 
 def menu_areas():
-    return [(a, b, False) for m in MENU for a, b in menu_ranges(m)] + [(0x10EE, 0x10F0, False)]
+    return [(a, b, False) for m in MENU for a, b in menu_ranges(m)]
 
 
 # ---------------------------------------------------------------- D-STAR repeater list and callsign list
