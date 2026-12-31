@@ -7,7 +7,7 @@
        variant R also: [--up DAC:US,DAC:US,...] [--gap DAC] [--lead US] [--down US] [--tail US] [--split US]
        (a DAC value is 0 .. 255, or with a % sign part of the learnt one)
        or instead of these a free table: --steps BITS:DAC:US,BITS:DAC:US,... [--rf N]
-       and with it: [--track] [--mod [--sym US] [--lat US]]
+       and with it: [--track [--hold N]] [--mod [--sym US] [--lat US]]
   slotkey.py --port P curve HZ,HZ,... [--shift US] [--space US]
                                       a frequency curve against the jump after every switch-on: up to 56 points in Hz, 250 us
                                       apart or as given (missing ones 0), from the moment the ARM sends "on" + shift (negative = earlier).
@@ -39,6 +39,7 @@ The last step is the gap: band switch and driver off, with a DAC value not above
 --track: the learnt value follows the power. Needs a step with DAC t instead of 100% (the flat part, 5 ms or more), and to correct
 the time of the edge too, auto in the step before it. The radio measures the current of the final stage in the flat part, holds it against
 the stock's thresholds and corrects in the gap. status shows what it read, by ms after the start of RF.
+--hold N (1 .. 60): not the stock's thresholds, which are wide, but its target +- N/16 of a step of its scale.
 --mod: the DSP sends a real DMR call, a burst every 60 ms, and the gap is made to fit it. --sym: from the start of RF (step --rf) to the
 beginning of the first symbol; the 132 symbols take 27500 us, the flat part has to last until then. --lat: how much later than computed the
 symbols are on the air; to be found by measuring (too small: the symbols come late in the burst). Period 60 ms only.
@@ -52,10 +53,10 @@ import struct
 import sys
 
 ADDR = 0xC019FF00
-FMT = '<I4B3H2BI4B4B8I4B64s2Hh2B4B3H3HhH60s2I2i'                          # struct sk_s, src/arm/slotkey.c
+FMT = '<I4B3H2BI4B4B8I4B64s2Hh2B4B3H3HhH60s2I2i2BH2BH'                          # struct sk_s, src/arm/slotkey.c
 NAMES = ('magic arm variant max_s pre_ms on_us off_us stag_us run end l_hz l_pwr l_d1 l_d2 l_ok l_d0 d_on d_off d_last '
          'n_edge n_defer lat_max late_max n_unlock n_keyed n_slip live_ms n_step rf_step opt spare1 steps '
-         'tau_us sym_us lat_us l_max spare2 th3 th2 th1 th0 dac dac_lo dac_hi n_read n_adj n_skip adj_us mean rd n_sync n_wait err err_max').split()
+         'tau_us sym_us lat_us l_max spare2 th3 th2 th1 th0 dac dac_lo dac_hi n_read n_adj n_skip adj_us mean rd n_sync n_wait err err_max hold tgt n_spi l_rd spare3 n_bad').split()
 END = ['no transmission since', 'key-down', 'time limit', 'the TX state changed by itself', 'UART blocked',
        'refused: power is not EL or L', 'refused: no value learnt for this frequency and power', 'refused: settings out of range',
        'no RF: unknown entry in the stock table', 'ended by the DSP (its own time limit)', 'refused: no DMR ID set (993)',
@@ -68,7 +69,7 @@ PWR = ['H', 'M', 'L', 'EL']
 def decode(raw):
     d = dict(zip(NAMES, struct.unpack(FMT, raw)))
     if d['magic'] != 0x31594B53:
-        sys.exit('this is not the slot rhythm test firmware (991 Version must show V2.15-T4)')
+        sys.exit('this is not the slot rhythm test firmware (991 Version must show V2.15-T5)')
     return d
 
 
@@ -244,7 +245,7 @@ def show(d):
 
 
 def show_track(d):
-    print(f"power: thresholds {d['th3']} {d['th2']} {d['th1']} {d['th0']}, last mean {d['mean'] / 16:.1f} from {d['n_read']} readings in all; "
+    print(f"power: target {d['tgt']}{' +- %d/16' % d['hold'] if d['hold'] else ''}, read when learnt {d['l_rd']}, thresholds {d['th3']} {d['th2']} {d['th1']} {d['th0']}, last mean {d['mean'] / 16:.1f} from {d['n_read']} readings in all; "
           f"{d['n_adj']} corrections, DAC now {d['dac'] >> 8}/{d['dac'] & 255}, lowest {d['dac_lo'] >> 8}/{d['dac_lo'] & 255}, highest {d['dac_hi'] >> 8}/{d['dac_hi'] & 255}, "
           f"time above the value {d['adj_us']:+d} us, {d['n_skip']} scans left out")
     print('  read at ms after RF start: ' + ' '.join(f'{i}:{v}' for i, v in enumerate(d['rd']) if v))
@@ -273,6 +274,7 @@ def main():
     ap.add_argument('--rf', type=int)
     ap.add_argument('--tau', type=int, default=3160)
     ap.add_argument('--track', action='store_true')
+    ap.add_argument('--hold', type=int, default=0)
     ap.add_argument('--mod', action='store_true')
     ap.add_argument('--sym', type=int, default=1950)
     ap.add_argument('--lat', type=int, default=0)
@@ -291,6 +293,8 @@ def main():
         ap.error('--track and --mod need --steps')
     if a.mod and (a.on + a.off != 60000 or not 0 <= a.sym <= 5000 or not -10000 <= a.lat <= 10000):
         ap.error('--mod: period 60000, --sym 0 .. 5000, --lat -10000 .. 10000')
+    if a.hold and (not a.track or not 1 <= a.hold <= 60):
+        ap.error('--hold: 1 .. 60, with --track')
     if a.track and not 500 <= a.tau <= 6000:
         ap.error('--track: --tau 500 .. 6000')
     if a.op == 'hpc' and a.variant not in ('off', 'default') and not (a.variant.isdigit() and 5 <= int(a.variant) <= 500):
@@ -342,11 +346,15 @@ def main():
                 if mem(ADDR + 0x3C, len(ramp)) != ramp:
                     sys.exit('the steps did not arrive as sent: not armed')
                 cmd(s, f"ZW {ADDR + 0x80:08X},{struct.pack('<2Hh', a.tau, a.sym, a.lat).hex().upper()}")
+                cmd(s, f'ZW {ADDR + 0xE8:08X},{a.hold:02X}')
             cmd(s, f'ZW {ADDR + 4:08X},01')
         d = read()
     show(d)
     if d['variant'] == 82 and d['n_keyed']:
         show_track(d)
+    f = mem(0x01C41010, 4)[0] & 0x50             # SPIFLG: overrun, bit error
+    print(f"SPI: {'ERROR FLAG SET, the converter is not read (current, battery): switch the radio off and on' if f else 'no error flag'}; "
+          f"since power-on {d['n_spi']} cleared, {d['n_bad']} scans of the converter bad")
     h = struct.unpack('<I', mem(HPC, 4))[0] ^ HPC_MAGIC
     print('high-pass compensation: ' + ('off' if h == 1 else f'{h} ms' if 5 <= h <= 500 else 'as built'))
     show_curve(mem(CURVE, 0xC8))

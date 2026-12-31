@@ -51,7 +51,7 @@
 #define RXTX       (*(volatile uint8_t *)0xC235D580u)  /* 1 RX, 2 TX */
 #define DSH        ((volatile uint8_t *)0xC235D350u)   /* sub-MPU shadow: +0x0E u16 range, +0x15, +0x19 power, +0x1C last 'D' value */
 #define D_TAB(p, r) (*(const volatile uint8_t *)(0xC00ACB38u + (p) * 8u + (r)))   /* the stock's TX values */
-#define APC        ((volatile uint8_t *)0xC235D854u)   /* +0 start value, +2 second DAC, +3 first DAC */
+#define APC        ((volatile uint8_t *)0xC235D854u)   /* +0 start value, +2 second DAC, +3 first DAC, +11 target, +16 last measurement */
 #define DAC1(v)    ((void (*)(uint32_t))0xC00935E9u)(v)
 #define DAC2(v)    ((void (*)(uint32_t))0xC0093603u)(v)
 #define STEP(s, n) ((void (*)(uint32_t, uint32_t))0xC00C58BFu)(s, n)
@@ -112,6 +112,7 @@
 #define SKB_DAC    8u                           /* the DAC value counts */
 #define SKB_TRACK  16u                          /* the DAC gets the tracked value, not the one in the table */
 #define SKB_AUTO   32u                          /* the time above the value: gets what the tracked one adds. A SKB_TRACK step follows */
+#define SKB_FLAT   64u                          /* ours: the flat part, tracked or not. Measurements count there */
 #define SK_BOOST_US 2000u
 #define SKO_TRACK  1u
 #define SKO_MOD    2u
@@ -158,6 +159,11 @@ struct sk_s {
     uint8_t  rd[60];                            /* 9C the last measurement of each ms after the start of RF, 0 = none */
     uint32_t n_sync, n_wait;                    /* D8 DC gaps set to the DSP's time; polls without a burst announced */
     int32_t  err, err_max;                      /* E0 E4 the last correction of a gap, the largest, ticks */
+    uint8_t  hold;                              /* E8 SKO_TRACK: 0 = the stock's thresholds, else the target +- hold / 16 */
+    uint8_t  l_tgt;                             /* E9 learnt: the stock's target */
+    uint16_t n_spi;                             /* EA error flags of the SPI found and cleared since power-on */
+    uint8_t  l_rd, spare3;                      /* EC the stock's last measurement when the value was learnt */
+    uint16_t n_bad;                             /* EE scans the SPI task called bad, since power-on */
 } __attribute__((aligned(4)));
 #ifndef SK_HOST
 __attribute__((section(".sk"), used))
@@ -239,7 +245,7 @@ int sk_prep(int other)
     if ((uint32_t)sk.l_d1 * 2u > (uint32_t)sk.l_d0 * 3u) { sk.end = SKE_HIGH; return 2; }      /* the loop had to push: bad load or battery */
     if (sk.variant == 'R' && !steps_ok()) { sk.end = SKE_STEPS; return 2; }
     if (sk.variant != 'R') sk.opt = 0;
-    if (sk.opt > 3u || ((sk.opt & SKO_TRACK) && (sk.tau_us < 500u || sk.tau_us > 6000u || !sk.l_th[1] || sk.l_th[1] <= sk.l_th[2]))
+    if (sk.opt > 3u || ((sk.opt & SKO_TRACK) && (sk.tau_us < 500u || sk.tau_us > 6000u || !sk.l_th[1] || sk.l_th[1] <= sk.l_th[2] || (sk.hold && !sk.l_tgt)))
         || ((sk.opt & SKO_MOD) && (sk.sym_us > 5000u || sk.lat_us < -10000 || sk.lat_us > 10000 || sk_period != 60000u))) { sk.end = SKE_OPT; return 2; }
     sk_on = 1;
     return 1;
@@ -283,6 +289,8 @@ void sk_pa(void)
                 if (b & SKB_DAC) sk_step[i].dac = sk.st[i].dac;
                 sk_step[i].dur = TICKS_US(sk.st[i].us);
                 sk_step[i].flag = (uint8_t)(b & (SKB_TRACK | SKB_AUTO));
+                if ((b & (SKB_BAND | SKB_DRV | SKB_SOFT | SKB_DAC)) == (SKB_BAND | SKB_DRV | SKB_DAC) && sk.st[i].dac == sk.l_d1 && sk.st[i].us >= 5000u)
+                    sk_step[i].flag |= SKB_FLAT;
                 if (i < sk.rf_step) sk_lead += sk_step[i].dur;
             }
             if (was != gap && !sk_step[0].val) sk_step[0].val = gap;     /* soft off kept through the gap */
@@ -343,15 +351,24 @@ static void uart_d(uint8_t v)                   /* interrupts of this level are 
 }
 
 /* The first power DAC, at once. SPI0 as the stock's driver leaves it: always enabled, format and chip select in the upper half of
-   SPIDAT1 (c00e8720). The driver itself sends a word of zeros before every value; its EDMA channels then get events they do not
+   SPIDAT1 (c00e8720). The stock leaves up to two received words behind and takes them out before its next transfer. So must we:
+   a third one sets the overrun flag, which the stock never clears but reads after every transfer, and then the converter's
+   values (current, battery) are thrown away until power-off (V2.15-T3, T4). The driver itself sends a word of zeros before every value; its EDMA channels then get events they do not
    expect, and so they do here. The task may start a transfer as soon as we return: ours is over by then */
+static void spi_heal(void)                      /* overrun and bit error: written 1 = cleared */
+{
+    if (SPI_FLG & 0x50u) { SPI_FLG = 0x50u; if (sk.n_spi < 65535u) sk.n_spi++; }
+}
 static int spi_free(void) { return SPI_IDLE && (SPI_FLG & 0x200u); }
 static void spi_dac1(uint8_t v)
 {
-    uint32_t t = TIM, d;
+    uint32_t t, d, i;
+    for (i = 0; i < 4u && !(SPI_BUF & 0x80000000u); i++) ;       /* bit 31: nothing left */
+    t = TIM;
     SPI_DAT1 = 0x05FD0000u | (BOARD_REV >= 2u ? 0x800u : 0x200u) | v;
     do { d = TIM; d = d >= t ? d - t : d + TIM_PERIOD - t; } while (d < SK_SPI_TICKS);
-    (void)SPI_BUF;                              /* what came in is nothing: no overrun left behind */
+    (void)SPI_BUF;                              /* what came in is nothing */
+    spi_heal();
     DAC_SHADOW[BOARD_REV >= 2u ? 0 : 3] = v;
 }
 
@@ -406,7 +423,7 @@ void sk_isr(void)
         if (sk_step[sk_i].flag & SKB_AUTO) plan += (uint32_t)sk_adj;
         if (sk.variant == 'R') {
             if (sk_i == sk.rf_step) { sk_rf0 = TMR_DUE; sk_fl = 0; }
-            if (sk_step[sk_i].flag & SKB_TRACK) {
+            if (sk_step[sk_i].flag & SKB_FLAT) {
                 if (sk_i && (sk_step[sk_i - 1u].flag & SKB_AUTO)) plan -= (uint32_t)sk_adj;
                 sk_f0 = TMR_DUE; sk_f1 = TMR_DUE + plan; if (sk_f1 >= TIM_PERIOD) sk_f1 -= TIM_PERIOD;
                 sk_fl = 1;
@@ -466,10 +483,11 @@ void sk_scan(void)
 /* one correction, in the gap. The thresholds are the stock's, so is the fine step: the second DAC, and the first one when that is through */
 static void sk_track(void)
 {
-    uint32_t hi2 = sk.l_th[0] * 16u, hi = sk.l_th[1] * 16u, lo = sk.l_th[2] * 16u, lo2 = sk.l_th[3] * 16u, m = sk_sum / sk_cnt, f = 0;
+    uint32_t hi2 = sk.l_th[0] * 16u, hi = sk.l_th[1] * 16u, lo = sk.l_th[2] * 16u, lo2 = sk.l_th[3] * 16u, h = sk.hold, g = sk.l_tgt * 16u, m = sk_sum / sk_cnt, f = 0;
     uint32_t d1 = sk.dac >> 8, d2 = sk.dac & 255u, n = 0, up = 0, max;
     int32_t x, a, full;
     sk.mean = (uint16_t)m; sk_sum = sk_cnt = 0;
+    if (h) { hi = g + h; hi2 = g + 4u * h; lo = g > h ? g - h : 1u; lo2 = g > 4u * h ? g - 4u * h : 1u; }
     if (m >= hi) n = m >= hi2 ? 5u : 2u;        /* below the upper threshold and not below the lower one: as the stock, leave it */
     else if (m < lo) { up = 1; n = m < lo2 ? 5u : 2u; }
     if (!n) return;
@@ -513,6 +531,7 @@ void sk_scan_done(uint8_t *m)
 {
     const uint16_t *w = (const uint16_t *)(void *)(m + 0x0C);
     uint32_t i, f = 0, v = 0, t, rf0, f0, f1, fl, now, left;
+    if (m[0x0F]) { uint32_t g = 0; LOCK(&g); if (sk.n_bad < 65535u) sk.n_bad++; if (SPI_IDLE) spi_heal(); UNLOCK(g); }
     if (sk_ts_ok && sk.run && w[0] == 16u && !m[0x0F]) {
         for (i = 0; i < 16u; i++) if (w[2u + i] >> 12 == SK_ADC_CH) v = w[2u + i] & 0xFFFu;
         LOCK(&f);
@@ -571,9 +590,9 @@ void sk_keydown(void)
         if (sk_n) { if (sk.variant == 'R') DAC1(0); DSH[0x1C] = sk.d_off; D_SEND(sk.d_off); sk.d_last = sk.d_off; }   /* behind whatever the interrupt still wrote */
     } else if (sk_dmr) {
         uint8_t p = TXP[6], d1 = APC[3];
-        if (DSP_MS - sk_t0 >= SK_LEARN_MS && (p == 2u || p == 3u) && d1) {
+        if (DSP_MS - sk_t0 >= SK_LEARN_MS && (p == 2u || p == 3u) && d1 && APC[16]) {      /* without a measurement the loop stood still */
             sk.l_ok = 0;
-            sk.l_hz = *(volatile uint32_t *)TXP; sk.l_pwr = p; sk.l_d1 = d1; sk.l_d2 = APC[2]; sk.l_d0 = APC[0]; sk.l_max = APC[5];
+            sk.l_hz = *(volatile uint32_t *)TXP; sk.l_pwr = p; sk.l_d1 = d1; sk.l_d2 = APC[2]; sk.l_d0 = APC[0]; sk.l_max = APC[5]; sk.l_tgt = APC[11]; sk.l_rd = APC[16];
             sk.l_th[0] = APC[9]; sk.l_th[1] = APC[10]; sk.l_th[2] = APC[12]; sk.l_th[3] = APC[13];
             sk_lms = DSP_MS;
             sk.l_ok = 1;

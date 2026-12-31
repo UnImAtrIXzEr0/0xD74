@@ -81,10 +81,13 @@ static uint32_t skc_on, skc_boost;
 static int spi_stuck, rev = 3, spi_bad, spi_rx; static uint8_t dacsh[8]; static uint32_t spi_reg;
 static struct { uint64_t t; int v; } dl[90000]; static int ndl;
 static void spi_go(void) { int ch0 = rev >= 2; if ((spi_reg & 0xFFFFFF00u) != (0x05FD0000u | (ch0 ? 0x800u : 0x200u)) || spi_stuck) spi_bad++; dac1 = (int)(spi_reg & 255u); if (ndl < 90000) { dl[ndl].t = now; dl[ndl++].v = dac1; } }
-static uint32_t *spi_w(void) { spin = 1; return &spi_reg; }
-static uint32_t spi_r(void) { spin = 0; spi_rx++; spi_go(); return 0; }
+/* two received words fit, the stock's transfers leave two behind: a third sets the overrun flag, which stays until it is written 1 */
+static int spi_pend, rxn = 2, n_over; static uint32_t spi_flg = 0x200;
+static uint32_t *spi_f(void) { if (spi_flg == 0x50u) spi_flg = 0x200; return &spi_flg; }
+static uint32_t *spi_w(void) { spin = 1; spi_pend = 1; if (++rxn > 2) { rxn = 2; n_over++; spi_f(); spi_flg |= 0x40u; } return &spi_reg; }
+static uint32_t spi_r(void) { spin = 0; if (spi_pend) { spi_pend = 0; spi_rx++; spi_go(); } if (!rxn) return 0x80000000u; rxn--; return 0; }
 #define SPI_IDLE (!spi_stuck)
-#define SPI_FLG 0x200u
+#define SPI_FLG (*spi_f())
 #define SPI_DAT1 (*spi_w())
 #define SPI_BUF spi_r()
 #define BOARD_REV ((unsigned)rev)
@@ -92,7 +95,7 @@ static uint32_t spi_r(void) { spin = 0; spi_rx++; spi_go(); return 0; }
 static uint32_t skc_sym = 0xFFFFFFFFu;
 #define SKC_SYM skc_sym
 #define VERN(d1) ((uint8_t)(256u - (256u + (d1) - 1u) / (d1)))
-static int scans, scan_req, adc_fwd;
+static int scans, scan_req, adc_fwd, adc_bad;
 #define ADC_SCAN() (scans++, scan_req = 1)
 #define ADC_DONE(m) ((void)(m), adc_fwd++)
 #define SKC_ON skc_on
@@ -127,6 +130,7 @@ static void run_to(uint64_t end)                 /* the timer and its interrupt 
 /* one key-up as mmdvm.c and the stock run it. Returns sk_prep's answer */
 static int want;                                 /* armed anew before every key-up: arming is good for one */
 static int old;                                  /* leave the learnt value's age alone */
+static int apc_still;
 static int keyup(int other)
 {
     int r;
@@ -140,7 +144,7 @@ static int keyup(int other)
     if (sk_on) sk_pa(); else { dsh[0x1c] = 0x63; D_SEND(0x63); }
     q_run();
     txp[0x15] = 9; now += MS(10);
-    if (sk_on) sk_apc_start(); else { apc_[0] = 90; apc_[3] = 80; apc_[2] = 255; }
+    if (sk_on) sk_apc_start(); else { apc_[0] = 90; apc_[3] = 80; apc_[2] = 255; apc_[16] = apc_still ? 0 : 82; apc_[11] = 82; }
     txp[0x15] = 10; now += MS(12);
     if (sk_on) sk_live();
     run_to(now + MS(13));
@@ -214,7 +218,7 @@ static void live(uint64_t end)
         if (take && now >= take) { v = rf(band) ? (int)(gain * eff() * 16) : 0; take = 0; }
         if (done && now >= done) {
             for (i = 0; i < 16; i++) msg[8 + i] = (uint16_t)(i << 12 | (i == 11 ? v : 4095));
-            msg[6] = 16; msg[7] = 0;
+            msg[6] = 16; msg[7] = (*spi_f() & 0x50u) ? 0x7F00u : 0; rxn = 2; if (msg[7]) adc_bad++;
             done = 0; sk_scan_done((uint8_t *)msg);
             if (dac2 != d2) { d2 = dac2; if (rf(band)) d2_bad++; }
         }
@@ -240,13 +244,15 @@ int main(void)
 {
     double m, w; uint64_t t; int i, v, k;
     srand(7);
-    ck("size of the block tools/slotkey.py reads", sizeof sk, 232);
+    ck("size of the block tools/slotkey.py reads", sizeof sk, 240);
     now = MS(5000); dmr();
     puts("-- not armed: the stock way, and the power value is learnt");
     ck("DMR, not armed: stock way", keyup(0), 0);
     ck("  the APC loop starts", stock_apc, 1);
     run_to(now + MS(300)); keydown();
     ck("  after 0.3 s nothing is learnt", sk.l_ok, 0);
+    apc_still = 1; keyup(0); run_to(now + MS(2000)); keydown(); apc_still = 0;
+    ck("  nor after 2 s without a single measurement (the loop stood still)", sk.l_ok, 0);
     keyup(0); run_to(now + MS(2000)); keydown();
     ck("  after 2 s it is", sk.l_ok, 1);
     ck("  first DAC", sk.l_d1, 80); ck("  second DAC", sk.l_d2, 255);
@@ -442,6 +448,17 @@ int main(void)
         }
         sk.max_s = 1; d2_bad = scan_bad = 0; for (k = 0, i = 0, j = 0; j < 300; j++) { gain = 0.8 + rand() % 50 / 100.; keyup(0); ndl = 0; nlg = 0; live(now + MS(700)); k += sk.n_skip; i += sk.n_adj; keydown(); } sk.max_s = 8;
         ck("300 key-ups, scans at any phase: scan on a DAC value, or second DAC while on", scan_bad + d2_bad, 0); ck("  scans left out and corrections happened", k > 100 && i > 100, 1); printf("  %d and %d\n", k, i);
+        ck("  no transfer of the converter met an error flag", adc_bad + n_over, 0);
+        sk.hold = 8;
+        for (j = 0; j < 4; j++) {
+            static const double G[] = { 1.0, 1.05, 0.95, 1.2 };
+            gain = G[j]; keyup(0); ndl = 0; live(now + MS(4000));
+            snprintf(s, sizeof s, "--hold 8, power %.2f times: reading, target 82 +- 0.5", G[j]); range(s, G[j] * eff(), 81.4, 82.6);
+            i = sk.n_adj; live(now + MS(2000)); ck("  and it stays: corrections in 2 s more", sk.n_adj - i <= 1, 1); keydown();
+        }
+        sk.hold = 0;
+        spi_flg = 0x250; keyup(0); ndl = 0; live(now + MS(500)); ck("an error flag left by others: cleared, then measured", sk.n_read > 10 && !(*spi_f() & 0x50u), 1); keydown();
+        sk.opt = 0; sk.st[3].bits = 11; sk.st[2].bits = 11; keyup(0); live(now + MS(700)); ck("without --track the measurements are shown too", sk.n_read > 10 && !sk.n_adj, 1); keydown(); sk.st[3].bits = 27; sk.st[2].bits = 43; sk.opt = 1;
         gain = 1; ck("  every scan was handed on to the stock", adc_fwd > 2000 && adc_fwd <= scans, 1);
         sk.st[3].us = 4000; ck("flat part under 5 ms: refused", keyup(0), 2); sk.st[3].us = 27980;
         sk.st[3].bits = 11; ck("auto without the flat part: refused", keyup(0), 2); sk.st[3].bits = 27; sk.st[3].dac = 79; ck("flat part with another value: refused", keyup(0), 2); sk.st[3].dac = 80;
