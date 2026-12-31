@@ -29,8 +29,8 @@ the codeplug editor are their work. This fork corrects faults, checks the signal
 can be measured: see [What this fork changes](#what-this-fork-changes). Thanks to everybody it stands on: see [Credits](#credits-and-thanks).
 
 Kenwouldn't is a private amateur radio project. It is not connected with Kenwood, nor with the projects it builds on, and none of them has
-checked or endorsed it. File names, the folder `0XD74` on the microSD and the hotspot identification keep the name 0xD74, so existing cards
-and programs go on working.
+checked or endorsed it. Only the folder `0XD74` on the microSD keeps the old name, so that existing cards go on
+working.
 
 ## Contents
 
@@ -697,13 +697,13 @@ Your own DV/FM key-ups and terminal mode (transmitter off) were re-checked as un
 ```bash
 # band A in DV on the hotspot's input; MY/RPT1/RPT2 from a Pi-Star's config (read over ssh, never printed)
 .venv/bin/python tools/mmdvm_test.py --hot --play voice.bin --mmdvm-order --pistar pi-star@pi-star.local \
-    --msg "0xD74 hotspot test" --listen 20 --save echo.bin
+    --msg "Hotspot test" --listen 20 --save echo.bin
 ```
 
 ### Codeplug editor
 
 Kenwood's MCP-D74 and other programs see a P25 or DMR channel as just "DV" with an odd UR call. Kenwouldn't has its own
-editor: one file, **`0xd74-editor.html`**, in [editor/web/](editor/web/). (The one attached to 0xD74's releases is the original, without this
+editor: one file, **`kenwouldnt-editor.html`**, in [editor/web/](editor/web/). (The one attached to 0xD74's releases is the original, without this
 fork's corrections.) Download it and open it with a double click in **Chrome or Edge** on a desktop computer
 (Windows, macOS, Linux). Nothing else is needed: no Python, no server, and an internet connection only to download the
 talkgroup and callsign lists. It reaches the radio
@@ -849,7 +849,7 @@ python3 build.py
 ```
 
 It fetches the compilers once (Arm's, and TI's after you accept TI's licence) and the codec xombe, each from its own project,
-and builds both images. At the end it says whether they are identical to the released V2.15; those of this fork never are. On a Mac with an Apple chip
+and builds both images. At the end it says whether they are identical to 0xD74 V2.15; those of this fork never are. On a Mac with an Apple chip
 the compilers run in emulation, which takes much longer.
 
 4. Connect the radio, turn it on normally, and install:
@@ -870,7 +870,7 @@ tells you when to press what, and installs both parts. It takes about 3 minutes.
 - 0xD74's tests: a TH-D74E (and a TH-D74A for the OpenD74 base) from macOS, Linux and Windows (`py build.py`, `py install.py`). This fork:
   one TH-D74 from Linux. `--stock` on a real radio is untested.
 
-The installer puts the result of your build (`build/0xd74.patch`) into the stock firmware from your copy of the updater.
+The installer puts the result of your build (`build/kenwouldnt.patch`) into the stock firmware from your copy of the updater.
 
 ## Build
 
@@ -904,8 +904,8 @@ make dsp TI_CGT=/path/to/ti-cgt-c6000_8.5.0.LTS    # docker on this machine (on 
 make dsp DSP_HOST=user@x86-linux-host             # or on an x86-64 Linux machine with docker, over ssh (fast)
 ```
 
-For `DSP_HOST`, copy the tools there once to `~/0xd74/ti` (the folder holding `bin/cl6x`); `src/` is synced to
-`~/0xd74/src` on each build and the result copied back (`src/dsp/Makefile`).
+For `DSP_HOST`, copy the tools there once to `~/kenwouldnt/ti` (the folder holding `bin/cl6x`); `src/` is synced to
+`~/kenwouldnt/src` on each build and the result copied back (`src/dsp/Makefile`).
 
 After each link `tools/l1p_check.py` (run by `make dsp`) lists every vocoder function that shares L1 program-cache lines with a function
 it calls. The C674x's L1P is direct-mapped: when such a call sits in a loop, every call misses, and the caller runs up
@@ -915,7 +915,7 @@ side by side in `src/dsp/link.cmd` (as the ones there), or inline the callee.
 Then build both images:
 
 ```sh
-make TI_CGT=…   # -> build/0xd74_dsp.bin (DSP, segment DATA_00E0) + build/0xd74_fw.bin (ARM, FIRMWARE)
+make TI_CGT=…   # -> build/kenwouldnt_dsp.bin (DSP, segment DATA_00E0) + build/kenwouldnt_fw.bin (ARM, FIRMWARE)
 ```
 
 `make CRASHLOG=1 …` builds the crash-log variant: the DSP keeps a record of its last events (and the ARM its last
@@ -943,8 +943,8 @@ Kenwouldn't is **two firmware images, and you must flash both**:
 
 | Image | Built as | Radio flash segment | What it contains |
 |---|---|---|---|
-| **DSP** | `build/0xd74_dsp.bin` | `DATA_00E0` | demodulators, modulators and vocoders: DMR, YSF, NXDN, M17, P25, POCSAG |
-| **ARM** | `build/0xd74_fw.bin` | `FIRMWARE` | the user interface: caller ID, UR targets, receive modes, menus, SD services, logo, version |
+| **DSP** | `build/kenwouldnt_dsp.bin` | `DATA_00E0` | demodulators, modulators and vocoders: DMR, YSF, NXDN, M17, P25, POCSAG |
+| **ARM** | `build/kenwouldnt_fw.bin` | `FIRMWARE` | the user interface: caller ID, UR targets, receive modes, menus, SD services, logo, version |
 
 The two work as a pair. With only the DSP flashed, the radio has no way to choose a mode or show a call. With only
 the ARM flashed, there is nothing to decode or transmit the digital modes. Each image needs its own trip into

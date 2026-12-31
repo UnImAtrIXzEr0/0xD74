@@ -53,7 +53,7 @@ static const char log_head[] = "time,mode,freq_mhz,src_id,callsign,name,dst_type
 static const char pg_path[] = "/KENWOOD/TH-D74/0XD74/PAGES.CSV";
 static const char pg_head[] = "time,band,freq_mhz,bit_rate,ric,function,type,errors,text\r\n";
 static const char cr_path[] = "/KENWOOD/TH-D74/0XD74/CRASH.LOG";
-static const char cr_head[] = "0xD74 crash log: the DSP's record of the run before each boot (make CRASHLOG=1)\r\n";
+static const char cr_head[] = "Kenwouldn't crash log: the DSP's record of the run before each boot (make CRASHLOG=1)\r\n";
 
 static const char rb_path[] = "/KENWOOD/TH-D74/0XD74/RUBRICS.TXT";
 

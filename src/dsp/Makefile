@@ -1,4 +1,4 @@
-# TH-D74 DSP patch (0xD74), built with TI's C6000 code generation tools only (build.sh, link.cmd, entry.asm).
+# TH-D74 DSP patch (Kenwouldn't), built with TI's C6000 code generation tools only (build.sh, link.cmd, entry.asm).
 #   make image TI_CGT=<c6000 code generation tools dir> IMAGE=... EXTRA=<-D flags> TXCALLP=<--callp ...>
 #       -> $(IMAGE): stock DATA_00E0 + patch + the CALLP redirects
 #   TI_CGT: TI's C6000 code generation tools (v8.5.0.LTS, build.sh checks it). Its tools are Linux binaries: they run in
@@ -17,7 +17,7 @@ ELF     := build/d74_hook.elf
 # on an arm64 Mac). The code generation tools must be there in DSP_HOST_DIR/ti (copy TI_CGT there once); src/ is
 # synced to DSP_HOST_DIR/src and build/ copied back.
 DSP_HOST     ?=
-DSP_HOST_DIR ?= 0xd74
+DSP_HOST_DIR ?= kenwouldnt
 
 .DEFAULT_GOAL := image
 ifeq ($(DSP_HOST),)

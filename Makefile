@@ -1,18 +1,19 @@
-# 0xD74: build both firmware images from your own stock V1.11 segments (see README, "Build").
+# Kenwouldn't: build both firmware images from your own stock V1.11 segments (see README, "Build").
 #
-#   make            -> build/0xd74_dsp.bin (DATA_00E0, DSP) + build/0xd74_fw.bin (FIRMWARE, ARM)
+#   make            -> build/kenwouldnt_dsp.bin (DATA_00E0, DSP) + build/kenwouldnt_fw.bin (FIRMWARE, ARM)
 #   make dsp | arm  -> one of them (CRASHLOG=1: crash-log build, see below)
-#   make patch     -> build/0xd74.patch from those two images (what install.py uses; no Kenwood code inside). Not published:
+#   make patch     -> build/kenwouldnt.patch from those two images (what install.py uses; no Kenwood code inside). Not published:
 #                     it holds the compiled codecs. build.py makes it too, in docker
+#   make package   -> build/Kenwouldnt-<version>.zip: the committed source and that patch, ready for install.py. Not published either
 #   make flash-dsp PORT=/dev/cu.usbmodemXXXX   (radio in programming mode: PTT + 1 at power-on)
 #   make flash-arm PORT=/dev/cu.usbmodemXXXX
 #
 # These are the settings the release was tested with on the air. The DSP is always built clean
 # (stale objects have produced boot loops).
 PY        ?= .venv/bin/python
-DSP_IMAGE ?= build/0xd74_dsp.bin
-FW_IMAGE  ?= build/0xd74_fw.bin
-PATCH     ?= build/0xd74.patch
+DSP_IMAGE ?= build/kenwouldnt_dsp.bin
+FW_IMAGE  ?= build/kenwouldnt_fw.bin
+PATCH     ?= build/kenwouldnt.patch
 LOGO      ?= --image boot_logo.png
 
 # DV-mode 4FSK modulator gain/DC/high-pass per band, DMR wake-up/header/slot settings, test default target.
@@ -79,8 +80,12 @@ flash-arm:
 patch:
 	$(PY) tools/od74patch.py make re/v111 $(FW_IMAGE) $(DSP_IMAGE) $(PATCH)
 
+# the version is the patch's own; a build of other source code than the committed one is refused
+package:
+	$(PY) tools/package.py $(PATCH)
+
 clean:
 	$(MAKE) -C src/dsp clean
 	$(MAKE) -C src/arm clean
 
-.PHONY: all dsp arm flash-dsp flash-arm patch clean
+.PHONY: all dsp arm flash-dsp flash-arm patch package clean

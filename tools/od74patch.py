@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""0xD74 patch files: our changes to Kenwood's V1.11 firmware, without Kenwood's code.
+"""Kenwouldn't patch files: our changes to Kenwood's V1.11 firmware, without Kenwood's code.
 
   od74patch.py make <stock dir> <built ARM image> <built DSP image> <out.patch>     (developers: make patch)
 

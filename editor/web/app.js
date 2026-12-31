@@ -1,9 +1,9 @@
-// The 0xD74 codeplug editor's page: the former Python editor's page script, with its server replaced by editor.js.
+// The Kenwouldn't codeplug editor's page: the former Python editor's page script, with its server replaced by editor.js.
 import { State } from './editor.js';
 import { NXDN_URL, USERS_URL, copyToCard, fetchTgs, idsDb } from './databases.js';
 
 const NOSERIAL = 'This browser cannot reach the radio over USB. Use Chrome or Edge on a desktop computer, with this page opened ' +
-  'over https, from localhost, or as the file 0xd74-editor.html. You can still open, edit and save codeplug files here.';
+  'over https, from localhost, or as the file kenwouldnt-editor.html. You can still open, edit and save codeplug files here.';
 function download(name, data, type) {
   const url = URL.createObjectURL(new Blob([data], { type }));
   const a = document.createElement('a');
@@ -15,7 +15,7 @@ function download(name, data, type) {
 const KEEP = 10;
 function db() {
   return new Promise((ok, no) => {
-    const r = indexedDB.open('0xd74-editor', 1);
+    const r = indexedDB.open('0xd74-editor', 1);          // the old name on purpose: the backups kept by earlier versions are in it
     r.onupgradeneeded = () => r.result.createObjectStore('backups', { keyPath: 'name' });
     r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
   });

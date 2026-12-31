@@ -1,4 +1,4 @@
-// Writes editor/web/0xd74-editor.html: the editor in one file that also works when opened from disk (file://), where
+// Writes editor/web/kenwouldnt-editor.html: the editor in one file that also works when opened from disk (file://), where
 // browsers refuse to load the separate modules. The modules are wrapped in functions in import order; nothing else
 // changes. The page's CSP allows only this one inline script, by its hash.
 //
@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const OUT = join(HERE, '0xd74-editor.html');
+const OUT = join(HERE, 'kenwouldnt-editor.html');
 const ORDER = ['menu', 'codeplug', 'radio', 'transfer', 'editor', 'databases', 'app'];       // each after the modules it imports
 
 function wrap(name, src, names) {

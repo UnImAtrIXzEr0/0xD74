@@ -14,8 +14,12 @@ see [README](README.md#what-has-been-tested).
 - **`tools/thd74dbg.py shot --read`:** a copy of the radio's screen from a normal build, by reading only. Not tried on a radio yet.
 
 ### Changed
-- **New name: Kenwouldn't** in the installer, the build script, the codeplug editor and the README. File names, the folder
-  `/KENWOOD/TH-D74/0XD74/` on the microSD and the hotspot identification stay as they were.
+- **New name: Kenwouldn't** in the installer, the build script, the codeplug editor and the README. The folder
+  `/KENWOOD/TH-D74/0XD74/` on the microSD stays as it was, so that existing cards go on working.
+- **File names:** the build makes `kenwouldnt.patch`, `kenwouldnt_dsp.bin` and `kenwouldnt_fw.bin` instead of `0xd74…`, the codeplug
+  editor is `kenwouldnt-editor.html`, and `make package` packs `Kenwouldnt-<version>.zip`. The installer still updates radios with any
+  0xD74 or OpenD74 version, and the editor still finds its earlier backups if it is opened in the same browser and way as before.
+- **Hotspot and terminal mode:** the radio reports itself to the host program as `Kenwouldnt TH-D74 MMDVM terminal`.
 - **Power-on logo:** *Kenwouldn't. So we did.*, dark on cream, in place of the `0xD74` lettering.
 - **Codeplug editor:** new colours, heading and icon to match. Warnings are now red, confirmations green.
 - **README:** what this fork changed, what was tested by whom, credits, new pictures of the editor, and generated illustrations of the

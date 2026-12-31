@@ -26,7 +26,7 @@ thd74/
 
 # ---- build outputs (patched DSP images contain Kenwood code; rebuild with make)
 build/
-/firmware/0xd74.patch
+/firmware/*.patch
 *.o
 *.elf
 src/test/dmr_test

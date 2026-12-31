@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Host-side test of 0xD74's MMDVM modem (src/arm/mmdvm.c) over the radio's USB serial port.
+"""Host-side test of Kenwouldn't's MMDVM modem (src/arm/mmdvm.c) over the radio's USB serial port.
 
   mmdvm_test.py [--port P]
 

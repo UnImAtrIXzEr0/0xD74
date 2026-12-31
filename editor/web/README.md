@@ -22,7 +22,7 @@ BrandMeister is the page's only connection to the internet (the page's CSP allow
 
 ## Where to open it
 
-- **As one file:** `0xd74-editor.html` holds the whole editor. Download it and open it with a double click in Chrome or
+- **As one file:** `kenwouldnt-editor.html` holds the whole editor. Download it and open it with a double click in Chrome or
   Edge; nothing else is needed. (`index.html` does not work opened as a file: browsers do not load its modules from
   `file://`.)
 
@@ -45,7 +45,7 @@ BrandMeister is the page's only connection to the internet (the page's CSP allow
 | `transfer.js` | the order of a write, so that it may break off anywhere; keeping edits over a new read; restoring a backup |
 | `databases.js` | the name files for the SD card: the lists, the file format, copying (as `tools/dmrdb.py`) |
 | `menu.js` | made from `../menu.json` by `make_menu_js.py`: run it after changing that file |
-| `0xd74-editor.html` | the whole editor in one file, made by `make_single.mjs` (`node editor/web/make_single.mjs`): run it after changing any of the above |
+| `kenwouldnt-editor.html` | the whole editor in one file, made by `make_single.mjs` (`node editor/web/make_single.mjs`): run it after changing any of the above |
 
 ## Tests
 
