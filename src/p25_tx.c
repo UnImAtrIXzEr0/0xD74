@@ -127,7 +127,9 @@ static void build_du(p25_tx_t *t, int duid)
     if (duid == DU_HDU) {
         uint8_t b[15] = { 0 }, w[36];
         b[10] = 0x80;                                    /* ALGID: clear; MI, MFID, KID 0 */
-        b[13] = (uint8_t)(t->dst >> 8); b[14] = (uint8_t)t->dst;
+        /* TGID. A unit-to-unit call has none: $0000, "no-one, used when implementing an individual call" (TIA-102.BAAC,
+           reserved values); the unit ID's lower half was sent here, the talk group of somebody else */
+        if (!t->unit) { b[13] = (uint8_t)(t->dst >> 8); b[14] = (uint8_t)t->dst; }
         to_hex(b, 20, w);
         rs_encode(w, 20, 16);
         for (i = 0; i < 36; i++) put(t->D, 112 + 18 * i, golay24(w[i]) & 0x3FFFF, 18);
