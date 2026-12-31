@@ -786,7 +786,7 @@ static void call_change(void) { lh_end(); ds_end(); }
 
 /* current DMR call (for the SD lookup answer, which arrives later from the Fs task) */
 static uint32_t dmr_src, dmr_dst;
-static int dmr_pc, dmr_p25, dmr_ts;
+static int dmr_pc, dmr_p25, dmr_ts, dmr_enc;     /* dmr_enc: the call is encrypted: shown, the DSP does not play it */
 static uint32_t dmr_nac;                        /* P25 call: NAC + 1 (p25_nac_rx is consumed by ur_update) */              /* dmr_ts: timeslot 1 / 2, 0 = unknown (and P25) */                     /* dmr_p25: the current call is P25 (same IDs, "P25 " prefix) */
 static void dmr_ds(int band, const char *call, const char *name)
 {
@@ -821,6 +821,7 @@ static void dmr_ds(int band, const char *call, const char *name)
     /* message line (20 chars): "Alex (Worldwide)"; the talkgroup's name is cut, never the person's, and is left out
        when fewer than 4 of its chars fit; without a name in DMR.DB the talkgroup's name alone */
     p = msg;
+    if (dmr_enc) p = put_s(p, "ENC ");
     if (ts) { *p++ = 'T'; *p++ = 'S'; *p++ = (char)('0' + ts); if ((name && name[0]) || (tg && tg[0])) *p++ = ' '; }
     if (name && name[0]) for (q = name; *q && p < msg + 20; ) *p++ = *q++;
     if (tg && tg[0]) {
@@ -844,7 +845,7 @@ static void dmr_ds(int band, const char *call, const char *name)
         b[0] = 0;
         if (!dmr_p25) *put_dec(put_s(put_dec(put_s(b, "TS"), (uint32_t)(dmr_ts ? dmr_ts : 2)), " CC"), RXCFG[3] >> (8 * (band & 1)) & 15u) = 0;
         else if (dmr_nac) *put_s(b, nac) = 0;
-        ds_lines(l1, b, name);
+        ds_lines(l1, b, dmr_enc ? "Encrypted" : name);
     }
     ds_call(band, my, dmr_p25 ? "P25 " : "DMR ", ur, 0, msg);
 }
@@ -855,7 +856,7 @@ static void dmr_msg(const volatile uint8_t *d)
     const char *call = 0, *name = 0;
     dmr_src = ((uint32_t)d[0] << 16) | ((uint32_t)d[1] << 8) | d[2];
     dmr_dst = ((uint32_t)d[3] << 16) | ((uint32_t)d[4] << 8) | d[5];
-    dmr_pc = (d[6] & 0x3F) == 3; dmr_p25 = 0; dmr_ts = d[11] <= 2 ? d[11] : 0;
+    dmr_pc = (d[6] & 0x3F) == 3; dmr_p25 = 0; dmr_ts = d[11] <= 2 ? d[11] : 0; dmr_enc = d[6] >> 7;
     if (lh.live && (lh.ysf || lh.src != dmr_src || lh.dst != dmr_dst)) call_change();   /* new call without an end */
     if (!lh.live) lh_start(0, d[7] & 1, dmr_src, dmr_dst, dmr_pc, 0);
     sd_dmr_lookup(dmr_src, &call, &name);         /* cached: names now; else asks the Fs task (ui_dmr_name later) */
@@ -872,7 +873,7 @@ static void p25_msg(const volatile uint8_t *d)
     const char *call = 0, *name = 0;
     dmr_src = ((uint32_t)d[0] << 16) | ((uint32_t)d[1] << 8) | d[2];
     dmr_dst = ((uint32_t)d[3] << 16) | ((uint32_t)d[4] << 8) | d[5];
-    dmr_pc = (d[6] & 0x3F) == 3; dmr_p25 = 1; dmr_ts = 0;
+    dmr_pc = (d[6] & 0x3F) == 3; dmr_p25 = 1; dmr_ts = 0; dmr_enc = d[6] >> 7;
     p25_nac_rx = 1u + ((((uint32_t)d[8] << 8) | d[9]) & 0xFFFu); p25_nac_band = d[7] & 1u; dmr_nac = p25_nac_rx;
     if (lh.live && (lh.ysf != 4 || lh.src != dmr_src || lh.dst != dmr_dst)) call_change();
     if (!lh.live) lh_start(4, d[7] & 1, dmr_src, dmr_dst, dmr_pc, 0);

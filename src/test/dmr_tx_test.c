@@ -206,7 +206,9 @@ int main(int argc, char **argv)
         int nblk;
         memset(lc2, 0, sizeof lc2);
         setup(&ta, 1); ta.dup = 1; ta.n_wake = 0; ta.n_hdr = 0; ta.dst = 91; ta.src = 1111111;
+        if (getenv("DMR2_SVCA")) ta.svc = (int)strtol(getenv("DMR2_SVCA"), 0, 0);   /* slot A's service options (0x40: encrypted, hook_sim must not play it) */
         setup(&tb, 1); tb.dup = 1; tb.n_wake = 0; tb.n_hdr = 0; tb.flco = 3; tb.dst = 2222222; tb.src = 9990; tb.svc = 0x04;
+        if (getenv("DMR2_SVCB")) tb.svc = (int)strtol(getenv("DMR2_SVCB"), 0, 0);
         FILE *wf = getenv("DMR2_WAV") ? fopen(getenv("DMR2_WAV"), "wb") : NULL;
         static int16_t wav2[48000 * 4];
         long nw = 0;
@@ -226,7 +228,7 @@ int main(int argc, char **argv)
         }
         printf("two slots, late entry: embedded LCs slot A (TG 91) %d, slot B (PC from 9990, OVCM) %d, other %d; "
                "service options A 0x%02x B 0x%02x\n", lc2[0], lc2[1], lc2[2], so2[0], so2[1]);
-        if (lc2[0] < 5 || lc2[1] < 5 || lc2[2] || so2[0] != 0 || so2[1] != 0x04) bad++;
+        if (lc2[0] < 5 || lc2[1] < 5 || lc2[2] || so2[0] != (getenv("DMR2_SVCA") ? (int)strtol(getenv("DMR2_SVCA"), 0, 0) : 0) || so2[1] != (getenv("DMR2_SVCB") ? (int)strtol(getenv("DMR2_SVCB"), 0, 0) : 0x04)) bad++;
         if (wf) { fclose(wf); wav_write(getenv("DMR2_WAV"), wav2, nw); }
     }
 

@@ -1192,6 +1192,14 @@ COLD static int tg_pass(int band, uint32_t t)        /* 1: a burst at t may play
     return lc_wanted(band, r->flco, r->dst, r->src, r->so);
 }
 
+/* the slot's call is encrypted: its LC says so (service options bit 6, Privacy; ETSI TS 102 361-2, 7.2.1). What we would
+   play is noise: shown (on_lc), not played. Without an LC yet (late entry), up to 720 ms of it are heard */
+COLD static int slot_enc(int band, uint32_t t)
+{
+    slot_lc_t *r = slot_lc_find(band, t);
+    return r && (r->so & 0x40);
+}
+
 static uint32_t vc_blk[2][3] DDRBSS;            /* last voice burst per band and slot (0 = not known), filtered or not: ch_state */
 COLD static void on_event(void *ctx, int kind, uint32_t t, float a, float g, float err)
 {
@@ -1222,7 +1230,8 @@ COLD static void on_lc(void *ctx, int dt, int flco, int fid, uint32_t dst, uint3
     if (src != ann_src || dst != ann_dst || (blocks - ann_last_block) > ANN_NEW_CALL_GAP) {
         ann_payload[0] = (uint8_t)(src >> 16); ann_payload[1] = (uint8_t)(src >> 8); ann_payload[2] = (uint8_t)src;
         ann_payload[3] = (uint8_t)(dst >> 16); ann_payload[4] = (uint8_t)(dst >> 8); ann_payload[5] = (uint8_t)dst;
-        ann_payload[6] = (uint8_t)(flco & 0x3F); ann_payload[7] = (uint8_t)band;
+        ann_payload[6] = (uint8_t)((flco & 0x3F) | (rxs[band & 1]->lc_so & 0x40 ? 0x80 : 0));   /* bit 7: encrypted */
+        ann_payload[7] = (uint8_t)band;
         ann_payload[8] = (uint8_t)fid; ann_payload[9] = (uint8_t)dt; ann_payload[10] = 0;
         ann_payload[11] = (uint8_t)ts_of(band, rxs[band & 1]->lc_ts);   /* timeslot, 0 = unknown */
         ann_src = src; ann_dst = dst;
@@ -1386,7 +1395,7 @@ COLD static void on_voice(void *ctx, char fr[4][24], int burst, int frame)
     (void)burst;
     if (frame == 0) {                         /* the burst's slot and call, from its event (terminal mode: none) */
         vb_tm[band] = vb_new[band];
-        vb_drop[band] = vb_new[band] && (slot_other(band, vb_t[band]) || !tg_pass(band, vb_t[band]));
+        vb_drop[band] = vb_new[band] && (slot_other(band, vb_t[band]) || !tg_pass(band, vb_t[band]) || slot_enc(band, vb_t[band]));
         vb_new[band] = 0;
     }
     if (vb_drop[band]) { RX_TAP(band, frame, 0, fr); return; }
