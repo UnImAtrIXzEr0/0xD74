@@ -104,7 +104,7 @@ int main(int argc, char **argv)
     static const uint16_t ty[][2] = {
         { 0x0005, 0 }, { 0x0025, 0 }, { 0x0785, 0 },                    /* voice; position in META; CAN 15 */
         { 0xC005, 0 }, { 0x1005, 0 }, { 0x2E05, 0 }, { 0xF785, 0 },     /* voice with random upper bits (M17Gateway) */
-        { 0x0000, 0 }, { 0x0004, 0 }, { 0x0001, 0 },                    /* contradictory in a stream: play */
+        { 0x0000, 1 }, { 0x0004, 1 }, { 0x0001, 1 }, { 0xC001, 1 },     /* a packet's LSF, a reserved data type: not voice (2.2.0) */
         { 0x0003, 1 }, { 0x0007, 1 }, { 0xC003, 1 }, { 0x000D, 2 }, { 0x0015, 2 }, { 0x001D, 2 }, { 0xC00D, 2 },
         { 0x2000, 0 }, { 0x2010, 0 }, { 0x2035, 0 }, { 0x2107, 0 }, { 0x200D, 0 },     /* spec 3: voice, META, CAN, signed */
         { 0x1000, 1 }, { 0x3000, 1 }, { 0x2200, 2 }, { 0x28F0, 2 }, { 0x2C03, 2 } };

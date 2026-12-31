@@ -20,25 +20,33 @@
 #define M17_SYNC_STR   0xFF5Du    /* = LSF with every symbol negated */
 #define M17_SYNC_EOT   0x555Du
 
-#define M17_TYPE_VOICE_3200 0x0005u   /* stream, voice (Codec2 3200), no encryption, CAN 0 */
+#define M17_TYPE_VOICE_3200 0x0005u   /* stream, voice (Codec2 3200), no encryption, CAN 0 (CAN: bits 7-10) */
 #define M17_TYPE_GNSS       0x0020u   /* META holds a GNSS record (bits 5-6 = 1) */
 
-/* What a stream's TYPE says about its voice frames: 0 = play them, 1 = data (or 1600 bit/s voice + data), 2 = encrypted.
-   Two layouts are in use. Up to spec 2: bit 0 stream, 1-2 data type (2 = voice), 3-4 encryption, 7-10 CAN, the rest to be
-   ignored. Spec 3 (draft): bits 12-15 payload (2 = voice, 1 data, 3 voice + data; 0 = the older layout), 9-11 encryption,
-   0-3 CAN. Gateways send TYPEs with random upper bits (C005 seen) or overwrite them, so one layout that reads as plain
-   voice is enough to play, and only a clear statement mutes: a TYPE that contradicts itself (a stream marked as a packet,
-   a reserved data type) plays. */
-static inline int m17_type_v3(unsigned t) { return t >> 12 >= 1 && t >> 12 <= 3 && (t & 0x1Fu) != 5u; }
+/* What an LSF's TYPE says about the frames after it: 0 = voice to play, 1 = not voice (data, a packet, voice + data at
+   1600 bit/s, a reserved value), 2 = encrypted. M17 specification 2.2.0, LSF TYPE: "A receiver shall not play a stream as
+   voice unless its Data Type is Voice or Voice+Data and the receiver supports the stream's Encryption Type"; reserved bits
+   (12-15) are ignored.
+   Two layouts are on the air. Specification 2: bit 0 stream, 1-2 data type (2 = voice), 3-4 encryption, 5-6 its subtype
+   (META type), 7-10 CAN, 11 signed. Specification 3 (draft of 16.11.2025): bits 12-15 payload (1 data, 2 voice, 15 packet;
+   0 = the older layout), 9-11 encryption, 8 signed, 4-7 META type, 0-3 CAN. So a TYPE whose bits 12-15 hold one of the
+   three values that draft defines is read its way, any other one as specification 2 says. Gateways were seen to send
+   plain voice with those bits set at random (C005), so what reads as plain voice in the older layout is that. */
+static inline int m17_type_v3(unsigned t) { unsigned p = t >> 12; return (p == 1u || p == 2u || p == 15u) && (t & 0x1Fu) != 5u; }
 static inline int m17_type_mute(unsigned t)
 {
-    if ((t & 0x1Fu) == 5u) return 0;
-    if (m17_type_v3(t)) return t >> 9 & 7u ? 2 : t >> 12 != 2;
-    if (!(t & 1u)) return 0;
-    return t >> 3 & 3u ? 2 : (int)(t >> 1 & 1u);
+    if (m17_type_v3(t)) return t >> 9 & 7u ? 2 : t >> 12 != 2u;
+    if (!(t & 1u)) return 1;                                      /* a packet's LSF: no stream */
+    if (t >> 3 & 3u) return 2;
+    return (t >> 1 & 3u) != 2u;
 }
-/* META holds Extended Callsign Data (spec 2, bits 5-6 = 2 without encryption): the station a repeater or gateway relays */
-static inline int m17_type_ecd(unsigned t) { return !m17_type_v3(t) && (t & 0x78u) == 0x40u; }
+/* the LSF starts a packet (Packet Mode), not a stream */
+static inline int m17_type_packet(unsigned t) { return m17_type_v3(t) ? t >> 12 == 15u : !(t & 1u); }
+/* META holds Extended Callsign Data (no encryption, META type 2): the station a repeater or gateway relays */
+static inline int m17_type_ecd(unsigned t)
+{
+    return m17_type_v3(t) ? (t & 0x0EF0u) == 0x0020u : (t & 0x78u) == 0x40u;
+}
 static inline unsigned m17_type_can(unsigned t) { return m17_type_v3(t) ? t & 15u : t >> 7 & 15u; }
 
 typedef struct {                  /* link setup data, as on air (big-endian fields) */
