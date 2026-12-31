@@ -22,9 +22,10 @@
 #define FLY_C2      0.45f                    /* a flywheel frame gives way to a real sync on the grid */
 #define AVG_MAX     12                       /* frames in the level average */
 /* a stream frame is noise when the Viterbi decoder had to go against its soft bits by more than this (sum over the
-   bits it flipped, 2 K5_ERASE for one that was certain). PC simulation: noise 230 to 390, mean 300; frames received
-   right 95 % below 104 at 5 dB C/N in 12.5 kHz, 95 % below 154 at 4 dB */
-#define M17_METRIC_MAX 150
+   bits it flipped, 2 K5_ERASE for one that was certain). PC simulation, FM channel, C/N in 12.5 kHz: frames received
+   right are below 128 in 99 % at 5 dB and below 190 at 4 dB; the noise of a fade is above 170 in 99 %, its middle at
+   340. At 150 a tenth of the right frames at 4 dB were dropped, at 190 the noise in a fade is played too often */
+#define M17_METRIC_MAX 170
 /* nor is it one when its soft bits are doubtful as a whole (a carrier without modulation, another station's preamble at
    the old levels, the silence between two: 777 and up; frames received right at 4 dB: up to 725). 168: the 24 punctured
    bits */
@@ -36,6 +37,17 @@
 #define M17_METRIC_END 80                    /* the end flag of a doubtful frame ends nothing (the time limit does) */
 #define SYNC_THR    0.90f                    /* 8-symbol pattern: frames are validated by CRC / Golay anyway */
 #define PRE_MIN     0.85f                    /* >= 7 of 8 preamble symbols */
+
+/* The frame clock of a call. A sync word's own timing is good to a sample or two at 5 dB C/N, and a frame read that far
+   off is lost (PC: with the timing known 99.0 % of the frames at 5 dB, with each sync word's own 97.7 %). The frames of
+   a call follow each other every 40 ms of the sender's clock, so their sync words are measurements of one line: where
+   the next is due (m->expect + m->tfr) and how far the sender's clock runs off ours (m->trate, samples per frame; the
+   specification allows +-100 ppm on each side, 0.4 samples). TRK_A and TRK_B: the share of a sync word's deviation that
+   goes into the place and into the rate; the first ones count as an average. A deviation beyond TRK_CLIP is noise's. */
+#define TRK_A    0.25f
+#define TRK_B    0.03f
+#define TRK_CLIP 3.0f
+static int near_int(float p) { return (int)(p + (p >= 0 ? 0.5f : -0.5f)); }
 
 static signed char lsf_sym[M17_SYNC_SYMS], pkt_sym[M17_SYNC_SYMS];
 #define PKT_FIT     0.80f                    /* a packet frame's sync word is there: the fit's share of the variance */
@@ -97,6 +109,21 @@ M17_COLD static int start_frame(m17_rx_t *m, uint32_t t)
     if (g == 0.0f) return 0;
     m->ts = t + (uint32_t)best_d; m->g = g; m->c = c;
     m->pre = pre_score(m, m->ts, g, c);
+    if (m->fly_ok && m->in_call && !m->pkt) {
+        float err = (float)(int32_t)(m->ts - m->expect) - m->tfr;
+        if (!m->tn || m->bad_run >= 2) { m->tfr = 0; m->tn = 1; }      /* two frames unread: perhaps not where we think */
+        else if (err > -(float)GRID_ON && err < (float)GRID_ON) {
+            float a = 1.0f / (float)(m->tn + 1), p;
+            int ip;
+            if (a < TRK_A) a = TRK_A;
+            if (err > TRK_CLIP) err = TRK_CLIP; else if (err < -TRK_CLIP) err = -TRK_CLIP;
+            p = m->tfr + a * err;
+            if (m->tn >= 3) m->trate += TRK_B * err;
+            ip = near_int(p);
+            m->ts = m->expect + (uint32_t)ip; m->tfr = p - (float)ip;
+            if (m->tn < 100) m->tn++;
+        }
+    } else { m->tfr = 0; m->trate = 0; m->tn = 1; }                    /* no call, or a packet (pkt_frame): this one's own */
     m->nsym = 0; m->active = 1; m->real = 1; m->apk = 0;
     return 1;
 }
@@ -162,7 +189,15 @@ M17_COLD void m17_rx_block(m17_rx_t *m)
             /* a stream sync word of the call, where its frames are due: received, whatever its payload turns out to be */
             if (m->real && m->on_grid && m->in_call && m->pol && (m->pkt || (m->g > 0) != (m->pol > 0))) m->last_rx_t = fe->t;
             /* in a call the next one follows, whatever this one turns out to be: its result may come after the next sync */
-            if (m->in_call && m->on_grid) { m->expect += FRAME_SAMPLES; m->fly_ok = 1; }
+            if (m->in_call && m->on_grid) {
+                if (m->pkt) m->expect += FRAME_SAMPLES;
+                else {                               /* a frame of the sender's clock after this one */
+                    float p = m->tfr + m->trate;
+                    int ip = near_int(p);
+                    m->expect = m->ts + FRAME_SAMPLES + (uint32_t)ip; m->tfr = p - (float)ip;
+                }
+                m->fly_ok = 1;
+            }
         }
     } else if (!m->ready && m->fly_ok && (int32_t)(fe->t - (m->expect + 12)) >= 0) {
         /* no sync where a frame is due: it is there all the same, with the levels of the frames before */
@@ -177,10 +212,14 @@ M17_COLD void m17_rx_block(m17_rx_t *m)
 }
 
 /* ---------------- decode ---------------- */
+/* The two bits of a symbol (levels -3 -1 +1 +3) as the decoder's soft values. Each bit turns over where two levels
+   meet, the first at 0, the second at +-2, and the levels to either side are 2 apart in both cases: the same slope for
+   both, certain one level's worth away. (The first bit had half the slope: it counted half as much as the second for
+   the same noise. PC, FM channel with noise, 5 dB C/N: 97.7 instead of 96.6 % of the frames without the limits below.) */
 static void sym_soft(float v, uint8_t *hi, uint8_t *lo)
 {
     float a = v < 0 ? -v : v;
-    float h = (float)K5_ERASE * (1.0f - 0.5f * v);
+    float h = (float)K5_ERASE * (1.0f - v);
     float l = (float)K5_ERASE * (1.0f + (a - 2.0f));
     *hi = (uint8_t)(h <= 0 ? 0 : h >= (float)K5_Q ? K5_Q : (int)(h + 0.5f));
     *lo = (uint8_t)(l <= 0 ? 0 : l >= (float)K5_Q ? K5_Q : (int)(l + 0.5f));
@@ -399,7 +438,12 @@ static void good_frame(m17_rx_t *m)
 {
     uint32_t nx = m->ready_ts + FRAME_SAMPLES;
     m->last_ok_t = m->last_rx_t = m->fe->t;
-    if (!m->fly_ok || (int32_t)(m->expect - nx) < 100) m->expect = nx;      /* else the grid is a frame further already */
+    /* a stream frame of a call on its grid: the frame clock (start_frame) says where the next is due. Else this frame
+       does, unless the grid is a frame further already */
+    if (!(m->kind == 1 && m->fly_ok && (int32_t)(m->expect - nx) > -100) && (!m->fly_ok || (int32_t)(m->expect - nx) < 100)) {
+        m->expect = nx; m->tfr = 0;
+        if (m->kind == 0) { m->trate = 0; m->tn = 1; }
+    }
     m->fly_ok = 1;
     m->ag = m->ug; m->ac = m->uc; m->bad_run = 0; m->fly_run = 0;
     if (m->an < AVG_MAX - 1) m->an++;

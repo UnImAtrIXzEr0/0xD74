@@ -82,6 +82,8 @@ typedef struct {
     uint32_t last_ok_t;          /* (fe->t) the last frame decoded; a frame received, see M17_LOST_SAMPLES */
     uint32_t last_rx_t;
     int      real;               /* the frame being collected began with a sync word, not on the grid alone */
+    float    tfr, trate;         /* the call's frame clock (m17_rx.c TRK_A): the part of a sample behind expect, samples per frame off ours */
+    uint8_t  tn;                 /* sync words in it */
     /* the call's text: blocks as they come in the LSF and with the superframes */
     char     text[M17_TEXT_MAX + 1];
     uint8_t  text_want, text_have, text_done;
