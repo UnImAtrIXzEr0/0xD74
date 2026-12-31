@@ -352,7 +352,7 @@ $('ndlg').ondrop = async e => {                                               //
   });
 };
 $('nsave').onclick = () => { for (const [name, b] of Object.entries(NAMES)) download(name, b, 'application/octet-stream');
-  $('ncops').textContent = 'Saved. Put them into KENWOOD/TH-D74/0XD74 on the card.'; };
+  $('ncops').textContent = 'Saved. Put them into KENWOOD/TH-D74/KENWOULDNT on the card.'; };
 $('ncopy').hidden = !window.showDirectoryPicker;
 $('nmac').hidden = !/Mac/.test(navigator.platform) || !window.showDirectoryPicker;
 const copyNames = pickCard => namesDo('ncops', 'Choose the card …', async () => {

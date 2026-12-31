@@ -25,7 +25,7 @@ DSP_FLAGS := '-DTX_DV_K=1.62f,1.62f,1.62f,1.62f,1.62f,1.62f,1.62f,1.62f' '-DTX_D
 DSP_CALLP := --callp 1180bd8c=d74_txmod --callp 1180bd78=d74_txmod_dv
 
 # CRASHLOG=1: crash-log build. The DSP keeps a record of its last events and the ARM's key-up trail in memory that
-# survives a radio reset; about 20 s after the next boot the ARM appends it to /KENWOOD/TH-D74/0XD74/CRASH.LOG on
+# survives a radio reset; about 20 s after the next boot the ARM appends it to /KENWOOD/TH-D74/KENWOULDNT/CRASH.LOG on
 # the microSD (also over USB status packets: tools/dmr_pkt.py "crash rec", "arm trail"). Otherwise the release.
 ifeq ($(CRASHLOG),1)
 DSP_DBG   += -DDBG_CRASH

@@ -29,8 +29,7 @@ the codeplug editor are their work. This fork corrects faults, checks the signal
 can be measured: see [What this fork changes](#what-this-fork-changes). Thanks to everybody it stands on: see [Credits](#credits-and-thanks).
 
 Kenwouldn't is a private amateur radio project. It is not connected with Kenwood, nor with the projects it builds on, and none of them has
-checked or endorsed it. Only the folder `0XD74` on the microSD keeps the old name, so that existing cards go on
-working.
+checked or endorsed it. Files that 0xD74 kept in the folder `0XD74` on the microSD are still found.
 
 ## Contents
 
@@ -805,7 +804,9 @@ tested by the host tests (`src/test/digi_test.c`), not yet on the air.
 
 ### SD card (optional)
 
-Files live in `/KENWOOD/TH-D74/0XD74/` on the radio's microSD:
+Files live in `/KENWOOD/TH-D74/KENWOULDNT/` on the radio's microSD (from K1.0). What is missing there is read from `0XD74/`, the folder of earlier
+versions. The radio never changes that one, so an earlier version still finds its files; `LASTHEARD.CSV` and `PAGES.CSV` begin anew in the
+new folder. When you copy names with the codeplug editor, it also takes over every file that only the old folder has:
 - `DMR.DB`: DMR ID → callsign/name, from RadioID.net's public list (also for P25);
 - `NXDN.DB`: the same for NXDN IDs;
 - `TGS.DB`: talkgroup names, from BrandMeister. The [codeplug editor](#codeplug-editor) makes all three and copies them to the
@@ -920,14 +921,15 @@ make TI_CGT=…   # -> build/kenwouldnt_dsp.bin (DSP, segment DATA_00E0) + build
 
 `make CRASHLOG=1 …` builds the crash-log variant: the DSP keeps a record of its last events (and the ARM its last
 PTT steps) in memory that survives a reset; about 20 s after the next boot it is appended, with date and time, to
-`/KENWOOD/TH-D74/0XD74/CRASH.LOG` on the microSD. It also has the development CAT commands (below).
+`/KENWOOD/TH-D74/KENWOULDNT/CRASH.LOG` on the microSD. It also has the development CAT commands (below).
 
 The ARM adds its own CAT commands over USB. Every build has two read-only ones: `ZV` (version) and `ZR` (read memory),
 which the codeplug editor and the installer use. `make DEBUG=1 …` and `make CRASHLOG=1 …` add the development
 commands used by `tools/thd74dbg.py`: fast screenshots, memory writes, key presses and SD-card file access
 (`src/arm/catext.c`). The release leaves them out.
 
-The power-on logo defaults to `src/arm/boot_logo.png`. To use your own, give a 240 × 180 image:
+The power-on logo defaults to `src/arm/boot_logo.png`. To use your own, give a 240 × 180 image (more than 256 colors are reduced
+to 256):
 
 ```sh
 make arm LOGO="--image /path/to/logo.png"   # preview: build/logo_full.png
@@ -1012,7 +1014,7 @@ Notes:
 | Two memories suddenly hold the same channel | [F] then [MR] stores the current channel into another memory. Press [MR] alone to recall one. |
 | Hear noise on a digital channel | Another mode is on the frequency. Stock audio is muted only while a digital-only channel hears a signal we do not decode. |
 | Pager messages do not pop up | Menu 995 Pager RIC must match the page's RIC (0 = every page), and 662 Pager RX must not be `Off` (with `Named` only on channels named `PG…` or `POCSAG…`). |
-| Talkgroup or caller names missing | `DMR.DB` / `NXDN.DB` / `TGS.DB` in `/KENWOOD/TH-D74/0XD74/` on the microSD (codeplug editor: **Names for the SD card**). |
+| Talkgroup or caller names missing | `DMR.DB` / `NXDN.DB` / `TGS.DB` in `/KENWOOD/TH-D74/KENWOULDNT/` on the microSD (codeplug editor: **Names for the SD card**). |
 
 ## Repository layout
 

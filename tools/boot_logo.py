@@ -17,11 +17,12 @@ Full-screen mode (what the ARM build uses): src/arm/logo.c retargets the boot ca
 (BL at 0xC006270E) to its own routine, which blits a 240 x 180 RGB565 image linked into the mod code.
 This tool makes that image:
 
-  boot_logo.py --full logo_full.raw --image logo.png     (240x180 recommended; other sizes are shrunk to fit
+  boot_logo.py --full logo_full.bin --image logo.png     (240x180 recommended; other sizes are shrunk to fit
                                                           and centred on --bg, never enlarged)
-  boot_logo.py --full logo_full.raw --text N0CALL        (text centred, same place as the stock logo)
+  boot_logo.py --full logo_full.bin --text N0CALL        (text centred, same place as the stock logo)
 
-The .raw file is 86400 bytes: little-endian RGB565, rows bottom-up (the LCD blit reads the last row first).
+The file is packed (palette and run lengths, format in src/arm/logo.c), rows bottom-up (the LCD blit reads the last row first).
+Up to 256 colours are kept exactly; an image with more, such as a photo, is reduced to 256.
 A preview of what the radio will show is written next to it (logo_full.png, 2x scale).
 """
 import argparse
@@ -44,6 +45,10 @@ def off(a):
 
 def rgb565(r, g, b):
     return (r >> 3) << 11 | (g >> 2) << 5 | b >> 3
+
+
+def rgb565_round(r, g, b):
+    return (r * 31 + 127) // 255 << 11 | (g * 63 + 127) // 255 << 5 | (b * 31 + 127) // 255
 
 
 def from565(p):
@@ -93,12 +98,49 @@ def full_screen(a, fg, bg):
         im.paste(render_text(a.text, fg, bg, a.font, a.face, a.size), (0, Y0))
     else:
         im = render_image(a.image, bg, SW, SH)
-    px = list(im.getdata())
+    im = to_256(im)
+    px = [im.getpixel((x, y)) for y in range(SH) for x in range(SW)]
     out = bytearray()
     for y in range(SH - 1, -1, -1):
         for r, g, b in px[y * SW:(y + 1) * SW]:
-            out += struct.pack('<H', ((r * 31 + 127) // 255) << 11 | ((g * 63 + 127) // 255) << 5
-                               | (b * 31 + 127) // 255)
+            out += struct.pack('<H', rgb565_round(r, g, b))
+    return bytes(out)
+
+
+def to_256(im):
+    """im as the display shows it (RGB565) if that has at most 256 colours, else its best 256."""
+    from PIL import Image
+    raw = im.convert('RGB').tobytes()
+    if len({rgb565_round(*raw[i:i + 3]) for i in range(0, len(raw), 3)}) <= 256:
+        return im
+    print('note: more than 256 colours, reduced to 256')
+    return im.quantize(colors=256, method=Image.MEDIANCUT, dither=Image.FLOYDSTEINBERG).convert('RGB')
+
+
+def pack(raw):
+    """RGB565 pixels -> what src/arm/logo.c unpacks."""
+    px = struct.unpack(f'<{len(raw) // 2}H', raw)
+    pal = sorted(set(px))
+    num = {c: i for i, c in enumerate(pal)}
+    d = bytes(num[p] for p in px)
+    out, lit, i = bytearray(struct.pack(f'<H{len(pal)}H', len(pal), *pal)), bytearray(), 0
+
+    def flush():
+        for k in range(0, len(lit), 128):
+            out.append(len(lit[k:k + 128]) - 1)
+            out.extend(lit[k:k + 128])
+        lit.clear()
+    while i < len(d):
+        n = 1
+        while n < 130 and i + n < len(d) and d[i + n] == d[i]:
+            n += 1
+        if n >= 3:
+            flush()
+            out += bytes((n + 125, d[i]))
+        else:
+            lit += d[i:i + n]
+        i += n
+    flush()
     return bytes(out)
 
 
@@ -136,7 +178,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('inp', nargs='?')
     ap.add_argument('out', nargs='?')
-    ap.add_argument('--full', metavar='RAW', help='write a 240x180 full-screen image for src/arm/logo.c')
+    ap.add_argument('--full', metavar='OUT', help='write a 240x180 full-screen image for src/arm/logo.c')
     g = ap.add_mutually_exclusive_group()
     g.add_argument('--text')
     g.add_argument('--image')
@@ -152,16 +194,17 @@ def main():
 
     if a.full:
         if a.inp or a.show or not (a.text or a.image):
-            ap.error('--full RAW takes --text or --image and no firmware files')
+            ap.error('--full OUT takes --text or --image and no firmware files')
         raw = full_screen(a, fg, bg)
         assert len(raw) == SW * SH * 2
-        open(a.full, 'wb').write(raw)
+        packed = pack(raw)
+        open(a.full, 'wb').write(packed)
         pv = os.path.splitext(a.full)[0] + '.png'
         full_preview(raw, pv)
-        print(f'logo: full screen {SW}x{SH} from {"text " + repr(a.text) if a.text else a.image}; {a.full}; preview {pv}')
+        print(f'logo: full screen {SW}x{SH} from {"text " + repr(a.text) if a.text else a.image}; {a.full}, {len(packed)} bytes; preview {pv}')
         return
     if not a.inp:
-        ap.error('give IN.bin (or --full RAW)')
+        ap.error('give IN.bin (or --full OUT)')
 
     img = bytearray(open(a.inp, 'rb').read())
     stock = open(STOCK, 'rb').read()

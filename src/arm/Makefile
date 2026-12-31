@@ -12,7 +12,7 @@ VERSION_HEX := $(shell printf '%-15.15s' '$(VERSION)' | od -An -tx1 | tr -d ' \n
 # option: default boot_logo.png (240x180, as shown); LOGO="--image /path/logo.png" (240x180) or
 # LOGO="--text N0CALL" to override; LOGO= keeps the stock KENWOOD logo
 LOGO ?= --image boot_logo.png
-LOGO_BIN ?= ../../build/logo_full.raw
+LOGO_BIN ?= ../../build/logo_full.bin
 PYV  ?= ../../.venv/bin/python
 LOGO_OBJ   = $(if $(strip $(LOGO)),logo.o)
 LOGO_PATCH = $(if $(strip $(LOGO)),--bl c006270e=boot_logo:c00a8c14)

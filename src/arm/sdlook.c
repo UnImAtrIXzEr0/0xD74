@@ -1,6 +1,7 @@
 /*
  * SD card services for the DMR/YSF UI:
- * all in /KENWOOD/TH-D74/0XD74:
+ * all in /KENWOOD/TH-D74/KENWOULDNT. What is missing there is read from /KENWOOD/TH-D74/0XD74, the folder of 0xD74 and of
+ * Kenwouldn't up to V2.15; nothing is written or deleted in the old folder, so an older firmware finds its files as it left them.
  *  - DMR ID -> callsign / first name   DMR.DB         (tools/dmrdb.py)
  *  - talkgroup -> name                  TGS.DB         (tools/dmrdb.py --tg)
  *  - NXDN ID -> callsign / first name   NXDN.DB        (tools/dmrdb.py --nxdn)
@@ -44,18 +45,20 @@ int msg_put(uint32_t dest, void *b);                                          /*
 #define EV_RB_LOAD  0x01208005u
 #define EV_RB_SAVE  0x01208006u
 
-static const char dir_path[] = "/KENWOOD/TH-D74/0XD74";
+static const char dir_path[] = "/KENWOOD/TH-D74/KENWOULDNT";
 enum { DB_DMR, DB_TG, DB_NXDN, DB_N };                   /* lookup kinds */
-static const char *const db_path[DB_N] = { "/KENWOOD/TH-D74/0XD74/DMR.DB", "/KENWOOD/TH-D74/0XD74/TGS.DB", "/KENWOOD/TH-D74/0XD74/NXDN.DB" };
+static const char *const db_path[DB_N] = { "/KENWOOD/TH-D74/KENWOULDNT/DMR.DB", "/KENWOOD/TH-D74/KENWOULDNT/TGS.DB", "/KENWOOD/TH-D74/KENWOULDNT/NXDN.DB" };
+static const char *const db_old[DB_N] = { "/KENWOOD/TH-D74/0XD74/DMR.DB", "/KENWOOD/TH-D74/0XD74/TGS.DB", "/KENWOOD/TH-D74/0XD74/NXDN.DB" };
 static const char db_magic[DB_N] = { 'U', 'T', 'N' };
-static const char log_path[] = "/KENWOOD/TH-D74/0XD74/LASTHEARD.CSV";
+static const char log_path[] = "/KENWOOD/TH-D74/KENWOULDNT/LASTHEARD.CSV";
 static const char log_head[] = "time,mode,freq_mhz,src_id,callsign,name,dst_type,dst,seconds\r\n";
-static const char pg_path[] = "/KENWOOD/TH-D74/0XD74/PAGES.CSV";
+static const char pg_path[] = "/KENWOOD/TH-D74/KENWOULDNT/PAGES.CSV";
 static const char pg_head[] = "time,band,freq_mhz,bit_rate,ric,function,type,errors,text\r\n";
-static const char cr_path[] = "/KENWOOD/TH-D74/0XD74/CRASH.LOG";
+static const char cr_path[] = "/KENWOOD/TH-D74/KENWOULDNT/CRASH.LOG";
 static const char cr_head[] = "Kenwouldn't crash log: the DSP's record of the run before each boot (make CRASHLOG=1)\r\n";
 
-static const char rb_path[] = "/KENWOOD/TH-D74/0XD74/RUBRICS.TXT";
+static const char rb_path[] = "/KENWOOD/TH-D74/KENWOULDNT/RUBRICS.TXT";
+static const char rb_old_path[] = "/KENWOOD/TH-D74/0XD74/RUBRICS.TXT";
 
 typedef struct { uint16_t src, dst; uint32_t ev; uint16_t rsv, len; } msg_hdr_t;
 typedef struct { msg_hdr_t h; uint32_t id, kind; } lookup_msg_t;
@@ -99,6 +102,7 @@ static int db_search(int kind, uint32_t id, uint8_t rec[24])
     if (SD_STATE != 2) return -1;
     SD_POWER(1);
     fd = FS_OPEN(db_path[kind], 0, 0);
+    if (fd < 0) fd = FS_OPEN(db_old[kind], 0, 0);
     if (fd >= 0) {
         if (FS_READ(fd, h, 16) == 16 && h[0] == 'D' && h[1] == 'M' && h[2] == 'R' && h[3] == db_magic[kind] && h[8] == 24) {
             hi = (uint32_t)h[4] | (uint32_t)h[5] << 8 | (uint32_t)h[6] << 16 | (uint32_t)h[7] << 24;
@@ -225,11 +229,13 @@ static int rubrics_sync(int fd, int wr, int *diff)
 }
 static void rubrics_load(void)
 {
-    int fd, diff = 0, ok = 0, r;
+    int fd, diff = 0, ok = 0, old = 0, r;
     if (SD_STATE != 2) { rb_state = 0; return; }        /* card gone: again when it is back */
     SD_POWER(1);
     fd = FS_OPEN(rb_path, 0, 0);
+    if (fd < 0) { fd = FS_OPEN(rb_old_path, 0, 0); old = 1; }
     if (fd >= 0) { ok = rubrics_sync(fd, 0, &diff); FS_CLOSE(fd); }
+    if (ok && old) diff = 1;                            /* taken over into the new folder */
     SD_POWER(0);
     /* no such file, or an error: a few tries, but with names waiting go on (the save reads the file again) */
     if (!ok && !rb_dirty && ++rb_fails < RB_TRIES) { rb_state = 0; return; }
@@ -243,6 +249,13 @@ static int rubrics_write(void)
 {
     int fd, ok = 0, diff;
     SD_POWER(1);
+    fd = FS_OPEN(rb_path, 0, 0);
+    if (fd >= 0) FS_CLOSE(fd);
+    else if ((fd = FS_OPEN(rb_old_path, 0, 0)) >= 0) {  /* no new file yet: the old one's names go into it, whatever the load did */
+        int size = FS_LSEEK(fd, 0, 2), r = size >= 0 && rubrics_read(fd, size);
+        FS_CLOSE(fd);
+        if (!r) { SD_POWER(0); return 0; }
+    }
     FS_MKDIR(dir_path);
     fd = FS_OPEN(rb_path, 0x202, 0);
     if (fd >= 0) { ok = rubrics_sync(fd, 1, &diff); if (FS_CLOSE(fd) < 0) ok = 0; }

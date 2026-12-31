@@ -819,7 +819,7 @@ COLD static void cr_report(void)
         sent++;
     }
 }
-/* the same record to the ARM, which appends it to /KENWOOD/TH-D74/0XD74/CRASH.LOG (src/arm/sdlook.c): class 0 cmd
+/* the same record to the ARM, which appends it to /KENWOOD/TH-D74/KENWOULDNT/CRASH.LOG (src/arm/sdlook.c): class 0 cmd
    0x68 {kind, index, 0, 0, three u32 LE}: kind 0 header (boot #, RX alive ms, TX alive ms), 4 header 2 (key-ups,
    ARM handler calls, ARM trail copied at ms), 1 event (ms, code << 24 | a, b), 2 ARM trail entry (index, word, b),
    3 end. From 20 s after boot (the card is mounted by then), one message per quiet IPC slot (ann_poll) */

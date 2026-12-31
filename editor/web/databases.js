@@ -6,7 +6,9 @@
 export const USERS_URL = 'https://radioid.net/static/user.csv';                    // no CORS: the browser must download it
 export const NXDN_URL = 'https://radioid.net/static/nxdn.csv';                     // the same
 export const TGS_URL = 'https://api.brandmeister.network/v2/talkgroup';            // {"91": "World-wide", ...}, with CORS
-export const CARD_PATH = ['KENWOOD', 'TH-D74', '0XD74'];
+export const CARD_PATH = ['KENWOOD', 'TH-D74', 'KENWOULDNT'];
+const OLD = '0XD74';                                                               // until V2.15; the radio still reads what the new one lacks
+const CARD_FILES = ['DMR.DB', 'NXDN.DB', 'TGS.DB', 'RUBRICS.TXT', 'LASTHEARD.CSV', 'PAGES.CSV'];
 
 export class DatabaseError extends Error { constructor(m) { super(m); this.name = 'DatabaseError'; } }
 
@@ -96,25 +98,38 @@ export async function fetchTgs(get = fetch) {
 }
 
 const missing = e => e.name === 'NotFoundError' || e.name === 'TypeMismatchError';
-/** The radio's folder on the card, from the folder the user chose: the card itself, KENWOOD, TH-D74 or 0XD74 */
-export async function cardFolder(root) {
+/** The radio's folder on the card, from the folder the user chose: the card itself, KENWOOD, TH-D74 or KENWOULDNT */
+export const cardFolder = async root => (await cardFolders(root)).dir;
+async function cardFolders(root) {
   const at = CARD_PATH.indexOf(root.name.toUpperCase());
-  let d = root;
+  let d = root, up = null;
   for (const name of CARD_PATH.slice(at + 1)) {
-    try { d = await d.getDirectoryHandle(name, { create: name === '0XD74' }); }
+    up = d;
+    try { d = await d.getDirectoryHandle(name, { create: name === CARD_PATH.at(-1) }); }
     catch (e) {
       if (!missing(e)) throw e;
       throw new DatabaseError(`"${root.name}" is not the radio's card: it has no folder KENWOOD/TH-D74. Choose the card itself. ` +
         'If it is new, put it in the radio once and let the radio format it.');
     }
   }
-  return d;
+  return { dir: d, up };                                                           // up: TH-D74, null when KENWOULDNT itself was chosen
+}
+const found = p => p.catch(e => { if (!missing(e)) throw e; return null; });
+/** The files that only the old folder has: {name: bytes} */
+async function onlyOld(dir, up, skip) {
+  const old = up && await found(up.getDirectoryHandle(OLD)), out = {};
+  for (const name of old ? CARD_FILES : []) {
+    if (skip.includes(name) || await found(dir.getFileHandle(name))) continue;
+    const h = await found(old.getFileHandle(name));
+    if (h) out[name] = new Uint8Array(await (await h.getFile()).arrayBuffer());
+  }
+  return out;
 }
 
-/** Writes {name: bytes} to the card and reads each file back. step(name, what) reports progress. */
+/** Writes {name: bytes} to the card, and what only the old folder has, and reads each file back. step(name, what) reports progress. */
 export async function copyToCard(root, files, step = () => {}) {
-  const dir = await cardFolder(root);
-  for (const [name, bytes] of Object.entries(files)) {
+  const { dir, up } = await cardFolders(root);
+  for (const [name, bytes] of Object.entries({ ...files, ...await onlyOld(dir, up, Object.keys(files)) })) {
     step(name, 'Copying');
     const h = await dir.getFileHandle(name, { create: true }), w = await h.createWritable();     // replaces the file on close
     try { await w.write(bytes); } catch (e) { try { await w.abort(); } catch { /* already closed */ } throw e; }
