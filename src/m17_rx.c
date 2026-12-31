@@ -1,5 +1,5 @@
 /*
- * M17 voice receiver, see m17_rx.h.
+ * M17 receiver, see m17_rx.h.
  */
 #include "m17_rx.h"
 #include "k5.h"
@@ -14,6 +14,7 @@
 #define FRAME_SAMPLES (M17_SYMS * DMR_SPS)   /* 1920 = 40 ms */
 #define FLY_MAX     6                         /* M17_LOST_SAMPLES */
 #define FLY_LATE    400                      /* samples after its sync a frame can still be started: the LSF's result takes 11 blocks */
+#define PKT_LATE    1200                     /* a packet's: nothing else starts it, and the samples are kept that long (DMR_RB) */
 #ifndef GRID_ON
 #define GRID_ON     8                        /* samples around where a frame is due: a sync word further off is not that
                                                 frame's (noise where it was lost: the frame was read a symbol off) */
@@ -29,25 +30,47 @@
    bits */
 #define M17_COST_MAX   (168 + 740)
 #define M17_COST_MAX_L (168 + 600)           /* and its LICH was unreadable: half silence, half a preamble gets 700 */
+/* the same for a packet frame, with its 368 coded bits to a stream frame's 272, 52 punctured ones to its 24 */
+#define M17_METRIC_PKT 200
+#define M17_COST_PKT   (364 + 1000)
 #define M17_METRIC_END 80                    /* the end flag of a doubtful frame ends nothing (the time limit does) */
 #define SYNC_THR    0.90f                    /* 8-symbol pattern: frames are validated by CRC / Golay anyway */
 #define PRE_MIN     0.85f                    /* >= 7 of 8 preamble symbols */
 
-static signed char lsf_sym[M17_SYNC_SYMS];
+static signed char lsf_sym[M17_SYNC_SYMS], pkt_sym[M17_SYNC_SYMS];
+#define PKT_FIT     0.80f                    /* a packet frame's sync word is there: the fit's share of the variance */
 
 /* ---------------- levels / timing ---------------- */
-static float sync_fit(m17_rx_t *m, uint32_t ts, float *g, float *c)
+static float pat_fit(m17_rx_t *m, uint32_t ts, const signed char *pat, float *g, float *c)
 {
     float sy = 0, ss = 0, s1 = 0, y1 = 0, yy = 0, nn = (float)M17_SYNC_SYMS, den, cov, vy;
     int k;
     for (k = 0; k < M17_SYNC_SYMS; k++) {
-        float v = DMR_YAT(m->fe, ts - (uint32_t)(M17_SYNC_SYMS - 1 - k) * DMR_SPS), s = (float)lsf_sym[k];
+        float v = DMR_YAT(m->fe, ts - (uint32_t)(M17_SYNC_SYMS - 1 - k) * DMR_SPS), s = (float)pat[k];
         sy += s * v; ss += s * s; s1 += s; y1 += v; yy += v * v;
     }
     den = nn * ss - s1 * s1; cov = nn * sy - s1 * y1; vy = nn * yy - y1 * y1;
     if (den <= 0 || vy <= 0) { *g = 0; *c = 0; return 0; }
     *g = cov / den; *c = (y1 - *g * s1) / nn;
     return cov * cov / (den * vy);
+}
+
+static float sync_fit(m17_rx_t *m, uint32_t ts, float *g, float *c) { return pat_fit(m, ts, lsf_sym, g, c); }
+
+/* the next frame of a packet, due at m->expect: its sync word there (a sample to either side) gives timing and levels, if
+   it is one at the call's polarity and about its level; else the grid and the levels of the frames before */
+M17_COLD static void pkt_frame(m17_rx_t *m)
+{
+    float best = -1, g = 0, c = 0, r;
+    int d, best_d = 0;
+    for (d = -1; d <= 1; d++) {
+        float gg, cc, q = pat_fit(m, m->expect + (uint32_t)d, pkt_sym, &gg, &cc);
+        if (q > best) { best = q; best_d = d; g = gg; c = cc; }
+    }
+    r = m->ag != 0.0f ? g / m->ag : 0.0f;
+    m->real = best >= PKT_FIT && r > 0.5f && r < 2.0f;
+    if (m->real) { m->ts = m->expect + (uint32_t)best_d; m->g = g; m->c = c; }
+    else { m->ts = m->expect; m->g = m->ag; m->c = m->ac; }
 }
 
 /* preamble (+3 -3 ... ending -3) right before an LSF sync, in the LSF-fit's units: the share of its last 8 symbols that
@@ -74,7 +97,7 @@ M17_COLD static int start_frame(m17_rx_t *m, uint32_t t)
     if (g == 0.0f) return 0;
     m->ts = t + (uint32_t)best_d; m->g = g; m->c = c;
     m->pre = pre_score(m, m->ts, g, c);
-    m->nsym = 0; m->active = 1; m->real = 1;
+    m->nsym = 0; m->active = 1; m->real = 1; m->apk = 0;
     return 1;
 }
 
@@ -84,7 +107,8 @@ M17_COLD static int start_frame(m17_rx_t *m, uint32_t t)
 M17_COLD static int new_lsf(m17_rx_t *m, uint32_t t)
 {
     float g, c, q;
-    if (!m->fly_run && !m->bad_run) return 0;
+    /* (a packet's frames all begin on the grid alone: there only one that could not be read counts) */
+    if (m->pkt ? !m->bad_run : !m->fly_run && !m->bad_run) return 0;
     sync_fit(m, t, &g, &c);
     if (!m->pol || g * (float)m->pol <= 0) return 0;
     q = g / m->ag;                                   /* (m->ag has the polarity too) */
@@ -102,12 +126,12 @@ M17_COLD static void on_sync(void *ctx, uint32_t t, int sign, float c2)
        payload would take over from a frame whose own sync was lost */
     if (m->fly_ok) {
         de = (int32_t)(t - m->expect);
-        if (!m->active && de > FLY_LATE) { m->fly_ok = 0; de = 0; }    /* long past, m17_rx_block has not run since */
+        if (!m->active && de > FLY_LATE) { m->fly_ok = 0; m->pkt = 0; de = 0; }    /* long past, m17_rx_block has not run since */
     }
     if (de < -GRID_ON || de > GRID_ON) {
         if (!new_lsf(m, t)) return;
-        m->fly_ok = 0; m->active = 0;
-    }
+        m->fly_ok = 0; m->active = 0; m->pkt = 0;
+    } else if (m->pkt && m->fly_ok) return;                       /* a packet's frames have another sync word (pkt_frame) */
     if (m->active && c2 <= m->start_c2) return;
     if (start_frame(m, t)) {
         de = (int32_t)(m->ts - m->expect);
@@ -132,18 +156,19 @@ void m17_rx_block(m17_rx_t *m)
                 int32_t de = (int32_t)(m->ts - m->expect);
                 if (de > -GRID_ON && de < GRID_ON) { if (!m->on_grid) m->fly_run = 0; m->on_grid = 1; }
             }
-            m->fg = m->g; m->fc = m->c; m->fpre = m->pre; m->fgrid = m->on_grid;
+            m->fg = m->g; m->fc = m->c; m->fpre = m->pre; m->fgrid = m->on_grid; m->fpk = m->apk;
             /* a stream sync word of the call, where its frames are due: received, whatever its payload turns out to be */
-            if (m->real && m->on_grid && m->in_call && m->pol && (m->g > 0) != (m->pol > 0)) m->last_rx_t = fe->t;
+            if (m->real && m->on_grid && m->in_call && m->pol && (m->pkt || (m->g > 0) != (m->pol > 0))) m->last_rx_t = fe->t;
             /* in a call the next one follows, whatever this one turns out to be: its result may come after the next sync */
             if (m->in_call && m->on_grid) { m->expect += FRAME_SAMPLES; m->fly_ok = 1; }
         }
     } else if (!m->ready && m->fly_ok && (int32_t)(fe->t - (m->expect + 12)) >= 0) {
         /* no sync where a frame is due: it is there all the same, with the levels of the frames before */
-        if (m->fly_run >= FLY_MAX || (int32_t)(fe->t - m->expect) > FLY_LATE) m->fly_ok = 0;
+        if (m->fly_run >= FLY_MAX || (int32_t)(fe->t - m->expect) > (m->pkt ? PKT_LATE : FLY_LATE)) { m->fly_ok = 0; m->pkt = 0; }
         else {
-            m->ts = m->expect; m->g = -m->ag; m->c = m->ac; m->pre = 0;
-            m->nsym = 0; m->active = 1; m->real = 0;
+            m->ts = m->expect; m->g = -m->ag; m->c = m->ac; m->pre = 0; m->real = 0; m->apk = m->pkt;
+            if (m->pkt) pkt_frame(m);
+            m->nsym = 0; m->active = 1;
             m->start_c2 = FLY_C2; m->on_grid = 1; m->fly_run++; m->n_fly++;
         }
     }
@@ -173,7 +198,7 @@ static void bits_to_bytes(const uint8_t *bits, int n, uint8_t *out)
 
 static void str_end(m17_rx_t *m)
 {
-    m->in_call = 0; m->fly_ok = 0; m->lich_mask = 0;
+    m->in_call = 0; m->fly_ok = 0; m->lich_mask = 0; m->pkt = 0;
     m->n_end++;
     if (m->call_cb) m->call_cb(m->ctx, 2, m->src, m->dst, 0);
 }
@@ -209,6 +234,28 @@ static int call_mute(const m17_rx_t *m, unsigned type)
     return !mu && m->can_flt && m17_type_can(type) != (unsigned)(m->can_flt - 1) ? 3 : mu;
 }
 
+/* Text Data in an LSF's META field: a control byte (high half: the blocks of the whole text as a bit map 1, 3, 7 or 15; low
+   half: this block's bit) and 13 bytes, the last block filled up with spaces. "Any received Control Byte is OR-ed
+   together by the receiving station, and once the most significant and least significant four bits are the same, a
+   complete message has been received." Told once per call: the text is not expected to change within one */
+M17_COLD static void meta_text(m17_rx_t *m, const m17_lsf_t *l)
+{
+    unsigned c = l->meta[0], want = c >> 4, part = c & 15u;
+    int i, k;
+    if (!m17_type_text((unsigned)(l->type[0] << 8 | l->type[1])) || !c || m->text_done) return;
+    if ((want != 1 && want != 3 && want != 7 && want != 15) || !(part & want) || (part & (part - 1))) return;
+    if (want != m->text_want) { m->text_want = (uint8_t)want; m->text_have = 0; }
+    k = part == 1 ? 0 : part == 2 ? 1 : part == 4 ? 2 : 3;
+    for (i = 0; i < 13; i++) m->text[13 * k + i] = (char)l->meta[1 + i];
+    m->text_have |= (uint8_t)part;
+    if (m->text_have != want) return;
+    k = want == 1 ? 13 : want == 3 ? 26 : want == 7 ? 39 : 52;
+    while (k > 0 && (m->text[k - 1] == ' ' || !m->text[k - 1])) k--;
+    m->text[k] = 0;
+    m->text_done = 1;
+    if (k && m->call_cb) m->call_cb(m->ctx, 4, m->src, m->dst, (uint16_t)(l->type[0] << 8 | l->type[1]));
+}
+
 M17_COLD static void set_call(m17_rx_t *m, int kind)
 {
     uint16_t type = (uint16_t)(m->lsf.type[0] << 8 | m->lsf.type[1]);
@@ -219,8 +266,10 @@ M17_COLD static void set_call(m17_rx_t *m, int kind)
     m->in_call = 1;
     m->mute = call_mute(m, type);
     m->lich_mask = 0;                               /* chunks of an earlier call: not into this one's LSF */
+    m->pkt = 0; m->text_want = m->text_have = m->text_done = 0;
     if (kind == 1) m->n_late++;
     if (m->call_cb) m->call_cb(m->ctx, kind, m->src, m->dst, type);
+    meta_text(m, &m->lsf);
 }
 
 /* the running call's frames carry another LSF: its end and the next one's LSF were lost, or the pause was too short for
@@ -237,21 +286,24 @@ M17_COLD static int other_call(const m17_rx_t *m, const m17_lsf_t *l)
 M17_COLD static void service_frame(m17_rx_t *m)
 {
     float gn, cn, ig;
-    int k, lsf;
+    int k, lsf, pk;
     m->ready = 0;
-    if ((m->fe->t - m->last_rx_t) > M17_LOST_SAMPLES) { m->in_call = 0; m->lich_mask = 0; }
+    if ((m->fe->t - m->last_rx_t) > M17_LOST_SAMPLES) { m->in_call = 0; m->lich_mask = 0; m->pkt = 0; }
     if (!m->fgrid && m->fly_ok) {                   /* the previous frame's result may have come after this sync */
         int32_t de = (int32_t)(m->ready_ts - m->expect);
         if (de > -GRID_ON && de < GRID_ON) { m->fgrid = 1; m->fly_run = 0; }
     }
-    if (m->pol) lsf = (m->fg > 0) == (m->pol > 0);
+    pk = m->pkt && m->fpk;                          /* (its levels are the packet sync word's: as an LSF's, not negated) */
+    if (m->fpk && !pk) { m->stage = 0; m->n_drop++; return; }   /* what follows a packet that is over: its EOT */
+    if (pk) lsf = 0;
+    else if (m->pol) lsf = (m->fg > 0) == (m->pol > 0);
     else lsf = m->fpre >= PRE_MIN;
     /* where a frame of the running call is due, an LSF's sync word without the preamble an LSF follows ("only one LSF
        Sync Burst may be present, and it shall immediately follow the Preamble") is that frame's, misread: the stream
        frame, at the levels of the frames before */
     if (lsf && m->pol && m->fgrid && m->in_call && m->fpre < PRE_MIN) { lsf = 0; m->fg = -m->ag; m->fc = m->ac; }
-    m->kind = lsf ? 0 : 1;
-    gn = lsf ? m->fg : -m->fg; cn = m->fc;
+    m->kind = pk ? 2 : lsf ? 0 : 1;
+    gn = lsf || pk ? m->fg : -m->fg; cn = m->fc;
     if (!lsf && m->fgrid && m->an && m->bad_run < 2) {   /* two bad frames: perhaps another station's levels by now */
         float a = 1.0f / (float)(m->an + 1);
         gn = m->ag + a * (gn - m->ag); cn = m->ac + a * (cn - m->ac);
@@ -267,7 +319,7 @@ M17_COLD static void service_frame(m17_rx_t *m)
         m->t3[m17_intrl(2 * k + 1)] = lo;
     }
     m->stage = 1;
-    if (!lsf) {
+    if (m->kind == 1) {
         uint8_t hb[96], l6[6];
         int errs = 0, cnt;
         m->n_str++;
@@ -291,6 +343,7 @@ M17_COLD static void service_frame(m17_rx_t *m)
             if (m17_lsf_crc_ok(l)) {
                 m->lich_mask = 0;
                 if (!m->in_call || other_call(m, l)) { m->lsf = *l; m->pol = m->fg > 0 ? -1 : 1; set_call(m, 1); }
+                else if (m17_type_text((unsigned)(l->type[0] << 8 | l->type[1]))) meta_text(m, l);
                 else if (!m->ecd && ecd_caller(l)) {   /* a gateway sends text or a position in turn with it */
                     int nw = differ(ecd_caller(l), m->caller);
                     set_caller(m, ecd_caller(l)); m->ecd = 1;
@@ -311,6 +364,11 @@ M17_COLD static void service_vit_start(m17_rx_t *m)
     if (m->kind == 0) {
         for (i = 0; i < 488; i++) m->cs[i] = m17_p1(i) ? m->t3[k++] : K5_ERASE;
         k5_begin(&m->vit, 244);
+    } else if (m->kind == 2) {
+        for (i = 0; i < 420; i++) m->cs[i] = m17_p3(i) ? m->t3[k++] : K5_ERASE;
+        for (i = 0, k = 0; i < 420; i++) k += m->cs[i] < K5_ERASE ? m->cs[i] : K5_Q - m->cs[i];
+        m->floor = k;
+        k5_begin(&m->vit, 210);
     } else {
         for (i = 0; i < 296; i++) m->cs[i] = m17_p2(i) ? m->t3[96 + k++] : K5_ERASE;
         for (i = 0, k = 0; i < 296; i++) k += m->cs[i] < K5_ERASE ? m->cs[i] : K5_Q - m->cs[i];
@@ -343,6 +401,37 @@ M17_COLD static void service_viterbi(m17_rx_t *m)
         m->pol = m->fg > 0 ? 1 : -1;
         good_frame(m);
         set_call(m, 0);
+        if (m17_type_packet((unsigned)(l.type[0] << 8 | l.type[1])) && m->pkt_buf) {
+            m->pkt = 1; m->pkt_n = 0; m->pkt_len = 0; m->pkt_crc = 0xFFFF;
+            m->active = 0;                           /* begun on a chance sync word in the first frame while this LSF was decoded */
+        }
+    } else if (m->kind == 2) {
+        /* a packet frame has no check of its own: the packet's CRC is one for all of them. What the decoder had to
+           correct only says whether timing and levels may follow this frame */
+        uint8_t pl[M17_PKT_CHUNK + 1];
+        int cost = k5_end(&m->vit, db, 206), n, last;
+        if (!m->pkt) return;                         /* given up meanwhile */
+        db[206] = db[207] = 0;
+        m->metric = cost - m->floor;
+        if (m->metric <= M17_METRIC_PKT && cost <= M17_COST_PKT) good_frame(m);
+        else { m->n_bad++; m->bad_run++; }
+        bits_to_bytes(db, 208, pl);
+        last = pl[M17_PKT_CHUNK] >> 7; n = pl[M17_PKT_CHUNK] >> 2 & 31;
+        if (last ? n < 1 || n > M17_PKT_CHUNK : n != m->pkt_n) { m->pkt = 0; m->n_pkt_bad++; return; }
+        if (!last) n = M17_PKT_CHUNK;
+        m->pkt_crc = m17_crc_more(m->pkt_crc, pl, n);
+        for (cost = 0; cost < n && m->pkt_len + cost < m->pkt_max; cost++) m->pkt_buf[m->pkt_len + cost] = pl[cost];
+        m->pkt_len += n; m->pkt_n++;
+        if (!last) return;
+        /* "A packet whose last frame (EOF bit set) has been received and whose CRC is correct is complete, whether or not
+           the End of Transmission marker is received" */
+        if (m->pkt_crc || m->pkt_len < 3) m->n_pkt_bad++;
+        else {
+            m->n_pkt_ok++;
+            n = m->pkt_len - 2;
+            if (m->pkt_cb) m->pkt_cb(m->ctx, m->pkt_buf, n < m->pkt_max ? n : m->pkt_max, n);
+        }
+        str_end(m);
     } else {
         uint8_t pl[18];
         int cost = k5_end(&m->vit, db, 144);
@@ -385,6 +474,7 @@ M17_COLD void m17_rx_restart(m17_rx_t *m)
     m->active = 0; m->ready = 0; m->stage = 0; m->fly_ok = 0; m->fly_run = 0;
     m->an = 0; m->bad_run = 0;
     m->in_call = 0; m->lich_mask = 0;               /* no time passed in fe->t: what comes now may be another call */
+    m->pkt = 0;
 }
 
 M17_COLD int m17_rx_init(m17_rx_t *m, dmr_rx_t *fe, m17_voice_cb vcb, m17_call_cb ccb, void *ctx)
@@ -394,5 +484,6 @@ M17_COLD int m17_rx_init(m17_rx_t *m, dmr_rx_t *fe, m17_voice_cb vcb, m17_call_c
     for (i = 0; i < sizeof(*m); i++) z[i] = 0;
     m->fe = fe; m->voice_cb = vcb; m->call_cb = ccb; m->ctx = ctx;
     for (i = 0; i < M17_SYNC_SYMS; i++) lsf_sym[i] = (signed char)m17_sym((M17_SYNC_LSF >> (14 - 2 * i)) & 3);
+    for (i = 0; i < M17_SYNC_SYMS; i++) pkt_sym[i] = (signed char)m17_sym((M17_SYNC_PKT >> (14 - 2 * i)) & 3);
     return dmr_rx_add_sync(fe, lsf_sym, M17_SYNC_SYMS, SYNC_THR, on_sync, m);
 }

@@ -49,11 +49,13 @@ static void vcb(void *c, const uint8_t c2[8])
     else if (nr >= ns) return;                    /* the end of a call before this one (-after) */
     nr++;
 }
+static m17_rx_t mr;
 static int ncall[4]; static char got_src[12], got_dst[12];
 static void ccb(void *c, int k, const char *s, const char *d, uint16_t type)
 {
     (void)c;
     if (k >= 0 && k < 4) ncall[k]++;
+    if (k == 4) { printf("  call text: \"%s\"\n", mr.text); return; }
     if (k != 2) { strcpy(got_src, s); strcpy(got_dst, d); printf("  call %s: %s -> %s type %04X\n", k == 3 ? "caller" : k ? "late entry" : "LSF", s, d, type); }
 }
 static void wav_hdr(FILE *f, unsigned n)
@@ -73,7 +75,7 @@ static double gauss(void)
     nseed = nseed * 1664525u + 1013904223u; u2 = (nseed >> 8) / 16777216.0;
     return sqrt(-2 * log(u1)) * cos(2 * M_PI * u2);
 }
-static dmr_rx_t fe; static ysf_rx_t ys; static m17_rx_t mr;
+static dmr_rx_t fe; static ysf_rx_t ys;
 static int rx_on = 1;
 static void rx_block(int16_t *b)
 {

@@ -196,6 +196,10 @@ m17_ref_check: m17_ref_check.c ../m17_tx.c ../m17.c ../k5.c ../golay24.c
 #   ./m17_tx_test [-n noise] [-i] [-late s] [-meta] [-type hex] [-after hex] [-fade ms] [-ecd 1..3] [-nosync] [-1] [-busy] [-z s] [baseband.wav]
 m17_tx_test: m17_tx_test.c ../m17_tx.c ../m17_rx.c ../m17.c ../k5.c ../dmr_rx.c ../ysf_rx.c ../golay24.c ../vocoder/imbe.c ../vocoder/imbe_tab.c xombe_host.o
 	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
+# M17 Packet Mode (texts) and the text in a call's META field, sender to receiver:
+#   ./m17_pkt_test [-n noise] [-i] [-m17ch] [-1] [-busy] [-seed n] [-ppm n]
+m17_pkt_test: m17_pkt_test.c ../m17_tx.c ../m17_rx.c ../m17.c ../k5.c ../dmr_rx.c ../golay24.c ../vocoder/imbe.c ../vocoder/imbe_tab.c xombe_host.o
+	$(CC) $(CFLAGS) -DHOST -o $@ $^ -lm
 # Codec2 3200 (vendored subset src/codec2, LGPL-2.1): reference round trip with host libm
 C2SRC := $(addprefix ../codec2/,codec2.c quantise.c lsp.c interp.c phase.c sine.c nlp.c postfilter.c lpc.c kiss_fft.c \
          kiss_fftr.c codec2_fft.c codebookd.c pack.c)

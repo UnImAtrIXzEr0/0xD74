@@ -76,6 +76,84 @@ int main(void)
         }
         printf("callsign encode/decode vs libm17: %s\n", fails ? "see failures" : "identical");
     }
+    {   /* Packet Mode: a text of each length that fills 1..4 frames to the last byte and one over; LSF, frames and EOT against
+           libm17's, the text back through libm17's decoder, the CRC by libm17 */
+        static const int lens[] = { 1, 21, 22, 46, 47, 67, 71, 96, 97, 300, 821 };
+        static char text[900];
+        static uint8_t pkt[M17_PKT_MAX], back[M17_PKT_MAX + 25];
+        int li, bad = 0;
+        for (li = 0; li < (int)(sizeof lens / sizeof lens[0]); li++) {
+            int n = lens[li], plen, nf = 0, eofs = 0, got = 0;
+            for (i = 0; i < n; i++) text[i] = (char)(' ' + (i * 7 + n) % 95);
+            plen = m17_packet_sms(text, n, pkt, sizeof pkt);
+            if (plen != n + 4 || CRC_M17(pkt, (uint16_t)plen)) { printf("FAIL: packet of %d: length %d, CRC\n", n, plen); bad++; continue; }
+            memset(&tx, 0, sizeof tx);
+            m17_call_encode("N0CALL", tx.lsf.src); m17_call_encode("DB0WIZ", tx.lsf.dst);
+            tx.lsf.type[0] = 0x02; tx.lsf.type[1] = 0x80;                 /* packet, CAN 5 */
+            tx.n_pre = 1; tx.mode = M17_TX_MODE_PACKET; tx.pkt = pkt; tx.pkt_len = plen;
+            m17_tx_start(&tx);
+            memset(&ref, 0, sizeof ref);
+            set_LSF(&ref, "N0CALL", "DB0WIZ", M17_TYPE_PACKET | M17_TYPE_CAN(5), NULL);
+            if (memcmp(&ref, &tx.lsf, 30)) { printf("FAIL: packet LSF bytes differ (%02X%02X)\n", ref.type[0], ref.type[1]); bad++; }
+            for (;;) {
+                int k = m17_tx_next_frame(&tx, ours), d = 0;
+                if (k == M17_TX_DONE) break;
+                if (k == M17_TX_PRE) { uint32_t c = 0; gen_preamble_i8(theirs, &c, PREAM_LSF); }
+                else if (k == M17_TX_LSF) gen_frame_i8(theirs, NULL, FRAME_LSF, &ref, 0, 0);
+                else if (k == M17_TX_PKT) {
+                    uint8_t c26[26], fd[25], eof, fn;
+                    float sy[M17_PLD_SYMS];
+                    int left = plen - 25 * nf;
+                    memset(c26, 0, 26);
+                    memcpy(c26, pkt + 25 * nf, left > 25 ? 25 : left);
+                    c26[25] = (uint8_t)(left > 25 ? nf << 2 : 0x80 | left << 2);
+                    gen_frame_i8(theirs, c26, FRAME_PKT, NULL, 0, 0);
+                    for (i = 0; i < M17_PLD_SYMS; i++) sy[i] = ours[8 + i];
+                    decode_pkt_frame(fd, &eof, &fn, sy);
+                    if (eof) { memcpy(back + got, fd, fn); got += fn; eofs++; }
+                    else { if (fn != nf) d++; memcpy(back + got, fd, 25); got += 25; }
+                    nf++;
+                } else if (k == M17_TX_EOT) { uint32_t c = 0; gen_eot_i8(theirs, &c); }
+                else { d++; memset(theirs, 0, sizeof theirs); }
+                for (i = 0; i < M17_SYMS; i++) d += ours[i] != theirs[i];
+                if (d) { printf("FAIL: text of %d, frame kind %d: %d differences\n", n, k, d); bad++; }
+            }
+            if (nf != (plen + 24) / 25 || eofs != 1 || got != plen || memcmp(back, pkt, plen) || back[0] != 5 || memcmp(back + 1, text, n) || back[1 + n]) {
+                printf("FAIL: text of %d: %d frames, %d bytes back\n", n, nf, got); bad++;
+            }
+        }
+        printf("packet mode, %d lengths, vs libm17 (LSF, frames, EOT, decoded back): %s\n", (int)(sizeof lens / sizeof lens[0]), bad ? "see failures" : "identical");
+        fails += bad;
+    }
+    {   /* BERT: preamble, 300 frames (more than the PRBS9's period in frames is not needed: 197 is prime to 511) and EOT */
+        uint16_t st = 1;
+        uint32_t first = 0;
+        int bad = 0;
+        memset(&tx, 0, sizeof tx);
+        tx.n_pre = 1; tx.mode = M17_TX_MODE_BERT;
+        m17_tx_start(&tx);
+        for (i = 0; i < 32; i++) first = first << 1 | (uint32_t)m17_prbs9(&st);
+        if (first != 0x08C272ACu) { printf("FAIL: PRBS9 begins %08X, the specification: 08C272AC\n", first); bad++; }
+        st = 1;
+        for (f = 0; f < 303; f++) {
+            int k, d = 0;
+            if (f == 301) m17_tx_stop(&tx);
+            k = m17_tx_next_frame(&tx, ours);
+            if (k == M17_TX_PRE) { uint32_t c = 0; gen_preamble_i8(theirs, &c, PREAM_BERT); }
+            else if (k == M17_TX_BERT) {
+                uint8_t b25[25];
+                memset(b25, 0, 25);
+                for (i = 0; i < M17_BERT_BITS; i++) if (m17_prbs9(&st)) b25[i >> 3] |= (uint8_t)(0x80 >> (i & 7));
+                gen_frame_i8(theirs, b25, FRAME_BERT, NULL, 0, 0);
+            } else if (k == M17_TX_EOT) { uint32_t c = 0; gen_eot_i8(theirs, &c); }
+            else { d++; memset(theirs, 0, sizeof theirs); }
+            for (i = 0; i < M17_SYMS; i++) d += ours[i] != theirs[i];
+            if (d || (f == 0) != (k == M17_TX_PRE) || (f == 302) != (k == M17_TX_EOT)) { printf("FAIL: BERT frame %d kind %d: %d differences\n", f, k, d); bad++; }
+        }
+        if (m17_tx_next_frame(&tx, ours) != M17_TX_DONE) { printf("FAIL: BERT does not end\n"); bad++; }
+        printf("BERT, 301 frames, vs libm17: %s\n", bad ? "see failures" : "identical");
+        fails += bad;
+    }
     printf(fails ? "FAILED\n" : "PASS\n");
     return fails != 0;
 }

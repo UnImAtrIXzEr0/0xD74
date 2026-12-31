@@ -1,5 +1,5 @@
 /*
- * M17 voice transmitter, see m17_tx.h.
+ * M17 transmitter, see m17_tx.h.
  */
 #include "m17_tx.h"
 #include "m17_rrc.h"
@@ -31,15 +31,15 @@ void m17_tx_type3_to_syms(const uint8_t *in, int8_t *out)
     }
 }
 
-/* convolutional code + puncturing: nbits input bits (+ 4 flush) -> out_len punctured bits */
-M17_TX_COLD static void conv_punct(const uint8_t *bits, int nbits, uint8_t *out, int out_len, int lsf)
+/* convolutional code + puncturing (pattern P1, P2 or P3): nbits input bits (+ 4 flush) -> out_len punctured bits */
+M17_TX_COLD static void conv_punct(const uint8_t *bits, int nbits, uint8_t *out, int out_len, int pat)
 {
     int i, k = 0;
     for (i = 0; i < nbits; i++) cin[i] = bits[i];
     for (i = 0; i < 4; i++) cin[nbits + i] = 0;
     k5_encode(cin, nbits + 4, cout);
     for (i = 0; i < 2 * (nbits + 4) && k < out_len; i++)
-        if (lsf ? m17_p1(i) : m17_p2(i)) out[k++] = cout[i];
+        if (pat == 1 ? m17_p1(i) : pat == 2 ? m17_p2(i) : m17_p3(i)) out[k++] = cout[i];
 }
 
 static void bytes_to_bits(const uint8_t *b, int nbytes, uint8_t *bits)
@@ -54,15 +54,19 @@ M17_TX_COLD int m17_tx_next_frame(m17_tx_t *t, int8_t out[M17_SYMS])
     int kind = t->phase, i;
     switch (kind) {
     case M17_TX_PRE:
-        for (i = 0; i < M17_SYMS; i++) out[i] = (int8_t)((i & 1) ? -3 : 3);
-        if (++t->count >= t->n_pre) { t->count = 0; t->phase = M17_TX_LSF; }
+        /* its last symbol opposite to the first one of the sync word after it: +3 -3 before an LSF, -3 +3 before BERT */
+        for (i = 0; i < M17_SYMS; i++) out[i] = (int8_t)(((i & 1) != 0) == (t->mode != M17_TX_MODE_BERT) ? -3 : 3);
+        if (++t->count >= t->n_pre) { t->count = 0; t->phase = t->mode == M17_TX_MODE_BERT ? M17_TX_BERT : M17_TX_LSF; }
         break;
     case M17_TX_LSF:
         sync_syms(M17_SYNC_LSF, out);
         bytes_to_bits((const uint8_t *)&t->lsf, 30, bits);
         conv_punct(bits, 240, t3, M17_PLD_BITS, 1);
         m17_tx_type3_to_syms(t3, out + 8);
-        if (++t->count >= (t->n_lsf > 0 ? t->n_lsf : 1)) { t->count = 0; t->phase = M17_TX_STREAM; t->fn = 0; }
+        if (++t->count >= (t->n_lsf > 0 ? t->n_lsf : 1)) {
+            t->count = 0; t->fn = 0;
+            t->phase = t->mode == M17_TX_MODE_PACKET ? M17_TX_PKT : M17_TX_STREAM;
+        }
         break;
     case M17_TX_STREAM: {
         uint8_t lich[6], pl[18];
@@ -79,12 +83,34 @@ M17_TX_COLD int m17_tx_next_frame(m17_tx_t *t, int8_t out[M17_SYMS])
         } else { t->voice(t->ctx, pl + 2); t->voice(t->ctx, pl + 10); }
         t->n_vframes += 2;
         bytes_to_bits(pl, 18, bits);
-        conv_punct(bits, 144, t3 + 96, M17_PLD_BITS - 96, 0);
+        conv_punct(bits, 144, t3 + 96, M17_PLD_BITS - 96, 2);
         m17_tx_type3_to_syms(t3, out + 8);
         t->fn = (uint16_t)((t->fn + 1) & 0x7FFF);
         if (fn & 0x8000u) t->phase = M17_TX_EOT;
         break;
     }
+    case M17_TX_PKT: {
+        /* 25 bytes of the packet and 6 bits: the last frame says so and how many of its bytes count, the others their
+           number */
+        uint8_t pl[M17_PKT_CHUNK + 1];
+        int left = t->pkt_len - M17_PKT_CHUNK * t->count, last = left <= M17_PKT_CHUNK;
+        sync_syms(M17_SYNC_PKT, out);
+        for (i = 0; i < M17_PKT_CHUNK; i++) pl[i] = i < left ? t->pkt[M17_PKT_CHUNK * t->count + i] : 0;
+        pl[M17_PKT_CHUNK] = (uint8_t)(last ? 0x80 | left << 2 : t->count << 2);
+        bytes_to_bits(pl, M17_PKT_CHUNK + 1, bits);
+        conv_punct(bits, 206, t3, M17_PLD_BITS, 3);
+        m17_tx_type3_to_syms(t3, out + 8);
+        t->count++;
+        if (last || t->stop_req) t->phase = M17_TX_EOT;
+        break;
+    }
+    case M17_TX_BERT:
+        sync_syms(M17_SYNC_BERT, out);
+        for (i = 0; i < M17_BERT_BITS; i++) bits[i] = (uint8_t)m17_prbs9(&t->prbs);
+        conv_punct(bits, M17_BERT_BITS, t3, M17_PLD_BITS, 2);     /* 369 bits, the last one is left out */
+        m17_tx_type3_to_syms(t3, out + 8);
+        if (t->stop_req) t->phase = M17_TX_EOT;
+        break;
     case M17_TX_EOT:
         for (i = 0; i < M17_SYMS; i += 8) sync_syms(M17_SYNC_EOT, out + i);
         t->phase = M17_TX_DONE;
@@ -127,7 +153,8 @@ M17_TX_COLD void m17_tx_start(m17_tx_t *t)
     int i;
     m17_lsf_set_crc(&t->lsf);
     t->phase = t->n_pre > 0 ? M17_TX_PRE : M17_TX_LSF;
-    t->count = 0; t->stop_req = 0; t->fn = 0;
+    t->count = 0; t->stop_req = 0; t->fn = 0; t->prbs = 1;
+    if (t->mode == M17_TX_MODE_PACKET && (!t->pkt || t->pkt_len < 1 || t->pkt_len > M17_PKT_MAX)) t->phase = M17_TX_DONE;
     t->si = M17_SYMS; t->live = 0; t->sub = 0;
     for (i = 0; i < 9; i++) t->hist[i] = 0;
     t->n_frames = 0; t->n_vframes = 0;

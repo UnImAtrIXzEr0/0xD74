@@ -1,7 +1,7 @@
 /*
  * M17 (https://spec.m17project.org) frame-layer coding shared by m17_rx.c / m17_tx.c:
  * CRC-16 (poly 0x5935), Golay(24,12) for the LICH, base-40 callsigns, the type-3 -> type-4
- * interleaver (45x + 92x^2 mod 368), randomizer and puncture patterns P1 (LSF) / P2 (stream).
+ * interleaver (45x + 92x^2 mod 368), randomizer and puncture patterns P1 (LSF) / P2 (stream, BERT) / P3 (packet).
  * Constants and coding as M17 spec / libm17 (GPL-2.0-or-later); independent implementation.
  *
  * Bit conventions here: arrays of bits one per byte, frames MSB first.
@@ -19,6 +19,13 @@
 #define M17_SYNC_LSF   0x55F7u
 #define M17_SYNC_STR   0xFF5Du    /* = LSF with every symbol negated */
 #define M17_SYNC_EOT   0x555Du
+#define M17_SYNC_PKT   0x75FFu    /* Packet Mode frames */
+#define M17_SYNC_BERT  0xDF55u    /* = packet with every symbol negated; after a preamble that begins -3 */
+
+#define M17_PKT_CHUNK  25         /* bytes of the packet in a frame (and a byte: last frame | counter << 2) */
+#define M17_PKT_MAX    825        /* a packet with its CRC: 33 frames */
+#define M17_PKT_SMS    0x05u      /* data type specifier: a NUL-terminated UTF-8 text */
+#define M17_BERT_BITS  197
 
 #define M17_TYPE_VOICE_3200 0x0005u   /* stream, voice (Codec2 3200), no encryption, CAN 0 (CAN: bits 7-10) */
 #define M17_TYPE_GNSS       0x0020u   /* META holds a GNSS record (bits 5-6 = 1) */
@@ -47,6 +54,11 @@ static inline int m17_type_ecd(unsigned t)
 {
     return m17_type_v3(t) ? (t & 0x0EF0u) == 0x0020u : (t & 0x78u) == 0x40u;
 }
+/* META holds Text Data (no encryption, META type 0; the draft: 3) */
+static inline int m17_type_text(unsigned t)
+{
+    return m17_type_v3(t) ? (t & 0x0EF0u) == 0x0030u : (t & 0x78u) == 0u;
+}
 static inline unsigned m17_type_can(unsigned t) { return m17_type_v3(t) ? t & 15u : t >> 7 & 15u; }
 
 typedef struct {                  /* link setup data, as on air (big-endian fields) */
@@ -54,6 +66,10 @@ typedef struct {                  /* link setup data, as on air (big-endian fiel
 } m17_lsf_t;
 
 uint16_t m17_crc(const uint8_t *p, int n);
+uint16_t m17_crc_more(uint16_t crc, const uint8_t *p, int n);    /* in pieces: begin with 0xFFFF */
+/* a text as a packet: the SMS type, the text (n bytes, up to the first NUL), a NUL, the CRC; returns its length, 0 = no
+   room in out[max] */
+int      m17_packet_sms(const char *text, int n, uint8_t *out, int max);
 void     m17_lsf_set_crc(m17_lsf_t *l);
 int      m17_lsf_crc_ok(const m17_lsf_t *l);
 
@@ -73,6 +89,15 @@ static inline int m17_intrl(int i) { return (int)((45u * (unsigned)i + 92u * (un
 int      m17_rand_bit(int i);                                     /* randomizer bit for type-4 bit i */
 int      m17_p1(int i);                                           /* 1 = keep coded bit i (LSF) */
 static inline int m17_p2(int i) { return i % 12 != 11; }
+static inline int m17_p3(int i) { return (i & 7) != 7; }         /* packet frames: 420 -> 368 bits */
+
+/* BERT: the PRBS9 x^9 + x^5 + 1 as the specification's generator makes it (state 1 at the start: 0000 1000 1100 ...) */
+static inline int m17_prbs9(uint16_t *st)
+{
+    int b = (*st >> 8 ^ *st >> 4) & 1;
+    *st = (uint16_t)((*st << 1 | (unsigned)b) & 0x1FFu);
+    return b;
+}
 
 /* 4FSK: dibit (b1 b0) -> symbol: 00 +1, 01 +3, 10 -1, 11 -3 */
 static inline int m17_sym(int dibit) { return dibit == 1 ? 3 : dibit == 0 ? 1 : dibit == 2 ? -1 : -3; }
