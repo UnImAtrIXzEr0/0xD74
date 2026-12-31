@@ -64,6 +64,7 @@ typedef struct {
     int      sacch_mask;
     unsigned src, dst;
     int      grp, in_call;
+    int      enc;                /* the call's cipher type (VCALL octet 7, bits 7-6; 0 = none): not 0 = shown, not played */
     /* stats */
     uint32_t n_sync, n_fly, n_lich_ok, n_lich_bad, n_sacch_ok, n_sacch_bad;
     uint32_t n_facch_ok, n_facch_bad, n_hdr, n_term, n_vframes, n_late, n_early;

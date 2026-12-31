@@ -132,6 +132,7 @@ NX_COLD static void emit_voice(nxdn_rx_t *n, int ofs)
         fr[(int)rY[i]][(int)rZ[i]] = (char)(n->soft[ofs + 2 * i + 1] > K5_ERASE);
     }
     n->n_vframes++;
+    if (n->in_call && n->enc) return;                  /* ciphered: noise to us */
     if (n->voice_cb) n->voice_cb(n->ctx, fr);
 }
 
@@ -151,6 +152,7 @@ NX_COLD static void l3_call(nxdn_rx_t *n, const uint8_t *l3, int kind)
     } else {
         if (kind == 0) n->n_hdr++; else n->n_late++;
         n->in_call = 1;
+        n->enc = (int)l3_bits(l3, 56, 2);               /* cipher type: 1 scramble, 2 DES, 3 AES */
         if (n->call_cb) n->call_cb(n->ctx, kind, n->src, n->dst, n->grp, n->ran);
     }
 }

@@ -1554,7 +1554,7 @@ COLD static void on_nxdn_call(void *ctx, int kind, unsigned src, unsigned dst, i
         for (i = 0; i < 12; i++) ann_payload[i] = 0;
         ann_payload[0] = (uint8_t)(src >> 8); ann_payload[1] = (uint8_t)src;
         ann_payload[2] = (uint8_t)(dst >> 8); ann_payload[3] = (uint8_t)dst;
-        ann_payload[4] = (uint8_t)grp; ann_payload[5] = (uint8_t)band; ann_payload[6] = (uint8_t)ran; ann_payload[7] = (uint8_t)kind;
+        ann_payload[4] = (uint8_t)grp; ann_payload[5] = (uint8_t)band; ann_payload[6] = (uint8_t)((ran & 63) | (nxs[band & 1]->enc ? 0x80 : 0)); ann_payload[7] = (uint8_t)kind;   /* [6] bit 7: ciphered */
         ann_cmd = 0x5D; ann_len = 12;
         ann_src = src; ann_dst = dst;
         ann_band = band; ann_tick = blocks;

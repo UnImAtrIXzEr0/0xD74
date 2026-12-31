@@ -932,7 +932,7 @@ static void ysf_msg(const volatile uint8_t *d)
 
 /* current NXDN call (for the SD lookup answer, as dmr_src ...) */
 static uint32_t nx_src, nx_dst;
-static int nx_grp, nx_ran;
+static int nx_grp, nx_ran, nx_enc;
 static void nxdn_ds(int band)
 {
     /* UR as the channel's: "NX202", "NX202/5" (RAN, if not 1), "N26363/6", "NXPC4128", "NXP41280" */
@@ -950,7 +950,8 @@ static void nxdn_ds(int band)
     if (name && name[0]) { for (s = name; *s && p < msg + 11; ) *p++ = *s++; p = put_s(p, " ("); p = put_s(p, ran); *p++ = ')'; }
     else p = put_s(p, ran);
     *p = 0;
-    ds_lines(nx_grp ? a : "Private Call", ran, name);
+    if (nx_enc) *put_s(put_s(msg, "ENC "), ran) = 0;     /* ciphered: shown, the DSP does not play it */
+    ds_lines(nx_grp ? a : "Private Call", ran, nx_enc ? "Encrypted" : name);
     ds_call(band, my, "NXDN", ur, 0, msg);
 }
 
@@ -958,7 +959,7 @@ static void nxdn_ds(int band)
 static void nxdn_msg(const volatile uint8_t *d)
 {
     nx_src = ((uint32_t)d[0] << 8) | d[1]; nx_dst = ((uint32_t)d[2] << 8) | d[3];
-    nx_grp = d[4] != 0; nx_ran = d[6] & 63;
+    nx_grp = d[4] != 0; nx_ran = d[6] & 63; nx_enc = d[6] >> 7;
     if (lh.live && (lh.ysf != 2 || lh.src != nx_src || lh.dst != nx_dst)) call_change();
     if (!lh.live) lh_start(2, d[5] & 1, nx_src, nx_dst, !nx_grp, 0);
     call_band = d[5] & 1; call_live = 1;

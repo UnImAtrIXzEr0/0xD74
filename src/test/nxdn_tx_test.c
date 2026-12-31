@@ -61,6 +61,7 @@ static double gauss(void)
 }
 
 static nxdn_rx_t nx;
+static int enc;
 static void rx_block(int16_t *b48)
 {
     for (int i = 0; i < 24; i++) {
@@ -81,6 +82,7 @@ int main(int argc, char **argv)
     while (ai < argc && argv[ai][0] == '-') {
         if (!strcmp(argv[ai], "-n") && ai + 1 < argc) { noise_rms = atof(argv[ai + 1]); ai += 2; }
         else if (!strcmp(argv[ai], "-i")) { invert = 1; ai++; }
+        else if (!strcmp(argv[ai], "-enc")) { enc = 1; ai++; }      /* a ciphered call: seen, no voice frame comes out */
         else if (!strcmp(argv[ai], "-z") && ai + 1 < argc) {
             /* noise only: no call may be reported, no voice frame may reach the vocoder */
             double secs = atof(argv[ai + 1]);
@@ -110,7 +112,7 @@ int main(int argc, char **argv)
     }
 
     memset(&tx, 0, sizeof tx);
-    tx.src = 12345; tx.dst = 202; tx.grp = 1; tx.ran = 1;
+    tx.src = 12345; tx.dst = 202; tx.grp = 1; tx.ran = 1; tx.cipher = enc ? 2 : 0;
     tx.n_pre = 48; tx.n_hdr = 3; tx.n_term = 2; tx.amp = 8000.0f; tx.voice = vsrc;
     nxdn_rx_init(&nx, vcb, ccb, 0);
     for (int i = 0; i < 400; i++) { memset(b, 0, sizeof b); rx_block(b); }
@@ -140,7 +142,7 @@ int main(int argc, char **argv)
         if (nx.n_hdr != 3) { printf("FAIL: headers\n"); fails++; }
         if (nx.n_term != 2) { printf("FAIL: terminators\n"); fails++; }
         if (nx.n_lich_bad > 2 || nx.n_sacch_bad || nx.n_facch_bad) { printf("FAIL: LICH/SACCH/FACCH errors\n"); fails++; }
-        if (nmatch != ns || nr != ns) { printf("FAIL: voice\n"); fails++; }
+        if (enc ? nr != 0 || !nx.enc : nmatch != ns || nr != ns) { printf("FAIL: voice\n"); fails++; }
     }
     if (got_src != 12345 || got_dst != 202 || got_grp != 1 || got_ran != 1) { printf("FAIL: call info\n"); fails++; }
     if (argc > ai + 1) { FILE *w = fopen(argv[ai + 1], "wb"); wav_hdr(w, na); fwrite(all, 2, na, w); fclose(w); }
