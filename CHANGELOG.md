@@ -24,7 +24,7 @@ see [README](README.md#what-has-been-tested).
 - **DMR, YSF, NXDN, M17, P25, transmit:** the radio's modulator does not pass the lowest frequencies, so the four levels wandered against
   the carrier with the data (measured on V2.15-f5: up to 125 Hz, after an M17 call the carrier was 900 Hz off). The signal is now
   shaped beforehand to cancel this. The first 0.1 s is a bare carrier instead of D-STAR's preamble. FM and D-STAR are not changed.
-  Not measured on a radio yet.
+  Measured on a cable with a first setting (test firmware V2.15-T3): it works in all five modes; the final setting is computed from that.
 - **New name: Kenwouldn't** in the installer, the build script, the codeplug editor and the README. File names, the folder
   `/KENWOOD/TH-D74/0XD74/` on the microSD and the hotspot identification stay as they were.
 - **Menu 996 is now Frequency Trim** and corrects the radio's reference oscillator: both bands, transmit and receive, in every mode, FM and

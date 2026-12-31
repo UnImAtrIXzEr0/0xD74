@@ -3648,14 +3648,17 @@ static const float tx_meas_dc[6] = { 0.0f, 0.3f, 0.6f, 0.9f, 1.2f, -0.3f };
    low-frequency content (burst means). Pre-distort with the inverse of a first-order high-pass of
    time constant tau: y = x + s / (tau*fs), s = leaky integral of x (leak TX_HPC_LEAK s keeps it
    bounded: the cascade is then a high-pass with time constant ~TX_HPC_LEAK). 0 = off.
-   51 ms measured on a cable, 2026-12-31: after the M17 end marker the carrier came back from -902 to -511 Hz in 29 ms.
-   After our output the DSP only scales, so the high-pass is in the radio's hardware. Without this the four levels
-   wander against the carrier with the data (computed, rms: YSF 88 Hz, M17 73, P25 51, NXDN 45, DMR 42; with it 26, 14, 5, 11, 23) */
+   65 ms: fits what came out after the M17 end marker on a cable (2026-12-31), without compensation (-902 Hz, 29 ms later
+   -511) and with one made for 51 ms (+180 .. +270, 30 ms later +200: too much). After our output the DSP only scales, so
+   the high-pass is in the radio's hardware. Measured with 51 ms / 1 s, levels' centre against the carrier, without / with:
+   DMR -108 / -18 Hz, YSF -31 / -3, NXDN +56 / +11, M17 +39 / +22, P25 +20 / -5. A lasting imbalance of the data (computed:
+   up to 117 Hz) comes back within a few leak times: the hardware cannot hold it. Computed for 65 ms / 2 s, wander rms
+   over 28 s of voice: DMR 52 to 21, YSF 80 to 19, NXDN 40 to 5, M17 64 to 16, P25 42 to 3; largest output 16500 of 32767 */
 #ifndef TX_HPC_MS
 #define TX_HPC_MS 0, 10, 15, 22, 33, 50, 75, 110
 #endif
 #ifndef TX_HPC_LEAK
-#define TX_HPC_LEAK 1.0f
+#define TX_HPC_LEAK 2.0f
 #endif
 static const float tx_hpc_ms[8] = { TX_HPC_MS };
 static float tx_hpc_s;

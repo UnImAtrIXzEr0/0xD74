@@ -18,7 +18,7 @@ LOGO      ?= --image boot_logo.png
 # DV-mode 4FSK modulator gain/DC/high-pass per band, DMR wake-up/header/slot settings, test default target.
 # TX_SWEEP: number of key-ups (since power-on) allowed to be digital; the stock default (8) is a test limit.
 # Never add the calibration switches (TX_WAKE_SWEEP, TX_SHIFT_SWEEP, TX_DL_SWEEP, TX_B_SWEEP) here.
-TX_HPC    := '-DTX_HPC_MS=51,51,51,51,51,51,51,51'
+TX_HPC    := '-DTX_HPC_MS=65,65,65,65,65,65,65,65'
 DSP_FLAGS  = '-DTX_DV_K=1.62f,1.62f,1.62f,1.62f,1.62f,1.62f,1.62f,1.62f' '-DTX_DV_DC=0,0,0,0,0,0,0,0' \
              $(TX_HPC) '-DTX_WAKE=40' '-DTX_NHDR=10' '-DTX_DUP=1' '-DTX_SWEEP=100000' \
              '-DTX_FLCO=3' '-DTX_DST=9990u'
@@ -57,7 +57,7 @@ endif
 DSP_DBG   += -DSLOTKEY
 # for the measurements key-ups take turns from power-on: 1 both new, 2 only the bare carrier at the start, 3 only the
 # high-pass compensation, 4 neither (as V2.15-f5), 5 = 1 ... (status packet 0xA5000004 has the setting, counted from 0)
-TX_HPC    := '-DTX_HPC_MS=51,0,51,0,51,0,51,0' '-DTX_PRE_DV=0xCC'
+TX_HPC    := '-DTX_HPC_MS=65,0,65,0,65,0,65,0' '-DTX_PRE_DV=0xCC'
 LOGO      :=
 ARM_SK    := SLOTKEY=1 VERSION=V2.15-T3
 endif
