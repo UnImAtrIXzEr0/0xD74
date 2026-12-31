@@ -24,7 +24,9 @@
 #define M17_LOST_SAMPLES (15u * M17_SYMS * DMR_SPS / 2u)
 
 typedef void (*m17_voice_cb)(void *ctx, const uint8_t c2[8]);
-/* kind 0 = LSF (start), 1 = LSF rebuilt from the LICH (late entry), 2 = end of stream; src/dst NUL-terminated */
+/* kind 0 = LSF (start), 1 = LSF rebuilt from the LICH (late entry), 2 = end of stream, 3 = the same call, its caller known
+   only now; src/dst NUL-terminated. src is the caller: behind a repeater or gateway the station it relays (Extended
+   Callsign Data in META), if it says so, else the LSF's source */
 typedef void (*m17_call_cb)(void *ctx, int kind, const char *src, const char *dst, uint16_t type);
 
 typedef struct {
@@ -58,6 +60,8 @@ typedef struct {
     m17_lsf_t lsf;
     uint8_t  lich_buf[30];
     int      lich_mask;
+    uint8_t  caller[6];          /* src as on air */
+    int      ecd;                /* it is from Extended Callsign Data */
     char     src[12], dst[12];
     uint16_t fn;
     uint32_t last_ok_t;

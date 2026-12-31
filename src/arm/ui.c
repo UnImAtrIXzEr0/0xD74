@@ -963,7 +963,8 @@ void ui_nxdn_name(uint32_t id)
     if (id == nx_src) call_do(CALL_NAME, 0);
 }
 
-/* M17 (DSP cmd 0x5F): src[6] dst[6] (base-40, big-endian), band, type hi, type lo, kind (0 LSF, 1 late entry) */
+/* M17 (DSP cmd 0x5F): caller[6] dst[6] (base-40, big-endian), band, type hi, type lo, kind (0 LSF, 1 late entry, 3 the call
+   shown, its caller behind the repeater known only now) */
 static void m17_call(const volatile uint8_t *in, char *out)    /* base-40 -> text, as libm17 (no 64-bit maths) */
 {
     static const char cmap[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/.";
@@ -995,6 +996,14 @@ static void m17_msg(const volatile uint8_t *d)
     m17_call(d, src); m17_call(d + 6, dst);
     for (i = 0; src[i] || lh.call[i]; i++) if (src[i] != lh.call[i]) { same = 0; break; }
     for (i = 0; same && (dst[i] || lh.dcall[i]); i++) if (dst[i] != lh.dcall[i]) same = 0;
+    if (d[15] == 3 && lh.live && lh.ysf == 3 && lh.band == (d[12] & 1) && !same) {      /* one call, one line in LASTHEARD.CSV: under its caller */
+        for (i = 0; dst[i] && dst[i] == lh.dcall[i]; i++) ;
+        if (dst[i] == lh.dcall[i]) {
+            for (i = 0; i < 10 && src[i]; i++) lh.call[i] = src[i];
+            lh.call[i] = 0;
+            same = 1;
+        }
+    }
     if (lh.live && (lh.ysf != 3 || !same)) call_change();
     if (!lh.live) {
         lh_start(3, d[12] & 1, 0, 0, 0, src);

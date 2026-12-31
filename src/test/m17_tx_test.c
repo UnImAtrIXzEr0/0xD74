@@ -1,10 +1,12 @@
 /* Host test for m17_tx / m17_rx: an M17 voice call rendered to 48 kHz baseband and received by
  * dmr_rx (front end) + m17_rx: LSF callsigns, stream frames, Codec2 payload bytes compared with what was sent.
- *   m17_tx_test [-n noise_rms] [-i] [-late seconds] [-meta] [-type hex] [-after hex] [-fade ms] [-nosync] [-1] [-busy] [-z seconds] [baseband.wav]
+ *   m17_tx_test [-n noise_rms] [-i] [-late seconds] [-meta] [-type hex] [-after hex] [-fade ms] [-ecd 1..3] [-nosync] [-1] [-busy] [-z seconds] [baseband.wav]
  *   -meta: the sender changes META with every superframe, as position or text in it does
  *   -type: the call's TYPE field; no voice may come out if m17_type_mute says so
  *   -after: before it another caller's with this TYPE, left in the middle: the receiver stands still (squelch closed)
  *           until this call; with -late its LSF is lost too
+ *   -ecd: a repeater N0CALL relays N7ORIG (Extended Callsign Data): 1 from the LSF on, 2 only from the third superframe on, in
+ *         turn with text and with an empty field, 3 as 1, and N8NEXT follows within the call without an LSF
  *   -nosync: noise in place of every fifth frame's sync word: these frames are read all the same (all but 2)
  *   -1: one decode stage per block, as on the DSP; -busy: and none at all in one block of ten or the one after it
  *   -fade: noise in place of the signal for that long, once a second: no wrong voice, no end of the call, and the voice goes
@@ -45,12 +47,12 @@ static void vcb(void *c, const uint8_t c2[8])
     else if (nr >= ns) return;                    /* the end of a call before this one (-after) */
     nr++;
 }
-static int ncall[3]; static char got_src[12], got_dst[12];
+static int ncall[4]; static char got_src[12], got_dst[12];
 static void ccb(void *c, int k, const char *s, const char *d, uint16_t type)
 {
     (void)c;
-    if (k >= 0 && k < 3) ncall[k]++;
-    if (k < 2) { strcpy(got_src, s); strcpy(got_dst, d); printf("  call %s: %s -> %s type %04X\n", k ? "late entry" : "LSF", s, d, type); }
+    if (k >= 0 && k < 4) ncall[k]++;
+    if (k != 2) { strcpy(got_src, s); strcpy(got_dst, d); printf("  call %s: %s -> %s type %04X\n", k == 3 ? "caller" : k ? "late entry" : "LSF", s, d, type); }
 }
 static void wav_hdr(FILE *f, unsigned n)
 {
@@ -97,7 +99,7 @@ int main(int argc, char **argv)
     int16_t b[24];
     int nfade = 0, blocks = 0, stopped = 0, fails = 0, ai = 1;
     double late = 0, zs = 0;
-    int meta = 0, type = M17_TYPE_VOICE_3200, mute, after = -1;
+    int ecd = 0, meta = 0, type = M17_TYPE_VOICE_3200, mute, after = -1;
     /* TYPE -> 0 play, 1 data, 2 encrypted */
     static const uint16_t ty[][2] = {
         { 0x0005, 0 }, { 0x0025, 0 }, { 0x0785, 0 },                    /* voice; position in META; CAN 15 */
@@ -111,6 +113,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[ai], "-late") && ai + 1 < argc) { late = atof(argv[ai + 1]); ai += 2; }
         else if (!strcmp(argv[ai], "-z") && ai + 1 < argc) { zs = atof(argv[ai + 1]); ai += 2; }
         else if (!strcmp(argv[ai], "-fade") && ai + 1 < argc) { fade = atoi(argv[ai + 1]); ai += 2; }
+        else if (!strcmp(argv[ai], "-ecd") && ai + 1 < argc) { ecd = atoi(argv[ai + 1]); ai += 2; }
         else if (!strcmp(argv[ai], "-i")) { invert = 1; ai++; }
         else if (!strcmp(argv[ai], "-meta")) { meta = 1; ai++; }
         else if (!strcmp(argv[ai], "-type") && ai + 1 < argc) { type = (int)strtol(argv[ai + 1], 0, 16); ai += 2; }
@@ -119,7 +122,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[ai], "-busy")) { one_stage = busy = 1; ai++; }
         else if (!strcmp(argv[ai], "-1")) { one_stage = 1; ai++; }
         else if (!strcmp(argv[ai], "-c2") && ai + 1 < argc) { c2f = fopen(argv[ai + 1], "rb"); ai += 2; }
-        else { fprintf(stderr, "usage: m17_tx_test [-n noise] [-i] [-late s] [-meta] [-type hex] [-after hex] [-fade ms] [-nosync] [-1] [-busy] [-z s] [baseband.wav]\n"); return 2; }
+        else { fprintf(stderr, "usage: m17_tx_test [-n noise] [-i] [-late s] [-meta] [-type hex] [-after hex] [-fade ms] [-ecd 1..3] [-nosync] [-1] [-busy] [-z s] [baseband.wav]\n"); return 2; }
     }
     dmr_rx_init(&fe, 0, 0, 0); fe.dmr_off = 0;
     ysf_rx_init(&ys, &fe, 0, 0, 0);
@@ -153,6 +156,7 @@ int main(int argc, char **argv)
     m17_call_encode("M17-672 E", tx.lsf.dst);
     tx.lsf.type[0] = (uint8_t)(type >> 8); tx.lsf.type[1] = (uint8_t)type;
     mute = m17_type_mute((unsigned)type) != 0;
+    if (ecd == 1 || ecd == 3) { tx.lsf.type[1] |= 0x40; m17_call_encode("N7ORIG", tx.lsf.meta); }
     tx.n_pre = 1; tx.amp = 8000.0f; tx.voice = vsrc;
     late_skip = (int)(late / 0.02);
     for (int i = 0; i < 400; i++) { memset(b, 0, sizeof b); rx_block(b); }
@@ -161,6 +165,14 @@ int main(int argc, char **argv)
         if (!stopped && ns >= NV) { m17_tx_stop(&tx); stopped = 1; }
         if (meta && tx.phase == M17_TX_STREAM && tx.si >= M17_SYMS && tx.fn && tx.fn % 6 == 0) {
             tx.lsf.meta[0] = (uint8_t)(tx.fn / 6); tx.lsf.meta[3] ^= 0x5A; tx.lsf.meta[12] = (uint8_t)(tx.fn / 6);
+            m17_lsf_set_crc(&tx.lsf);
+        }
+        if (ecd > 1 && tx.phase == M17_TX_STREAM && tx.si >= M17_SYMS && tx.fn && tx.fn % 6 == 0) {
+            int sf = tx.fn / 6;
+            memset(tx.lsf.meta, 0, 14); tx.lsf.type[1] = (uint8_t)(type | 0x40);
+            if (ecd == 3) m17_call_encode(sf < 10 ? "N7ORIG" : "N8NEXT", tx.lsf.meta);
+            else if (sf < 3 || sf % 3 == 1) { tx.lsf.type[1] = (uint8_t)type; memcpy(tx.lsf.meta, "\x11Hello", 6); }
+            else if (sf % 3 == 0) m17_call_encode("N7ORIG", tx.lsf.meta);      /* else empty */
             m17_lsf_set_crc(&tx.lsf);
         }
         m17_tx_render(&tx, b, 24);
@@ -184,6 +196,12 @@ int main(int argc, char **argv)
            mr.n_sync, mr.n_fly, mr.n_lsf_ok, mr.n_lsf_bad, mr.n_str, mr.n_lich_ok, mr.n_lich_bad, mr.n_drop, mr.n_late,
            mr.n_end, mr.n_vframes, mr.pol);
     printf("voice: %d of %d sent frames received exact (first match at %d)\n", nmatch, ns, first_ok);
+    if (ecd) {                                       /* calls: LSF or late entry, then the caller or the next call */
+        const char *who = ecd == 3 ? "N8NEXT" : "N7ORIG";
+        if (!strcmp(got_src, who)) strcpy(got_src, "N0CALL");
+        else { printf("FAIL: caller '%s', not %s\n", got_src, who); fails++; }
+        if (ncall[3] != (ecd == 2) || ncall[0] + ncall[1] != (ecd == 3 ? 2 : 1)) { printf("FAIL: calls %d %d %d\n", ncall[0], ncall[1], ncall[3]); fails++; }
+    }
     if (strcmp(got_src, "N0CALL") || strcmp(got_dst, "M17-672 E")) { printf("FAIL: callsigns '%s' '%s'\n", got_src, got_dst); fails++; }
     if (fade) {
         int lost = 2 * (fade / 40 + 2) * nfade;       /* the frames it touches */

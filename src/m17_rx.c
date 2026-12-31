@@ -172,10 +172,36 @@ static void str_end(m17_rx_t *m)
     if (m->call_cb) m->call_cb(m->ctx, 2, m->src, m->dst, 0);
 }
 
+static void set_caller(m17_rx_t *m, const uint8_t *call)
+{
+    int i;
+    for (i = 0; i < 6; i++) m->caller[i] = call[i];
+    m17_call_decode(m->caller, m->src);
+}
+
+/* the originator in an LSF's Extended Callsign Data (field 1), 0 if none: gateways send it empty at times, too. A callsign
+   is a number below 40^9 (0xEE6B28000000), what is above are broadcast, hash and reserved addresses */
+M17_COLD static const uint8_t *ecd_caller(const m17_lsf_t *l)
+{
+    const uint8_t *c = l->meta;
+    if (!m17_type_ecd((unsigned)(l->type[0] << 8 | l->type[1]))) return 0;
+    if (!(c[0] | c[1] | c[2] | c[3] | c[4] | c[5])) return 0;
+    return ((uint32_t)c[0] << 16 | (uint32_t)c[1] << 8 | c[2]) < 0xEE6B28u ? c : 0;
+}
+
+static int differ(const uint8_t *a, const uint8_t *b)       /* two callsigns */
+{
+    int i;
+    for (i = 0; i < 6; i++) if (a[i] != b[i]) return 1;
+    return 0;
+}
+
 M17_COLD static void set_call(m17_rx_t *m, int kind)
 {
     uint16_t type = (uint16_t)(m->lsf.type[0] << 8 | m->lsf.type[1]);
-    m17_call_decode(m->lsf.src, m->src);
+    const uint8_t *e = ecd_caller(&m->lsf);
+    m->ecd = e != 0;
+    set_caller(m, e ? e : m->lsf.src);
     m17_call_decode(m->lsf.dst, m->dst);
     m->in_call = 1;
     m->mute = m17_type_mute(type);
@@ -188,8 +214,9 @@ M17_COLD static void set_call(m17_rx_t *m, int kind)
    the time limits. The same call stays as its LSF said, with one exception: muted, but voice after all */
 M17_COLD static int other_call(const m17_rx_t *m, const m17_lsf_t *l)
 {
-    int i;
-    for (i = 0; i < 6; i++) if (l->src[i] != m->lsf.src[i] || l->dst[i] != m->lsf.dst[i]) return 1;
+    const uint8_t *e = ecd_caller(l);
+    if (differ(l->src, m->lsf.src) || differ(l->dst, m->lsf.dst)) return 1;
+    if (e && m->ecd && differ(e, m->caller)) return 1;      /* the next station over the same repeater */
     return m->mute && !m17_type_mute((unsigned)(l->type[0] << 8 | l->type[1]));
 }
 
@@ -247,6 +274,11 @@ M17_COLD static void service_frame(m17_rx_t *m)
             if (m17_lsf_crc_ok(l)) {
                 m->lich_mask = 0;
                 if (!m->in_call || other_call(m, l)) { m->lsf = *l; m->pol = m->fg > 0 ? -1 : 1; set_call(m, 1); }
+                else if (!m->ecd && ecd_caller(l)) {   /* a gateway sends text or a position in turn with it */
+                    int nw = differ(ecd_caller(l), m->caller);
+                    set_caller(m, ecd_caller(l)); m->ecd = 1;
+                    if (nw && m->call_cb) m->call_cb(m->ctx, 3, m->src, m->dst, (uint16_t)(m->lsf.type[0] << 8 | m->lsf.type[1]));
+                }
             }
         }
         if (!m->in_call && errs > 2) { m->stage = 0; m->n_drop++; return; }   /* random words pass 4 Golay checks

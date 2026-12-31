@@ -11,7 +11,7 @@
  * cmd 0x5B (YSF) payload: source callsign[10] (space padded), band, DG-ID, FICH DT
  * cmd 0x5D (NXDN) payload: src[2] dst[2] (big-endian), group, band, RAN, kind
  * cmd 0x59 (P25) payload: src[3] dst[3] (big-endian), LCF, band, NAC[2]
- * cmd 0x5F (M17) payload: src[6] dst[6] (base-40 callsigns, big-endian), band, type[2], kind
+ * cmd 0x5F (M17) payload: caller[6] dst[6] (base-40 callsigns, big-endian), band, type[2], kind
  * cmd 0x5E (POCSAG page chunk, 16 B) see src/dsp/hook.c pg_send
  * cmd 0x5C (call ended) payload: band
  */

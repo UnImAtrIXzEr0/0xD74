@@ -37,6 +37,8 @@ static inline int m17_type_mute(unsigned t)
     if (!(t & 1u)) return 0;
     return t >> 3 & 3u ? 2 : (int)(t >> 1 & 1u);
 }
+/* META holds Extended Callsign Data (spec 2, bits 5-6 = 2 without encryption): the station a repeater or gateway relays */
+static inline int m17_type_ecd(unsigned t) { return !m17_type_v3(t) && (t & 0x78u) == 0x40u; }
 static inline unsigned m17_type_can(unsigned t) { return m17_type_v3(t) ? t & 15u : t >> 7 & 15u; }
 
 typedef struct {                  /* link setup data, as on air (big-endian fields) */

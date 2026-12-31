@@ -1505,14 +1505,15 @@ COLD static void on_m17_voice(void *ctx, const uint8_t c2[8])
     c2_rep = 0;
 }
 
-/* M17 call -> ARM display (cmd 0x5F, 16 bytes: src[6] dst[6] (base-40, big-endian), band, type hi, type lo, kind) */
+/* M17 call -> ARM display (cmd 0x5F, 16 bytes: caller[6] dst[6] (base-40, big-endian), band, type hi, type lo, kind) */
 COLD static void on_m17_call(void *ctx, int kind, const char *src, const char *dst, uint16_t type)
 {
     m17_rx_t *m = m17s[(int)(intptr_t)ctx & 1];
     int band = (int)(intptr_t)ctx, i;
     (void)src; (void)dst;
     if (kind == 2) { ann_last_block = blocks; c2_rep = C2_REPEAT; return; }   /* stream end: nothing to conceal */
-    for (i = 0; i < 6; i++) { ann_payload[i] = m->lsf.src[i]; ann_payload[6 + i] = m->lsf.dst[i]; }
+    if (kind == 3 && ann_pending && ann_cmd == 0x5F && ann_band == band) kind = ann_payload[15];   /* its start has not gone out yet: one message */
+    for (i = 0; i < 6; i++) { ann_payload[i] = m->caller[i]; ann_payload[6 + i] = m->lsf.dst[i]; }
     ann_payload[12] = (uint8_t)band; ann_payload[13] = (uint8_t)(type >> 8); ann_payload[14] = (uint8_t)type;
     ann_payload[15] = (uint8_t)kind;
     ann_cmd = 0x5F; ann_len = 16;

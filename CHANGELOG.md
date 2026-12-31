@@ -11,6 +11,8 @@ see [README](README.md#what-has-been-tested).
 ### Added
 - **Codeplug editor:** a backup can be put back, from the browser's list or from a file. It becomes a list of changes to look through before
   writing. Calibration, factory data and pairings are not touched.
+- **M17 caller behind a repeater or gateway:** if the repeater names the station it relays (Extended Callsign Data), the display and
+  LASTHEARD.CSV show that station instead of the repeater. Not tried on a radio yet.
 - **`tools/thd74dbg.py shot --read`:** a copy of the radio's screen from a normal build, by reading only. Not tried on a radio yet.
 
 ### Changed
