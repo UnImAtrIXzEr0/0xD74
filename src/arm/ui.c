@@ -33,6 +33,7 @@
 #include <stdint.h>
 #include "m17_text.h"
 #include "m17_pos.h"
+#include "dmr_ta.h"
 #include "pos.h"
 #include "dapnet.h"
 #include "../m17.h"
@@ -726,6 +727,17 @@ static void ds_end(void)
     mode_icon_sync(ds.band);
 }
 
+/* the caller's talker alias (dmr_ta.h), written by the DSP-control task (ui_dmr_ta), read by whoever draws the call */
+static dmr_ta_t dmr_ta;
+/* the alias of the DMR call of src into t ("" = none) */
+static void dmr_ta_get(uint32_t src, int p25, char t[DMR_TA_MAX + 1])
+{
+    uint32_t c = irq_off();
+    int i = 0;
+    if (!p25 && dmr_ta.src == src) for (; i < DMR_TA_MAX && dmr_ta.txt[i]; i++) t[i] = dmr_ta.txt[i];
+    t[i] = 0;
+    irq_back(c);
+}
 /* ---- last heard: one CSV line per received call (sdlook.c appends it to LASTHEARD.CSV) ---- */
 #define TIME_GET   ((void (*)(uint8_t *, int))0xc001a89fu)   /* 6 bytes YY MM DD hh mm ss (binary); 1 = read the RTC */
 void sd_log_line(const char *s, unsigned n);                            /* sdlook.c */
@@ -755,6 +767,7 @@ static void lh_end(void)
     char *p = line, *e = line + sizeof line - 3;
     uint8_t t1[6];
     const char *call = 0, *name = 0;
+    static char ta[DMR_TA_MAX + 1], tac[9];
     int32_t secs;
     if (!lh.live) return;
     lh.live = 0;
@@ -767,7 +780,11 @@ static void lh_end(void)
     p = put_dec(p, lh.freq / 1000000u); *p++ = '.';
     { uint32_t f = lh.freq % 1000000u; int k; for (k = 100000; k; k /= 10) *p++ = (char)('0' + f / (uint32_t)k % 10); }
     *p++ = ',';
-    if (!lh.ysf || lh.ysf == 4) { p = put_dec(p, lh.src); sd_dmr_lookup(lh.src, &call, &name); }   /* P25 IDs: DMR IDs */
+    if (!lh.ysf || lh.ysf == 4) {                                                                  /* P25 IDs: DMR IDs */
+        p = put_dec(p, lh.src); sd_dmr_lookup(lh.src, &call, &name);
+        dmr_ta_get(lh.src, lh.ysf, ta);
+        dmr_ta_names(ta, call, name, tac, &call, &name);                                           /* as the display had it */
+    }
     else if (lh.ysf == 2) { p = put_dec(p, lh.src); sd_nxdn_lookup(lh.src, &call, &name); }
     *p++ = ',';
     p = put_txt(p, e, (lh.ysf == 1 || lh.ysf == 3) ? lh.call : (call ? call : "")); *p++ = ',';
@@ -794,6 +811,10 @@ static uint32_t dmr_nac;                        /* P25 call: NAC + 1 (p25_nac_rx
 static void dmr_ds(int band, const char *call, const char *name)
 {
     char my[12], ur[12], msg[32], *p;
+    static char ta[DMR_TA_MAX + 1], tac[9];               /* static: no more stack (the Fs and UI tasks draw calls too); only
+                                                             the call's holder is here (call_do) */
+    dmr_ta_get(dmr_src, dmr_p25, ta);                     /* database and alias: dmr_ta_names says which stands where */
+    dmr_ta_names(ta, call, name, tac, &call, &name);
     const char *q, *tg = 0;
     int ts = 0;                                           /* DMR timeslot that did not fit in UR */
     char nac[8];
@@ -1660,3 +1681,16 @@ void ui_ysf(const volatile uint8_t *d)  { call_do(CALL_MSG | 0x5B00u, d); }
 void ui_nxdn(const volatile uint8_t *d) { call_do(CALL_MSG | 0x5D00u, d); }
 void ui_m17(const volatile uint8_t *d)  { call_do(CALL_MSG | 0x5F00u, d); }
 void ui_end(void) { call_do(CALL_END, 0); }
+/* a talker alias block (DSP cmd 0x6B): [0..2] the caller's ID, [3] band | block << 1, [4..10] its 7 octets. When it
+   makes the text whole, or another text, the call shown is drawn again with it */
+void ui_dmr_ta(const volatile uint8_t *d)
+{
+    uint32_t src = ((uint32_t)d[0] << 16) | ((uint32_t)d[1] << 8) | d[2], c;
+    uint8_t b[7];
+    int i, chg;
+    for (i = 0; i < 7; i++) b[i] = d[4 + i];
+    c = irq_off();
+    chg = dmr_ta_put(&dmr_ta, src, d[3] >> 1 & 3, b);
+    irq_back(c);
+    if (chg && src == dmr_src && !dmr_p25) call_do(CALL_NAME, 0);
+}

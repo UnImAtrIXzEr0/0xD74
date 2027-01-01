@@ -459,6 +459,10 @@ static uint8_t ann_payload[16], ann_cmd = 0x5A, ann_len = 12;
 static char ann_call[10];
 static uint32_t ann_src, ann_dst, ann_last_block, ann_sent, ann_busy, ann_tick;
 static uint32_t ann_lc_t;          /* sample time of the shown call's last LC: its slot keeps the display (on_lc) */
+/* the shown call's talker alias (on_ta): */
+static uint8_t ta_blk[4][7] DDRBSS;
+static uint8_t ta_have DDRBSS, ta_todo DDRBSS;      /* bit per block: received in this call; not yet with the ARM */
+static uint32_t ta_blocks DDRBSS;
 static uint32_t ann_held;          /* debug: LCs of the other slot's call not shown while the shown call lasts */
 static int ann_band;
 static uint8_t ann_phase;
@@ -1268,6 +1272,7 @@ COLD static void on_lc(void *ctx, int dt, int flco, int fid, uint32_t dst, uint3
         ann_payload[11] = (uint8_t)ts_of(band, rxs[band & 1]->lc_ts);   /* timeslot, 0 = unknown */
         ann_src = src; ann_dst = dst;
         ann_cmd = 0x5A; ann_len = 12;              /* (a pending YSF / M17 announcement may have set 13 / 16) */
+        ta_have = 0; ta_todo = 0;                  /* the ARM starts the alias anew with this call, too */
         ann_band = band; ann_phase = 0; ann_tick = blocks;
         ann_pending = 1;
     } else if (ann_cmd == 0x5A && band == ann_band) {   /* slot not known at the call's start, or the same caller goes on on the */
@@ -1277,6 +1282,51 @@ COLD static void on_lc(void *ctx, int dt, int flco, int fid, uint32_t dst, uint3
     }
     ann_last_block = blocks;
     ann_lc_t = rxs[band & 1]->lc_ts;
+}
+
+/* Talker alias of the call shown (ETSI TS 102 361-2, 5.4.3: the caller's own text, up to 31 characters, in a header and
+   up to three blocks of the embedded signalling, in the place of an embedded LC; Motorola's "in-band caller alias" and
+   what MMDVMHost passes on or makes are this format). The blocks go to the ARM as they are (cmd 0x6B, ta_send), each
+   once a call and again when its content changes: it puts them together and reads the four character formats
+   (src/arm/dmr_ta.h). A block belongs to the call shown when it lies on the slot of that call's last LC. A block that
+   differs from the one we have starts the text anew, here as there: the blocks that stay the same go again too. */
+#ifdef HOST
+void (*sim_dmr_ta)(const uint8_t *);                /* hook_sim: takes each message as the ARM would */
+#endif
+COLD static void ta_send(void);
+COLD static void on_ta(void *ctx, uint32_t ts, int blk, const unsigned char *d)
+{
+    int band = (int)(intptr_t)ctx, i, same = 1;
+    if (ann_cmd != 0x5A || !ann_src || band != ann_band || (blocks - ann_last_block) > ANN_NEW_CALL_GAP) return;
+    if (!same_slot(ts, ann_lc_t) || slot_other(band, ts)) return;
+    blk &= 3;
+    for (i = 0; i < 7; i++) if (ta_blk[blk][i] != d[i]) same = 0;
+    if ((ta_have >> blk & 1) && same) return;
+    if (ta_have >> blk & 1) { ta_have = 0; ta_todo = 0; }   /* another text begins: as the ARM, all of it anew (dmr_ta_put) */
+    for (i = 0; i < 7; i++) ta_blk[blk][i] = d[i];
+    ta_have |= (uint8_t)(1 << blk); ta_todo |= (uint8_t)(1 << blk);
+    ta_blocks++;
+#ifdef HOST
+    ta_send();                                      /* no ARM, no mailbox to wait for (ann_poll) */
+#endif
+}
+
+/* the lowest block the ARM does not have yet: [0..2] the caller's ID, [3] band | block << 1, [4..10] its 7 octets */
+COLD static void ta_send(void)
+{
+    uint8_t c[12];
+    int i, b = 0;
+    while (b < 3 && !(ta_todo >> b & 1)) b++;
+    c[0] = (uint8_t)(ann_src >> 16); c[1] = (uint8_t)(ann_src >> 8); c[2] = (uint8_t)ann_src;
+    c[3] = (uint8_t)((ann_band & 1) | b << 1);
+    for (i = 0; i < 7; i++) c[4 + i] = ta_blk[b][i];
+    c[11] = 0;
+#ifdef HOST
+    if (sim_dmr_ta) sim_dmr_ta(c);
+#else
+    if (!mb_send(0x6B, c, 12)) return;
+#endif
+    ta_todo &= (uint8_t)~(1 << b);
 }
 
 #ifndef HOST
@@ -1403,6 +1453,7 @@ COLD static void ann_poll(int present)
         ann_pending = 1;
     }
     if (ann_pending && (ipc_quiet >= 2 || (blocks - ann_free_block) > ANN_FORCE)) ann_send();
+    else if (!ann_pending && ta_todo && ann_shown && ann_cmd == 0x5A && ipc_quiet >= 2) ta_send();
     else if (!ann_pending && pgq_head != pgq_tail && !mt_chunk && (ipc_quiet >= 2 || (blocks - pg_tick) > ANN_FORCE)) pg_send();
     else if (!ann_pending && mtq_head != mtq_tail && !pg_chunk && (ipc_quiet >= 2 || (blocks - pg_tick) > ANN_FORCE)) mt_send();
     else if (dr_pending() && ipc_quiet >= 2) dr_send();
@@ -1700,6 +1751,8 @@ COLD static void init_all(void)
     dmr_rx_init(&rxB, on_voice, on_event, (void *)(intptr_t)1);
     rxA.tsc = read_tsc; rxB.tsc = read_tsc;
     rxA.lc_cb = on_lc; rxB.lc_cb = on_lc;
+    rxA.ta_cb = on_ta; rxB.ta_cb = on_ta;
+    ta_have = 0; ta_todo = 0; ta_blocks = 0;
     rxA.data_cb = on_data; rxB.data_cb = on_data;
     aux_ysf = ysf_rx_init(&ysfA, &rxA, on_ysf_voice, on_ysf_call, (void *)(intptr_t)0);
     ysf_rx_init(&ysfB, &rxB, on_ysf_voice, on_ysf_call, (void *)(intptr_t)1);

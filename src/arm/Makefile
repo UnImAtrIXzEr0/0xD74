@@ -17,7 +17,7 @@ PYV  ?= ../../.venv/bin/python
 LOGO_OBJ   = $(if $(strip $(LOGO)),logo.o)
 LOGO_PATCH = $(if $(strip $(LOGO)),--bl c006270e=boot_logo:c00a8c14)
 
-callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c walk.c dualdv.c mmdvm.c digi.c modeicon.c pager_tx.c dapnet.c pgst.c pghot.c pos.c pos.h dmr_data.c dmr_sms.c dmr_sms.h logo.c link.ld $(BASE_FW)
+callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c walk.c dualdv.c mmdvm.c digi.c modeicon.c pager_tx.c dapnet.c pgst.c pghot.c pos.c pos.h dmr_ta.h dmr_data.c dmr_sms.c dmr_sms.h logo.c link.ld $(BASE_FW)
 	$(if $(strip $(LOGO)),$(PYV) ../../tools/boot_logo.py --full $(LOGO_BIN) $(LOGO))
 	$(if $(strip $(LOGO)),$(CC) $(CFLAGS) '-DLOGO_BIN="$(LOGO_BIN)"' -c logo.c -o logo.o)
 	$(CC) $(CFLAGS) -c callerid.c -o callerid.o

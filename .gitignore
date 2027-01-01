@@ -49,6 +49,8 @@ src/test/ambe_params
 src/test/csbk_wave
 src/test/dmr_tx_test
 src/test/dmr_lc_test
+src/test/dmr_ta_test
+src/test/dmr_ta_mmdvm_check
 src/test/ysf_tx_test
 src/test/dmr_cn_test
 src/test/p25_cn_test

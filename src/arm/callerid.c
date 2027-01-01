@@ -14,6 +14,7 @@
  * cmd 0x5F (M17) payload: caller[6] dst[6] (base-40 callsigns, big-endian), band, type[2], kind
  * cmd 0x5E (POCSAG page chunk, 16 B) see src/dsp/hook.c pg_send
  * cmd 0x5C (call ended) payload: band
+ * cmd 0x6B (DMR talker alias block) payload: src[3], band | block << 1, the block's 7 octets
  */
 #include <stdint.h>
 
@@ -38,6 +39,7 @@ void ui_nxdn(const volatile uint8_t *d);
 void ui_page(const volatile uint8_t *d);
 void ui_m17(const volatile uint8_t *d);
 void ui_p25(const volatile uint8_t *d);
+void ui_dmr_ta(const volatile uint8_t *d);
 
 void walk_msg(const volatile uint8_t *d);       /* walk.c */
 void pager_dsp(const volatile uint8_t *d);      /* pager_tx.c: page TX key / done */
@@ -76,6 +78,7 @@ uint64_t dmr_dsp_handler(uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)
     else if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x68u) crash_msg(DSP_MSG_DATA);      /* crash record -> SD */
     else if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x69u) pager_dsp(DSP_MSG_DATA);      /* POCSAG page TX */
     else if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x6Au) pager_dmr_rx(DSP_MSG_DATA);   /* DMR data burst */
+    else if ((h & 0xFu) == 0 && ((h >> 8) & 0xFFu) == 0x6Bu) ui_dmr_ta(DSP_MSG_DATA);      /* DMR talker alias block */
     else {
         pager_poll();
         if ((h & 0xFu) == 4u) mmdvm_rx_event(h, DSP_MSG_DATA);   /* MMDVM hotspot: band A stock RX events */

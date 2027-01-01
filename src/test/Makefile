@@ -146,6 +146,9 @@ dmr_cn_test: dmr_cn_test.c fmchan.h ../dmr_tx.c ../dmr_rx.c ../ambe_soft.c ../go
 # DMR LC error correction, header and embedded (src/dmr_rx.c): ./dmr_lc_test
 dmr_lc_test: dmr_lc_test.c ../dmr_rx.c ../ambe_soft.c ../golay24.c ../dmr_rx.h ../dmr_tx.c
 	$(CC) $(CFLAGS) -DHOST -o $@ dmr_lc_test.c ../dmr_tx.c ../ambe_soft.c ../golay24.c -lm
+# DMR talker alias (src/dmr_rx.c emb_lc, src/arm/dmr_ta.h): ./dmr_ta_test; a call with one for hook_sim: ./dmr_ta_test wave ...
+dmr_ta_test: dmr_ta_test.c ../dmr_rx.c ../ambe_soft.c ../golay24.c ../dmr_rx.h ../dmr_tx.c ../arm/dmr_ta.h
+	$(CC) $(CFLAGS) -DHOST -o $@ dmr_ta_test.c ../dmr_tx.c ../ambe_soft.c ../golay24.c -lm
 # bursts from dmr_tx_test decoded by MMDVMHost's own classes (needs ref/MMDVMHost clone; json stub only for Log.h)
 MMH    := ../../ref/MMDVMHost
 mmdvm_check: mmdvm_check.cpp
@@ -153,12 +156,17 @@ mmdvm_check: mmdvm_check.cpp
 	$(CXX) -std=c++17 -O1 -w -Istub -I$(MMH) -o $@ $< $(addprefix $(MMH)/,DMRSlotType.cpp DMREMB.cpp DMREmbeddedData.cpp \
 	    DMRFullLC.cpp DMRCSBK.cpp DMRLC.cpp AMBEFEC.cpp BPTC19696.cpp Golay2087.cpp Golay24128.cpp QR1676.cpp RS129.cpp \
 	    CRC.cpp Hamming.cpp Utils.cpp)
+# the talker alias as MMDVMHost sends it, read by our receiver:  ./dmr_ta_mmdvm_check | ./dmr_ta_test mmdvm
+dmr_ta_mmdvm_check: dmr_ta_mmdvm_check.cpp log_stub.cpp
+	mkdir -p stub/nlohmann && echo 'namespace nlohmann { struct json {}; }' > stub/nlohmann/json.hpp
+	$(CXX) -std=c++17 -O1 -w -include ctime -Istub -I$(MMH) -o $@ $^ $(addprefix $(MMH)/,DMRTA.cpp DMREmbeddedData.cpp DMRLC.cpp CRC.cpp \
+	    Hamming.cpp Utils.cpp)
 dmr_test: dmr_test.c ../dmr_rx.c ../ambe_soft.c ../golay24.c xombe_host.o
 	$(CC) $(CFLAGS) -o $@ $^ -lm
 ambe_file: ambe_file.c xombe_host.o
 	$(CC) $(CFLAGS) -o $@ $^ -lm
 clean:
-	rm -rf hook_sim pgst_gen pgst_test voc_compare dmr_test ambe_file ambe_params dmr_tx_test dmr_lc_test mmdvm_check stub ysf_tx_test ysf_mmdvm_check \
+	rm -rf hook_sim pgst_gen pgst_test voc_compare dmr_test ambe_file ambe_params dmr_tx_test dmr_lc_test dmr_ta_test dmr_ta_mmdvm_check mmdvm_check stub ysf_tx_test ysf_mmdvm_check \
 	    p25_test p25_tx_test imbe_enc_test xe_test mmdvm_com_test mmdvm_com.inc \
 	    hs_end_test hs_race_test hs_arm.inc hs_arm_race.inc hs_dsp.inc tsc_test voc_rest_test page_csv_test page_csv.inc mq_test mq.inc
 .PHONY: all clean
