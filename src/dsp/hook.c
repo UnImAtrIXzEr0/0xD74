@@ -1726,7 +1726,8 @@ COLD static void mute_update(void *frame_struct)
 typedef void (*txpack_t)(void *frame_struct, int pingpong);
 
 /* Speaker hand-over to the McASP TX DMA. The stock pack 0x11815120 copies the frame struct's four channels into the
-   DMA buffer, 16 B per sample (word 0 = speaker, *(frame struct + 24)): half 0 at 0x118286F0, half 1 at 0x11828870,
+   DMA buffer, 16 B per sample: word 0 = speaker (*(frame struct + 24)), word 1 = the mixer's second output (+32), word 2 = modulator
+   (+28: not in the order of the pointers), word 3 = +36. Half 0 at 0x118286F0, half 1 at 0x11828870,
    24 samples each; EDMA3 CC0 PaRAM set 1 reads it into McASP0. It runs after d74_process, and under decode load it
    came up to ~470 us after the block start: then the DMA was already reading that half (0.2% of the blocks, ~4 per
    second during speech, up to 13 in 0.5 s), and the first 1-6 samples played were 1 ms old: clicks and click bursts
@@ -1734,9 +1735,10 @@ typedef void (*txpack_t)(void *frame_struct, int pingpong);
    pack_out swaps the block's final samples for the previous block's, and spk_prefill writes those into the next half
    at the start of the next block, before any heavy work. The stock pack then writes the same samples again, so a
    late pack no longer changes what plays. Costs 0.5 ms of latency.
-   The modulator (word 1, frame struct + 28) goes through the same late pack, after the TX hook and the vocoder's encoder. Its
-   first 1-3 samples were then 1 ms old: phase jumps of 13-50 degrees on the 0.5 ms grid, 5-25 a second
-   in the digital key-ups looked at, none in FM (cable, 2027-01-01). So our modes' samples take the same way; FM and D-STAR keep the stock's. */
+   The modulator (word 2, frame struct + 28) goes through the same late pack, after the TX hook and the vocoder's encoder. Its
+   first 1-3 samples were then 1 ms old: phase jumps of 13-67 degrees on the 0.5 ms grid, up to 14 a second in the digital
+   key-ups, none in FM and D-STAR (cable, 2027-01-01). So our modes' samples take the same way; FM and D-STAR keep the stock's.
+   (V2.15-T6 wrote them early into word 1, which is not the modulator: the jumps stayed, one for each late pack.) */
 #ifdef DBG_DMA
 static uint32_t dbg_pf_skip;
 #endif
@@ -1745,8 +1747,10 @@ static int spk_last_pp DDRBSS, spk_dly_ok DDRBSS, mod_dly_ok DDRBSS, pf_done DDR
 static int mod_ours DDRBSS;                  /* tx_common: this block's modulator samples are ours */
 #ifdef SLOTKEY                               /* counted for the test firmware, 0x80001CD0: see pack_out and spk_prefill */
 #define SKC_ADDR  0x80001C00u
-static uint32_t mod_cnt[4] DDRBSS;           /* blocks, packs too late for the DMA, prefills too late, least lead of a prefill in samples */
+static uint32_t mod_cnt[5] DDRBSS;           /* blocks, packs too late for the DMA, prefills too late, least lead of a prefill in samples,
+                                                late packs that found other samples than theirs where the DMA had read: phase jumps */
 #endif
+#define MOD_W 2                              /* the modulator's word of a sample in the DMA buffer */
 #ifndef HOST
 #define SPK_HALF(h) ((volatile int32_t *)((h) ? 0x11828870u : 0x118286F0u))
 #define SPK_SRC()   (((volatile const uint32_t *)0x01C04000u)[9] - 0x118286F0u)       /* what the DMA reads next, from half 0 */
@@ -1767,11 +1771,14 @@ COLD static void pack_out(void *frame_struct, int pingpong)
 #ifdef SLOTKEY
         {
             uint32_t at = SPK_SRC() - (pingpong ? 384u : 0u);
-            if (!mod_dly_ok) { mod_cnt[0] = mod_cnt[1] = mod_cnt[2] = 0; mod_cnt[3] = 24; }
+            if (!mod_dly_ok) { mod_cnt[0] = mod_cnt[1] = mod_cnt[2] = mod_cnt[4] = 0; mod_cnt[3] = 24; }
             mod_cnt[0]++;
-            if (at < 384u) mod_cnt[1]++;                                     /* without the prefill a phase jump */
+            if (at < 384u) {                                                 /* without the prefill a phase jump */
+                mod_cnt[1]++;
+                for (i = 0; i < (int)(at / 16u) + 1; i++) if (SPK_HALF(pingpong)[i * 4 + MOD_W] != mod[i]) { mod_cnt[4]++; break; }
+            }
 #ifndef HOST
-            for (i = 0; i < 4; i++) ((volatile uint32_t *)SKC_ADDR)[52 + i] = mod_cnt[i];
+            for (i = 0; i < 5; i++) ((volatile uint32_t *)SKC_ADDR)[52 + i] = mod_cnt[i];
             *(volatile uint32_t *)0x01844040u = SKC_ADDR + 192u; *(volatile uint32_t *)0x01844044u = 16;      /* write back */
 #endif
         }
@@ -1808,7 +1815,7 @@ COLD static void pack_out(void *frame_struct, int pingpong)
 #ifndef HOST
     ((txpack_t)0x11815120)(frame_struct, pingpong);
 #else
-    { int32_t *h = SPK_HALF(pingpong); for (i = 0; i < 24; i++) { h[i * 4] = ch[i]; if (mod) h[i * 4 + 1] = mod[i]; } }
+    { int32_t *h = SPK_HALF(pingpong); for (i = 0; i < 24; i++) { h[i * 4] = ch[i]; if (mod) h[i * 4 + 2] = mod[i]; } }        /* as the stock: +28 into word 2 */
 #endif
 }
 COLD static void spk_prefill(void);
@@ -1838,7 +1845,7 @@ COLD static void spk_prefill(void)
         else { uint32_t lead = ((h ? 384u : 768u) - SPK_SRC()) / 16u; if (lead < mod_cnt[3]) mod_cnt[3] = lead; }
     }
 #endif
-    for (; i < 24; i++) { d[i * 4] = spk_dly[i]; if (mod_dly_ok) d[i * 4 + 1] = mod_dly[i]; }
+    for (; i < 24; i++) { d[i * 4] = spk_dly[i]; if (mod_dly_ok) d[i * 4 + MOD_W] = mod_dly[i]; }
 }
 #ifdef DBG_USB_SPK
 #ifndef SPK_CAP_SHIFT

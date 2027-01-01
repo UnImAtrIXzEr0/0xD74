@@ -16,7 +16,7 @@ see [README](README.md#what-has-been-tested).
 - **DMR, polite transmit:** on a repeater or duplex hotspot, PTT is refused with the deny beep while somebody talks on your timeslot,
   while the repeater holds the slot for a call on another talkgroup, or when it has another color code. The carrier in the other timeslot
   is not changed by this.
-- **For measurements only:** `make SLOTKEY=1` builds a test firmware (V2.15-T6) that switches the transmitter on and off in the DMR slot
+- **For measurements only:** `make SLOTKEY=1` builds a test firmware (V2.15-T7) that switches the transmitter on and off in the DMR slot
   rhythm, as a bare carrier or with real DMR bursts, never on a repeater's channel. The ordinary build is the same byte for byte with and without this code.
 - **`tools/thd74dbg.py shot --read`:** a copy of the radio's screen from a normal build, by reading only. Not tried on a radio yet.
 
@@ -40,9 +40,10 @@ see [README](README.md#what-has-been-tested).
 
 ### Fixed
 - **DMR, YSF, NXDN, M17, P25, transmit: short phase jumps.** Some blocks' first samples reached the modulator 1 ms old, because the stock
-  copies them out only after our voice encoder is through (measured on a cable: jumps of 13 to 50 degrees, about 5 to 25 a second, single
-  bit errors). They are handed over at the start of the next block now, as the speaker's already were. 0.5 ms more delay, taken off the
-  alignment to a repeater or hotspot. FM and D-STAR are not changed. Checked on the PC only.
+  copies them out only after our voice encoder is through (measured on a cable with V2.15-f5: jumps of 13 to 67 degrees, per second about
+  14 in DMR, 5 in P25, 4 in YSF, 1 in NXDN, hardly any in M17). They are handed over at the start of the next block now, as the speaker's
+  already were. 0.5 ms more delay, taken off the alignment to a repeater or hotspot. FM and D-STAR are not changed. The first try (test
+  firmware V2.15-T6) wrote them into the wrong word and cured nothing on the radio; this one is checked on the PC only.
 - **A stray `0xE0` byte on the USB or Bluetooth port** no longer swallows CAT commands while menu 997 is Off.
 - **Installer:** it no longer reports success when the radio did not confirm the last step of a flash.
 - **Installer on Linux:** it no longer stops with "You may not use /dev/ttyACM..." when the radio changes to programming mode and the

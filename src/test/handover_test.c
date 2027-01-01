@@ -20,7 +20,7 @@ static void dma_to(long t)                  /* it plays half 1 in even blocks, h
 {
     for (; t_now < t && t_now < (long)NB * 24; t_now++) {
         int h = (int)((t_now / 24 + 1) & 1), i = (int)(t_now % 24);
-        out_s[t_now] = sim_dma[h][i * 4]; out_m[t_now] = sim_dma[h][i * 4 + 1];
+        out_s[t_now] = sim_dma[h][i * 4]; out_m[t_now] = sim_dma[h][i * 4 + 2];     /* word 2: stock pack 0x11815120, -B4[2] <- *(A4 + 28) */
     }
     sim_dma_src = (uint32_t)(((t_now / 24 + 1) & 1) * 384 + (t_now % 24) * 16);
 }
@@ -56,11 +56,12 @@ int main(void)
     ck("  blocks counted", mod_cnt[0], NB - 2); ck("  late ones", mod_cnt[1], 0); ck("  lead of the prefill", mod_cnt[3], 24);
     ck("every 20th pack 3 samples late", run(1, 0, 27, 5, &s, 0), 0); ck("  speaker", s, 0);
     ck("  counted as late", mod_cnt[1], 200); ck("  prefills too late", mod_cnt[2], 0);
+    ck("  late packs that found wrong samples", mod_cnt[4], 0); { long i, w = 0; for (i = 0; i < 24; i++) w += sim_dma[0][i * 4 + 1] != 0 || sim_dma[1][i * 4 + 1] != 0; ck("  word 1 (the second output) left alone", w, 0); }
     ck("block starts up to 14 samples late, pack up to 22 more", run(1, 14, 22, 8, &s, 0), 0); ck("  speaker", s, 0);
     ck("a pack 20 samples into the next block", run(1, 0, 44, 5, &s, 0), 0); ck("  speaker", s, 0);
     f = run(0, 0, 27, 5, &s, 0); ck("stock path (FM, D-STAR) unchanged: same late packs still show", f > 400 && f < 700, 1);
     f = run(0, 0, 10, 5, &s, 0); ck("  and without late packs no delay added", f, 0);
-    f = run(1, 0, 23 + 30, 5, &s, 0); ck("a pack a whole block late: few samples lost, no more", f, 199 * 7);
+    f = run(1, 0, 23 + 30, 5, &s, 0); ck("a pack a whole block late: few samples lost, no more", f, 199 * 7); printf("  counted as jumps: %u\n", mod_cnt[4]); ck("  the counter sees them", mod_cnt[4] >= 190 && mod_cnt[4] <= 200, 1);
     /* the delay is taken off the alignment to a repeater's downlink: our first symbol where TX_DL_OFS puts it, and a quick re-key there again */
     {
         int k, w = 0, w2 = 0; uint32_t now = 1000000u, ref = 5000u;
