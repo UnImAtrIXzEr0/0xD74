@@ -71,9 +71,32 @@ static void curve_run(int shift_us, int jitter, uint32_t start)
 }
 /* SKO_MOD: the call on the air, the start of every burst announced. The announced time must hit the symbols: matched filter, levels, sync */
 static int16_t rec[8000 * 24]; static double sym_err, at_last; static int n_b, n_sync, n_late, n_out_slot, n_none;
+/* levels and sync words at the announced samples */
+static int skip_a, skip_b;
+static void sym_check(const double *at, int nb)
+{
+    int i, k;
+    at_last = nb ? at[nb - 1] : 0; sym_err = 0; n_b = nb; n_sync = 0; n_out_slot = 0;
+    n_none = sim_skc[50] == 0xFFFFFFFFu;
+    for (k = 0; k < nb; k++) {
+        if (at[k] + 1320 > skip_a && at[k] < skip_b) continue;
+        double lv[132], a3 = 0; int m = 0; uint64_t sy = 0;
+        for (i = 0; i < 132; i++) {
+            int c = (int)(at[k] + 5 + 10 * i + 0.5), j; double v = 0;
+            for (j = 0; j < DMR_RRC_NTAPS; j++) if (c - 40 + j >= 0 && c - 40 + j < 8000 * 24) v += dmr_rrc_taps[j] * rec[c - 40 + j];
+            lv[i] = v; if (i >= 54 && i < 78) { a3 += v < 0 ? -v : v; m++; sy = sy << 2 | (v < 0 ? 3u : 1u); }
+        }
+        a3 /= m;
+        if (sy == 0x7F7D5DD57DFDull || sy == 0xD5D7F77FD757ull) {
+            n_sync++;
+            for (i = 0; i < 132; i++) { double e = lv[i] / a3 * 3, d = 9; int q; for (q = -3; q <= 3; q += 2) { double x = e - q; if (x < 0) x = -x; if (x < d) d = x; } if (d > sym_err) sym_err = d; }
+        }
+        for (i = (int)at[k] + 1320 + 60; i < (int)at[k] + 2880 - 60 && i < 8000 * 24; i++) if (rec[i] > 400 || rec[i] < -400) n_out_slot++;
+    }
+}
 static void mod_run(uint32_t deny, int rel_at, uint32_t tim0)
 {
-    int n, i, k, nb = 0; static double at[200]; double last = -1;
+    int n, i, nb = 0; static double at[200]; double last = -1;
     sim_txcfg[0] = TXCFG_MAGIC; sim_txcfg[1] = 1u | 1u << 24 | 1u << 28 | 1u << 29 | 2u << 16; sim_txcfg[2] = 262; sim_txcfg[3] = id;
     sim_txcfg[12] = sim_txcfg[13] = 433550000u; sim_txcfg[15] = deny; sim_release = 0; sim_tsc += 139204600u; tx_n = 0; drops = 0;
     for (n = 0; n < 8000; n++) {
@@ -89,22 +112,7 @@ static void mod_run(uint32_t deny, int rel_at, uint32_t tim0)
             else if (a - last > 1 || a - last < -1) n_late++;
         }
     }
-    at_last = nb ? at[nb - 1] : 0; sym_err = 0; n_b = nb; n_sync = 0; n_out_slot = 0;
-    n_none = sim_skc[50] == 0xFFFFFFFFu;
-    for (k = 0; k < nb; k++) {
-        double lv[132], a3 = 0; int m = 0; uint64_t sy = 0;
-        for (i = 0; i < 132; i++) {
-            int c = (int)(at[k] + 5 + 10 * i + 0.5), j; double v = 0;
-            for (j = 0; j < DMR_RRC_NTAPS; j++) if (c - 40 + j >= 0 && c - 40 + j < 8000 * 24) v += dmr_rrc_taps[j] * rec[c - 40 + j];
-            lv[i] = v; if (i >= 54 && i < 78) { a3 += v < 0 ? -v : v; m++; sy = sy << 2 | (v < 0 ? 3u : 1u); }
-        }
-        a3 /= m;
-        if (sy == 0x7F7D5DD57DFDull || sy == 0xD5D7F77FD757ull) {
-            n_sync++;
-            for (i = 0; i < 132; i++) { double e = lv[i] / a3 * 3, d = 9; int q; for (q = -3; q <= 3; q += 2) { double x = e - q; if (x < 0) x = -x; if (x < d) d = x; } if (d > sym_err) sym_err = d; }
-        }
-        for (i = (int)at[k] + 1320 + 60; i < (int)at[k] + 2880 - 60 && i < 8000 * 24; i++) if (rec[i] > 400 || rec[i] < -400) n_out_slot++;
-    }
+    sym_check(at, nb);
 }
 /* bit 4: the call in time with a downlink. Time in TSC ticks since a start; both timers from it. The downlink's bursts come in through the
    calls' jitter as d74_process times them; the announced first symbol + delays + 77.5 symbols must be on the grid of its own timeslot */
@@ -115,6 +123,8 @@ static double al_u(void)                                        /* the announced
     if (d < 0) d += SK_ROUND;
     return (double)abs_t + 3 * d;
 }
+static int jam_n; static double al_at[200]; static int al_nb;      /* jam_n: the calls come 1 ms late for that long, none lost */
+static int cut_at, cut_n, cut_back, al_after; static double al_end_max, al_cut_max;      /* cut_n calls lost at call cut_at, the announced time at its worst later than al_after calls behind it */
 static double al_ppm; static int al_mute = 0, al_load = 0, al_lose = 0, al_rxl = 0, al_late = 294;       /* DSP clock against the samples, as if 33 ppm were 0; bursts without a readable TACT at the end */
 static void al_run(int slot, double ts2, int nb, int age, double wobble_us, int us, int live_at)
 {
@@ -137,18 +147,21 @@ static void al_run(int slot, double ts2, int nb, int age, double wobble_us, int 
         }
     }
     start += 6000 * T;
-    start += age * 1000. * US; al_err = al_max = 0; al_sent = 0; al_deny = -1;
+    start += age * 1000. * US; al_err = al_max = al_end_max = al_cut_max = 0; al_sent = 0; al_deny = -1;
+    uint64_t last_t = 0; al_nb = 0; memset(rec, 0, sizeof rec);
     for (n = 0; n < 3000; n++) {
-        int16_t o[24]; if (al_lose && n && n < 40 && (n * 7 + al_lose) % 20 < 3) continue;        /* lost, the receiver still has the time */
+        int16_t *o = rec + 24 * n; if (cut_n && n >= cut_at && n < cut_at + cut_n) continue; if (al_lose && n && n < 40 && (n * 7 + al_lose) % 20 < 3) continue;        /* lost, the receiver still has the time */
         for (i = 0; i < 24; i++) o[i] = (int16_t)(i & 8 ? 3000 : -3000);
-        abs_t = (uint64_t)(start + n * T + (rand() % 40) * US + (al_load && n > 100 && n < 700 ? al_late * 0.8 * US : 0)); sim_tsc = (uint32_t)abs_t; sim_tim = (uint32_t)((abs_t / 3) % SK_ROUND);
+        abs_t = (uint64_t)(start + n * T + (rand() % 40) * US + (al_load && n > 100 && n < 700 ? al_late * 0.8 * US : 0) + (n >= cut_at && n < cut_at + jam_n ? 1000 * US : 0)); if (jam_n && n && abs_t < last_t + 14000u) abs_t = last_t + 14000u; last_t = abs_t; sim_tsc = (uint32_t)abs_t; sim_tim = (uint32_t)((abs_t / 3) % SK_ROUND);
         if (n >= live_at) sim_skc[7] = 1;
         tx_common(o, 1); walk_tick();
         if (walk_st == W_DENY && al_deny < 0) al_deny = n;
         if (sim_skc[50] < SK_ROUND) {
+            double a = (al_u() - start) / T * 24 - 24;
+            if (!al_nb || a > al_at[al_nb - 1] + 1000) { if (al_nb < 200) al_at[al_nb++] = a; } else al_at[al_nb - 1] = a;      /* its last word counts */
             double g0 = start - age * 1000. * US - 6000 * T + ts2 + (slot == 1 ? P / 2 : 0), e = al_u() + us * US + 77.5 * T / 2.4 - g0, r;
             r = e / P; r -= (double)(long long)r; if (r > .5) r -= 1; if (r < -.5) r += 1;
-            r *= P / US; if (!al_sent) al_err = r; al_sent++; if (r < 0) r = -r; if (r > al_max) al_max = r;
+            r *= P / US; if (!al_sent) al_err = r; al_sent++; if (r < 0) r = -r; if (r > al_max) al_max = r; if (cut_n && n >= cut_at && r > al_cut_max) al_cut_max = r; if (cut_n && n > cut_at + al_after && r > al_end_max) al_end_max = r;
         }
     }
     abs_t += 200000000u;
@@ -279,6 +292,20 @@ int main(void)
       m = 0; w1 = 0;
       for (k = 0; k < 50; k++) { al_lose = 1 + k; al_run(1 + k % 2, (rand() % 16000) * 1000., 8, 40, 0, 0, 5 + rand() % 40); if (!al_sent) w1++; if (al_max > m) m = al_max; }
       al_lose = 0; printf("  %.1f us\n", m); ck("calls lost in the first 20 ms after PTT (T9: 0.29 ms late): in time, 50 calls", !w1 && m < 50, 1);
+      { double w = 0, wc = 0; int den = 0, none = 0, cnt = 0; al_after = 260;      /* 130 ms: the burst it happens in, one more, then right again */
+        for (k = 0; k < 400; k++) { cut_n = 1 + k % 4; cut_at = 1200 + rand() % 1500; al_run(1 + k % 2, (rand() % 16000) * 1000., 8, 40, 0, 0, 300);
+            if (!al_sent) none++; if (al_deny >= 0) den++; if (sk_slip != cut_n || sk_back != cut_n || sk_pend) cnt++; if (al_end_max > w) w = al_end_max; if (al_cut_max > wc) wc = al_cut_max; }
+        printf("  %.1f us at most until then, %.1f us from 130 ms after on\n", wc, w); ck("1 .. 4 blocks lost in the call, 400 calls: in time again 130 ms later", w < 60, 1); ck("  none ended", den, 0); ck("  all counted and made up for", cnt + none, 0);
+        { int ns = 0, nx = 0; double se = 0, x0; sim_skc[6] = 0x48500001u; sim_skc[0] = SKC_OFF;
+          for (k = 0; k < 60; k++) { cut_n = 1 + k % 4; cut_at = 1200 + rand() % 1200; al_run(1 + k % 2, (rand() % 16000) * 1000., 8, 40, 0, 0, 300);
+            skip_a = 24 * cut_at - 24; skip_b = skip_a + 24 * al_after; sym_check(al_at, al_nb); ns += n_sync; if (sym_err > se) se = sym_err; nx += n_out_slot; }
+          x0 = ns / 60.; printf("  %.1f bursts with a sync word each, worst symbol %.3f of 2, %d samples outside\n", x0, se, nx);
+          ck("  what goes out is where it was announced, before and after", x0 > 3 && se > 0 && se < 0.35, 1); skip_a = skip_b = 0; sim_skc[6] = 0; }
+        cut_n = 0; jam_n = 0; den = 0; cnt = 0; for (k = 0; k < 200; k++) { jam_n = 17 + k; cut_at = 1000 + rand() % 1000; al_run(2, 3e6, 8, 150, 0, 0, 300); cnt += sk_slip || sk_pend; den += al_deny >= 0; }
+        ck("calls 1 ms late for 8 .. 108 ms, none lost: taken back", cnt + den, 0); jam_n = 0;
+        cut_n = 9; cut_at = 1500; al_run(2, 3e6, 8, 150, 0, 0, 300); ck("9 blocks lost at once: the call ends within 10 ms", al_deny > 1500 && al_deny < 1530, 1);
+        cut_n = 2; den = 0; for (cut_at = 60; cut_at < 700; cut_at += 20) { al_run(2, 3e6, 8, 150, 0, 0, 800); den += sk_slip || al_max > 60; } ck("2 blocks lost before the call begins: not counted as its own, in time", den, 0);
+        cut_n = 0; }
       al_run(2, 3e6, 8, 2200, 0, 0, 300); ck("last heard 2.2 s before: refused", al_sent == 0 && al_deny >= 0, 1); ck("  reason", sim_skc[57] & 255, 3);
       al_run(2, 3e6, 1, 150, 0, 0, 300); ck("one or two bursts: refused", al_sent == 0 && al_deny >= 0, 1); ck("  reason", sim_skc[57] & 255, 4);
       al_run(2, 3e6, 8, 150, 300, 0, 300); ck("bursts 0.6 ms apart: refused", al_sent == 0 && al_deny >= 0, 1); ck("  reason", sim_skc[57] & 255, 5);

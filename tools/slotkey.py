@@ -80,7 +80,7 @@ PWR = ['H', 'M', 'L', 'EL']
 def decode(raw):
     d = dict(zip(NAMES, struct.unpack(FMT, raw)))
     if d['magic'] != 0x31594B53:
-        sys.exit('this is not the slot rhythm test firmware (991 Version must show V2.15-T14)')
+        sys.exit('this is not the slot rhythm test firmware (991 Version must show V2.15-T15)')
     return d
 
 
@@ -103,13 +103,29 @@ def curve(text, shift, space=250):
     return struct.pack('<i', shift), struct.pack(f'<{CURVE_N}h', *(v + [0] * (CURVE_N - len(v)))), struct.pack('<I', space)
 
 
+PHASE = ['before the call', 'wake-up', 'header', 'voice', 'terminator', 'last burst or after it', 'data']
+
+
+def show_late(raw):                                                 # hook.c sk_note
+    w = struct.unpack('<32I', raw)
+    if w[0] != 0x31474C53:
+        return
+    n = w[1] & 0xFF
+    print(f"DSP calls late by a block or more: {n} times in the last key-up, {w[1] >> 8 & 0xFF} blocks left out of pauses again")
+    for i in range(max(0, n - 5), n):
+        e = w[2 + 6 * (i % 5):8 + 6 * (i % 5)]
+        print(f"  {(e[0] & 0xFFFF) / 2:7.1f} ms after PTT: {e[0] >> 16} us late, {e[1] & 15 or 'no'} blocks lost, {PHASE[min(e[1] >> 4 & 15, 6)]}"
+              f"{', pause' if e[1] >> 8 & 1 else ''}, symbol {e[1] >> 12}; blocks before it, latest first (ms: our TX part, our RX part, in all): "
+              + ', '.join(f'{(x & 0xFFF) * 128 / 278400:.2f} {(x >> 12 & 0xFFF) * 128 / 278400:.2f} {(x >> 24) / 32:.2f}' for x in e[2:]))
+
+
 def show_curve(raw):
     magic, _, shift, _, space = struct.unpack_from('<IIiII', raw)
     n, late = struct.unpack_from('<II', raw, 0xC0)
     lost, slip = n >> 20 & 63, n >> 26
     n &= 0xFFFFF
     if lost:
-        print(f"DSP: {lost} blocks of 0.5 ms lost in the last key-up" + (f", {slip} of them after the call was put in time: it went out {slip / 2:.1f} ms late from there on" if slip else ', all before the call was put in time: no harm'))
+        print(f"DSP: {lost} blocks of 0.5 ms lost in the last key-up" + (f", {slip} of them in the call itself: late by that much until the next pause or the one after it, then made up for" if slip else ', all before the call began: no harm'))
     if magic != CURVE_MAGIC:
         print('curve: off' if magic == CURVE_OFF else f'curve: the built-in one; last time {n} samples corrected, DSP called at most {late / 92.8:.0f} us late')
         return
@@ -423,6 +439,7 @@ def main():
         print(f"modulator hand-over, last digital key-up: {n} blocks, {late} packed too late by the stock (a phase jump each up to V2.15-T6), "
               f"{jump} of them after the modulator had read old samples, {miss} too late in spite of the early copy, least lead {lead} samples of 24")
     show_align(mem(CURVE + 0xE4, 24))
+    show_late(mem(0x80001B80, 128))
     show_curve(mem(CURVE, 0xC8))
 
 

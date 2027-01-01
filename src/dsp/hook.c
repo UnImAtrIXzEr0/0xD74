@@ -224,6 +224,7 @@ static int      dl_ok[2] DDRBSS;
 #ifdef SLOTKEY
 /* the last downlink bursts of each band, as the time of a TS2 burst, and a block clock free of the calls' jitter (sk_align) */
 #define AL_N 8
+static uint32_t sk_rxd;                     /* cycles in d74_process since the last TX call (sk_time) */
 static uint32_t al_ts2[2][AL_N] DDRBSS, al_ms[2][AL_N] DDRBSS, al_n[2] DDRBSS;
 static uint32_t rx_clk DDRBSS, rx_cal0 DDRBSS, rx_caln DDRBSS, rx_cala DDRBSS;
 static float al_blk DDRBSS;                 /* TSC ticks per block, measured: the DSP's clock has its own crystal. 0 = not yet */
@@ -2434,6 +2435,9 @@ int16_t *d74_process(void *ring, int16_t *src)
 #endif
 #ifdef DBG_TXCYC
     txc_proc_d = read_tsc() - txc_proc_t0;
+#endif
+#ifdef SLOTKEY
+    sk_rxd += read_tsc() - t0;
 #endif
     return out;
 }
@@ -4807,6 +4811,8 @@ static uint32_t sk_ncor;
 static float sk_fr;
 static int32_t sk_far, sk_farm;           /* clk_lost */
 static int sk_quiet, sk_lost, sk_slip;     /* blocks since a call was late by half a block; blocks lost in this key-up, and of them after sk_align */
+static int sk_pend, sk_skip, sk_back;      /* blocks the call is behind (< 0: ahead); of them to be left out of the coming pause; left out so far */
+static uint32_t sk_txd, sk_txl, sk_t0, sk_hist[4];       /* cycles in our RX / TX hook since the last TX call; the last four blocks, sk_note */
 static int16_t sk_hz[SKC_N];
 static float sk_per;                     /* points per tick */
 #ifndef HOST
@@ -4841,7 +4847,54 @@ COLD static int sk_next(void)
     if (!sk_mod || dtx.phase == DMR_TX_IDLE || dtx.phase == DMR_TX_DONE) return -1;
     n = pos ? 2 * DMR_TX_UNIT_SYMS - pos : 0;
     n = n * 10 + (dtx.sub ? 10 - dtx.sub : 0) + (dtx.stop_req ? 0 : dtx.hold * 10);
+    n -= 24 * sk_skip;
     return n > 3200 ? -1 : n + SK_LEAD;     /* the ARM counts in rounds of 100 ms and must not take a time further off for a near one */
+}
+/* Blocks were lost in the call: from there on it is late by them, 0.5 ms each. The same time is left out of the next pause, where nothing is
+   sent: at least 24 symbols behind the burst, so the filter is empty. The ARM sets its pause by what sk_next says right after the burst, so
+   it is settled before the burst ends; what is lost later waits for the next pause. At most 5 blocks at a time: the ARM follows up to 3 ms.
+   More than that would reach into the other timeslot: the call ends */
+#define SK_SKIP 5
+COLD static void sk_catch(void)
+{
+    int p;
+    if (!sk_al || dtx.phase == DMR_TX_IDLE || dtx.phase == DMR_TX_DONE) return;
+    if (sk_pend > SK_SKIP || sk_pend < -SK_SKIP) { walk_st = W_DENY; walk_req = 0; return; }
+    if (dtx.unit_dup == 0 && dtx.unit_sym >= 96 && dtx.unit_sym < 120 && !sk_skip) sk_skip = sk_pend;
+    if (!sk_skip || dtx.unit_dup != 1 || dtx.unit_sym < 24) return;
+    p = dtx.unit_sym * 10 - (dtx.sub ? 10 - dtx.sub : 0) + 24 * sk_skip;
+    dtx.unit_sym = (p + 9) / 10; dtx.sub = p % 10;
+    sk_pend -= sk_skip; sk_back += sk_skip; sk_skip = 0;
+}
+/* When and why calls come late, for tools/slotkey.py status: 0x80001B80, two lines nobody uses in this build. Magic, then how many; 5 x 6 words:
+   the TX block | us late << 16; blocks lost (0: none, it came back by itself) | phase << 4 | pause << 8 | symbol << 12; the four blocks before,
+   the latest first: our TX hook | RX hook << 12 (128 cycles each) | time from TX call to TX call << 24 (1/32 ms). What is left is the stock's */
+#define SKL_ADDR 0x80001B80u
+#define SKL_N    5
+static uint32_t skl[32]; static int skl_n;
+COLD static void skl_out(void)
+{
+#ifndef HOST
+    int i;
+    skl[0] = 0x31474C53u; skl[1] = (uint32_t)skl_n | (uint32_t)(sk_back & 255) << 8;
+    for (i = 0; i < 32; i++) ((volatile uint32_t *)SKL_ADDR)[i] = skl[i];
+    *(volatile uint32_t *)0x01844040u = SKL_ADDR; *(volatile uint32_t *)0x01844044u = 32;      /* write back */
+#endif
+}
+COLD static void sk_note(int d)
+{
+    uint32_t *w = skl + 2 + 6 * (skl_n % SKL_N); int i;
+    w[0] = (tx_blocks & 0xFFFFu) | (uint32_t)(d * 5 / 464) << 16;
+    w[1] = ((uint32_t)dtx.phase & 15u) << 4 | ((uint32_t)dtx.unit_dup & 1u) << 8 | (uint32_t)dtx.unit_sym << 12;
+    for (i = 0; i < 4; i++) w[2 + i] = sk_hist[i];
+    skl_n++;
+}
+COLD static void sk_time(uint32_t t)        /* the start of a TX call at t */
+{
+    uint32_t a = sk_txd >> 7, b = sk_rxd >> 7, c = (t - sk_txl) / 8700u;
+    sk_hist[3] = sk_hist[2]; sk_hist[2] = sk_hist[1]; sk_hist[1] = sk_hist[0];
+    sk_hist[0] = (a > 4095u ? 4095u : a) | (b > 4095u ? 4095u : b) << 12 | (c > 255u ? 255u : c) << 24;
+    sk_txl = t; sk_rxd = 0; sk_txd = 0;
 }
 /* A call in time with the repeater. Measured on a duplex hotspot with a commercial radio (2027-01-01): a radio's burst on TS1 goes out at the
    same time as the downlink's TC 0 burst, TS2 as TC 1, its middle 0.16 ms after it. We aim at 0. From the last downlink bursts (at least 3 of
@@ -4921,12 +4974,12 @@ COLD static void sk_out(int16_t *out)
         sk_per = 5.0f / (464.0f * (float)i);
         for (i = 0; i < SKC_N; i++) { int v = own ? sk_hz0[i] : p[i]; sk_hz[i] = (int16_t)(v > 1500 ? 1500 : v < -1500 ? -1500 : v); }
         sk_over = sk_bst = 0;
-        sk_clk = t; sk_fr = 0; sk_far = 0; sk_quiet = sk_lost = sk_slip = 0; sk_clk_ok = 1; sk_dmax = 0; sk_ncor = 0;
+        sk_clk = t; sk_fr = 0; sk_far = 0; sk_quiet = sk_lost = sk_slip = 0; sk_pend = sk_skip = sk_back = skl_n = 0; sk_clk_ok = 1; sk_dmax = 0; sk_ncor = 0;
 #ifndef HOST
         ((volatile uint32_t *)SKC_ADDR)[50] = 0xFFFFFFFFu;
 #endif
     } else {                                /* as rx_clock: the same crystal, a third of the speed */
-        int k;
+        int k, ran = sk_far, live = sk_al && dtx.phase != DMR_TX_IDLE && dtx.phase != DMR_TX_DONE;     /* live: only then it is the call that goes out late */
         sk_fr += AL_BLK * (1.0f / 3.0f); k = (int)sk_fr; sk_fr -= (float)k;
         sk_clk += k; if (sk_clk >= SK_ROUND) sk_clk -= SK_ROUND;
         d = sk_diff(t, sk_clk);
@@ -4942,12 +4995,17 @@ COLD static void sk_out(int16_t *out)
             }
             k = 0;
         } else k = clk_lost(d, AL_BLK * (1.0f / 3.0f), &sk_far, &sk_farm);
+        if (!ran && sk_far && tx_blocks >= 3u * CLK_RUN) { sk_note(d); skl_out(); }
         if (k) {
-            sk_lost += k; if (sk_al && dtx.phase != DMR_TX_DONE) sk_slip += k;
+            sk_lost += k; if (live) { sk_slip += k; sk_pend += k; }
+            if (skl_n) { skl[3 + 6 * ((skl_n - 1) % SKL_N)] |= (uint32_t)(k > 15 ? 15 : k); skl_out(); }
             sk_clk += (int)((float)k * AL_BLK * (1.0f / 3.0f) + 0.5f); if (sk_clk >= SK_ROUND) sk_clk -= SK_ROUND;
             d = sk_diff(t, sk_clk);
         }
         sk_quiet = d > 23200 ? 0 : sk_quiet + 1;
+        if (d < -23200 && d > -20 * 46400 && live) {         /* early by whole blocks: they were not lost after all */
+            k = (int)((float)-d * 3.0f / AL_BLK + 0.5f); sk_slip -= k; sk_pend -= k;
+        }
         if (d < 0 || d > 20 * 92800) { sk_clk = t; sk_fr = 0; }
         else { if (d > sk_dmax) sk_dmax = d; k = al_blk > 0 && al_vn > 2u ? 1 : 5; sk_clk += (d >> 6) < k ? d >> 6 : k; if (sk_clk >= SK_ROUND) sk_clk -= SK_ROUND; }
     }
@@ -4965,6 +5023,7 @@ COLD static void sk_out(int16_t *out)
             sk_ncor++;
         }
     }
+    sk_catch();
     d = sk_next();
     if (d >= 0) {                           /* this block's 24 samples are rendered: sk_clk + 0.5 ms + d samples */
         uint32_t u = (uint32_t)sk_clk + 46400u + (uint32_t)(((uint32_t)d * 5800u + 1u) / 3u);
@@ -5482,6 +5541,9 @@ COLD void d74_txmod_dv_c(void *obj, int16_t *out, void *in)
 #endif
     tx_in = (const float *)in;
     spk_prefill_tick();                  /* first: the last block's samples, before anything that takes time */
+#ifdef SLOTKEY
+    { uint32_t t = read_tsc(); sk_time(t); sk_t0 = t; }
+#endif
 #ifndef HOST
     ((dv_gen_t)0x1180d620)(obj, out, in);
 #endif
@@ -5495,6 +5557,9 @@ COLD void d74_txmod_dv_c(void *obj, int16_t *out, void *in)
 #endif
 #ifdef DMR_XCODE
     xe_tx_steps();
+#endif
+#ifdef SLOTKEY
+    sk_txd = read_tsc() - sk_t0;
 #endif
 #ifdef DBG_TXCYC
     d = read_tsc() - t0; txc_n++;
