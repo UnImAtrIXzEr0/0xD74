@@ -5,7 +5,7 @@ STOCK_FW ?= ../../re/v111/00_FIRMWARE_00200000.bin
 BASE_FW ?= $(STOCK_FW)
 OUT ?= ../../build/fw_callerid.bin
 # firmware version (version.c and the header's version field, VER_PATCHES): up to 9 characters
-VERSION ?= V2.15-f5
+VERSION ?= V2.15-r2
 VERSION_HEX := $(shell printf '%-15.15s' '$(VERSION)' | od -An -tx1 | tr -d ' \n')
 
 # power-on logo: full screen 240x180 (logo.c + tools/boot_logo.py --full). LOGO is boot_logo.py's source
@@ -17,6 +17,17 @@ PYV  ?= ../../.venv/bin/python
 LOGO_OBJ   = $(if $(strip $(LOGO)),logo.o)
 LOGO_PATCH = $(if $(strip $(LOGO)),--bl c006270e=boot_logo:c00a8c14)
 
+# SLOTKEY=1: test firmware that switches the transmitter in the DMR slot rhythm (slotkey.c). Never a release
+SLOTKEY ?= 0
+SK_ON      = $(filter 1,$(SLOTKEY))
+SK_OBJ     = $(if $(SK_ON),slotkey.o)
+SK_DEF     = $(if $(SK_ON),-DSLOTKEY=1)
+SK_LD      = $(if $(SK_ON),-Wl$(comma)--section-start=.sk=0xC019FF00)
+comma     := ,
+#  interrupt 0x4D (Timer64P2 compare 3, unused in the stock) -> sk_isr; key-down's first step c00c5836 -> sk_keydown;
+#  the APC loop's start in TX state 10 c0092f90 -> sk_apc_tick; the measuring converter's scan, asked for and read: sk_scan, sk_scan_done
+SK_PATCHES = $(if $(SK_ON),--ptr c0142de8=sk_isr:c015d717 --bl c00c57ee=sk_keydown:c00c5836 --bl c00c39c0=sk_apc_tick:c0092f90 --bl c00984ee=sk_scan:c0098442 --bl c004dd80=sk_scan_done:c0098454)
+
 callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c walk.c dualdv.c mmdvm.c digi.c modeicon.c pager_tx.c dapnet.c pgst.c pghot.c pos.c pos.h dmr_data.c dmr_sms.c dmr_sms.h logo.c link.ld $(BASE_FW)
 	$(if $(strip $(LOGO)),$(PYV) ../../tools/boot_logo.py --full $(LOGO_BIN) $(LOGO))
 	$(if $(strip $(LOGO)),$(CC) $(CFLAGS) '-DLOGO_BIN="$(LOGO_BIN)"' -c logo.c -o logo.o)
@@ -25,10 +36,11 @@ callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c walk.c dualdv.c m
 	$(CC) $(CFLAGS) '-DMENU_SRC="$(BASE_FW)"' -c menu.c -o menu.o
 	$(CC) $(CFLAGS) -c sdlook.c -o sdlook.o
 	$(CC) $(CFLAGS) '-DD74_VERSION="$(VERSION)"' -c version.c -o version.o
-	$(CC) $(CFLAGS) '-DMENU_SRC="$(BASE_FW)"' -c trim.c -o trim.o
-	$(CC) $(CFLAGS) -c walk.c -o walk.o
+	$(CC) $(CFLAGS) $(SK_DEF) '-DMENU_SRC="$(BASE_FW)"' -c trim.c -o trim.o
+	$(if $(SK_ON),$(CC) $(CFLAGS) $(SK_DEF) -c slotkey.c -o slotkey.o)
+	$(CC) $(CFLAGS) $(SK_DEF) -c walk.c -o walk.o
 	$(CC) $(CFLAGS) -c dualdv.c -o dualdv.o
-	$(CC) $(CFLAGS) -c mmdvm.c -o mmdvm.o
+	$(CC) $(CFLAGS) $(SK_DEF) -c mmdvm.c -o mmdvm.o
 	$(CC) $(CFLAGS) -c digi.c -o digi.o
 	$(CC) $(CFLAGS) -c modeicon.c -o modeicon.o
 	$(CC) $(CFLAGS) -c pager_tx.c -o pager_tx.o
@@ -38,7 +50,7 @@ callerid.elf: callerid.c ui.c menu.c sdlook.c version.c trim.c walk.c dualdv.c m
 	$(CC) $(CFLAGS) -c pos.c -o pos.o
 	$(CC) $(CFLAGS) -c dmr_data.c -o dmr_data.o
 	$(CC) $(CFLAGS) -c dmr_sms.c -o dmr_sms.o
-	$(CC) -mcpu=arm926ej-s -mthumb -nostdlib -T link.ld -Wl,--no-warn-rwx-segments -o $@ callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o dualdv.o mmdvm.o digi.o modeicon.o pager_tx.o dapnet.o pgst.o pghot.o pos.o dmr_data.o dmr_sms.o $(LOGO_OBJ) -lgcc
+	$(CC) -mcpu=arm926ej-s -mthumb -nostdlib -T link.ld -Wl,--no-warn-rwx-segments $(SK_LD) -o $@ callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o dualdv.o mmdvm.o digi.o modeicon.o pager_tx.o dapnet.o pgst.o pghot.o pos.o dmr_data.o dmr_sms.o $(SK_OBJ) $(LOGO_OBJ) -lgcc
 
 # handler-table entry 92 (DSP-message handler) 0xc00c2cc9 -> dmr_dsp_handler
 # main-screen layout (ui.c):
@@ -82,10 +94,10 @@ MENU_PATCHES = $(foreach a,c003ed58 c005f150 c0069a7c c0088034 c012ea2c c012ef2c
 #  keys 2 / 9 and voice guide go through menu_num / menu_digit / menu_voice
 # SD DMR-ID lookup (sdlook.c): Fs task main loop's dispatcher call -> fs_hook (handles 0x01208001, else stock)
 SD_PATCHES = --bl c01644b8=fs_hook:c007fef0
-# digital TX frequency trim (trim.c): TX-on frequency call, list editor 130 for menu item 204 (996)
+# frequency trim (trim.c): TCXO tuning value c0063294(value, prio) -> ref_tune; TX-on frequency call, list editor 130 for menu item 204 (996)
 #  bl @ 0xC00C561E (TX on: c00632c4(hz, band)) -> tx_freq; item->editor lookup c003dea0 and T1 option text c0003d54
 #  replaced (ldr r3,[pc,#0]; bx r3; .word fn); list-editor descriptor table 0xC003ED5C relocated (5 literals)
-TRIM_PATCHES = --bl c00c561e=tx_freq:c00632c4 --bl c00c582c=tx_off:c00c5898 \
+TRIM_PATCHES = --bl c0090316=ref_tune:c0063294 --bl c00c561e=tx_freq:c00632c4 --bl c00c582c=tx_off:c00c5898 \
 	--half c003dea0=4b00:b430 --half c003dea2=4718:0001 --ptr c003dea4=le_lookup:00102200 \
 	--half c0003d54=4b00:b538 --half c0003d56=4718:0004 --ptr c0003d58=t1_text:f00b000d \
 	$(foreach a,c003e180 c003e354 c003e808 c003e86c c003ed50,--word $(a)=le_desc:c003ed5c) \
@@ -147,10 +159,10 @@ DIGI_PATCHES = --bl c0050b3e=popup_call:c00105de --bl c005002a=call_rpt_lines:c0
 	--bl c004416e=digi_app_rx:c003a1f0 --bl c0044166=digi_app_stat:c003a1d0 --bl c014d1e8=digi_holdoff:c003a412 \
 	--bl c00a043c=ui_loop_tick:c006464a --bl c00a04b0=ui_app_msg:c0023a60
 image: callerid.elf
-	python3 ../../tools/arm_patch.py $(BASE_FW) callerid.elf $(OUT) --ptr c011a058=dmr_dsp_handler:c00c2cc9 $(UI_PATCHES) $(MENU_PATCHES) $(SD_PATCHES) $(VER_PATCHES) $(TRIM_PATCHES) $(ICON_PATCHES) $(DUAL_PATCHES) $(QSO_PATCHES) $(MMDVM_PATCHES) $(STACK_PATCHES) $(DIGI_PATCHES) $(LOGO_PATCH)
+	python3 ../../tools/arm_patch.py $(BASE_FW) callerid.elf $(OUT) --ptr c011a058=dmr_dsp_handler:c00c2cc9 $(UI_PATCHES) $(MENU_PATCHES) $(SD_PATCHES) $(VER_PATCHES) $(TRIM_PATCHES) $(ICON_PATCHES) $(DUAL_PATCHES) $(QSO_PATCHES) $(MMDVM_PATCHES) $(STACK_PATCHES) $(DIGI_PATCHES) $(SK_PATCHES) $(LOGO_PATCH)
 
 clean:
-	rm -f callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o dualdv.o mmdvm.o digi.o modeicon.o pager_tx.o dapnet.o pgst.o pghot.o pos.o dmr_data.o dmr_sms.o logo.o callerid.elf \
+	rm -f callerid.o ui.o menu.o sdlook.o version.o trim.o walk.o dualdv.o mmdvm.o digi.o modeicon.o pager_tx.o dapnet.o pgst.o pghot.o pos.o dmr_data.o dmr_sms.o slotkey.o logo.o callerid.elf \
 	    catext.o catext.elf
 .PHONY: image clean
 

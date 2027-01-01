@@ -142,7 +142,7 @@ Also included:
 - **Mode icons** DMR, YSF, NXD, M17 and P25 in place of DV/DR while one of these calls is on the band, or while UR
   selects the mode.
 - **UR-field transmit targets.** Type `TG91`, `YSF`, `NX10`, `M17ECHO` or `P2510` as the UR call in DV mode.
-- **Menu items** for DMR ID, DMR color code, NXDN ID, Pager RIC, Digital TX Trim, MMDVM and P25 NAC
+- **Menu items** for DMR ID, DMR color code, NXDN ID, Pager RIC, Frequency Trim, MMDVM and P25 NAC
   (Configuration → System 992–998), and Voice AGC, DMR RX filter, DMR OVCM, YSF TX, Position TX and DMR APRS ID (Digital Modes 650–655), and Pager TX Rate, Pager TX Call, Pager RX and Pager Clock (Pager 660–663), Rubric 1–10 (Rubrics 670–679). Menu 991 shows this firmware's version (V2.15-f5, also shown as "Current Version" in
   programming mode), while CAT `FV` still reports V1.11 so Kenwood's software keeps working.
 - **Text messages over DMR** (BrandMeister's SMS and other radios), written and read like APRS messages. See
@@ -247,13 +247,18 @@ The codeplug editor of this fork, with made-up data:
 
 ## Known issues
 
-- **Digital TX frequency trim (menu 996).** D-STAR and FM don't mind a transmitter that is a few hundred Hz off, but
+- **Frequency trim (menu 996).** D-STAR and FM don't mind a transmitter that is a few hundred Hz off, but
   MMDVM hotspots decode DMR, YSF, NXDN, M17 and P25 badly then: YSF at the test hotspot had 0.2–0.6% BER within ±50 Hz
   and broke up at 100 Hz. Both ends can be off: 1 ppm is 430 Hz at 433 MHz.
 
-  **Menu → Configuration → System → 996 Digital TX Trim** moves the TX frequency of these key-ups on every channel, from
-  −1000 to +1000 Hz in 50 Hz steps. The default is 0 Hz; FM and D-STAR are never shifted. It is meant for your radio's
-  own error. If a hotspot is off, correct it there (`RXOffset` in MMDVMHost).
+  **Menu → Configuration → System → 996 Frequency Trim** adds −20 to +20 steps to Kenwood's own setting of the radio's
+  reference oscillator. The whole radio follows: both bands, transmit and receive, in every mode. One step is about
+  0.07 ppm: 29 Hz at 433 MHz, 10 Hz at 145 MHz (calculated, not measured yet). A higher value is a higher frequency. The
+  default is 0, which is Kenwood's alignment; the factory value itself is never changed. A new value counts from the
+  next change of frequency or key-up. It is meant for your radio's own error, best measured on a warm radio against a
+  GPS-locked receiver. If a hotspot is off, correct it there (`RXOffset` in MMDVMHost).
+
+  Up to V2.15 this was *Digital TX Trim*, in Hz and for digital key-ups only. A value set there counts as 0 now.
 
   If digital calls break up or do not get through although the signal is strong:
   1. Key up to a parrot.
@@ -358,7 +363,7 @@ The DSP code is built with TI's C6000 compiler.
 entries and calls. It provides:
 - received calls in the stock D-STAR call display, and the mode icons;
 - the UR-field mode selector and per-channel receive modes;
-- the DMR repeater walk and the digital TX trim;
+- the DMR repeater walk;
 - the menu items;
 - dual D-STAR receive;
 - MMDVM terminal and hotspot modes;
@@ -547,7 +552,7 @@ under **Menu → Configuration → System**:
 - **993 DMR ID**: your own ID from [RadioID.net](https://radioid.net). DMR and P25 need it: without one, PTT sends D-STAR;
 - **994 NXDN ID**;
 - **995 Pager RIC**: pages to this RIC are yours; 0 takes every page as yours (see menu 662 Pager RX);
-- **996 Digital TX Trim**: see [Known issues](#known-issues);
+- **996 Frequency Trim**: see [Known issues](#known-issues);
 - **997 MMDVM**: **Off** (the default), **Terminal** (see
   [MMDVM terminal mode](#mmdvm-terminal-mode-bluedv-mmdvmhost)) or **Hotspot** (see
   [MMDVM hotspot mode](#mmdvm-hotspot-mode));
@@ -592,6 +597,16 @@ while it receives, and neither does another radio, so the walk can't hear them. 
 therefore simplex: the D74 sends one long blind wake-up and the call in a single transmission. There is nothing to set.
 A simplex hotspot must receive and send on the same frequency; with two different ones the D74 takes it for a duplex
 hotspot, and the call ends with the deny beep.
+
+**The radio does not talk over others on your timeslot.** When you press PTT on a DMR channel whose repeater or duplex hotspot is on the
+air, it first looks at the downlink. It stays off the air and gives the **deny beep** when
+- somebody is talking on your timeslot, also on your own talkgroup;
+- the repeater keeps your timeslot reserved for a call on another talkgroup (its busy flag, during the hang time);
+- the repeater has another color code than the channel.
+
+You can answer right after the end of a call on your own talkgroup. The same check runs again when a repeater answers the wake-up.
+Without a downlink, and with a simplex hotspot or another radio, nothing is refused. This does not make the D74 fit for a shared
+repeater: see the warning below.
 
 **To hear the talk-permit and deny beeps, turn the radio's beeps on:** menu **914 Beep** = On, and set
 menu **915 Beep Volume** high enough to hear (level 1 is easy to miss). With Beep off the walk still works, but
@@ -748,7 +763,8 @@ restore the backup.
 **Restoring a backup.** Read the radio, then choose **Backups** and **Restore**, or **Restore from a file** for a codeplug you
 saved. The differences become changes like your own: look through them, undo what you don't want, and write. Channels,
 groups, lists and settings come back. The editor names what it does not take over, such as a frequency
-out of range or an interval in menu 654. The learned part of the TX trim and everything the editor does not edit stay as they are.
+out of range or an interval in menu 654. Everything the editor does not edit stays as it is. A *Digital TX Trim* in Hz from V2.15 or
+before is not taken over: menu 996 shows it as 0.
 
 It never writes the calibration, the factory data, Bluetooth pairings or the radio's logs.
 
@@ -981,7 +997,7 @@ programming mode, with a power-cycle in between. The order doesn't matter.
    make flash-arm PORT=/dev/cu.usbmodemXXXX
    ```
 4. Turn the radio off, then **on normally**. You should see the power-on logo (*Kenwouldn't. So we did.*), and
-   **Menu → Configuration → System → 991 Version** should show **V2.15-f5**.
+   **Menu → Configuration → System → 991 Version** should show **V2.15-r2**.
 
 Notes:
 - **The bootloader is never touched.** The flasher refuses to write below flash `0x00200000`. Whatever goes wrong
@@ -994,7 +1010,7 @@ Notes:
   .venv/bin/python tools/thd74flash.py flashseg --port … --segment DATA_00E0 --image re/v111/02_DATA_00E0_00e00000.bin --execute
   .venv/bin/python tools/thd74flash.py flashstock --port … --firmware re/v111/00_FIRMWARE_00200000.bin --execute
   ```
-- **The version in programming mode** shows this firmware's version (V2.15-f5). CAT `FV` keeps answering V1.11, so
+- **The version in programming mode** shows this firmware's version (V2.15-r2). CAT `FV` keeps answering V1.11, so
   Kenwood's PC programming software still recognises the radio.
 
 ## Troubleshooting
@@ -1007,7 +1023,7 @@ Notes:
 | The radio still looks stock after flashing | Both parts are needed. With only the DSP part, nothing visible changes. |
 | Radio stuck at boot after a DSP flash | Flash the last good DSP image, or the stock `DATA_00E0`. Always build the DSP clean (`make dsp` does). |
 | Digital channel stays silent | Memory name prefix or UR call (see [Using it](#using-it)); the hotspot mode is enabled; the color code (menu 992 or `CC7` in the name), RAN or CAN matches. |
-| DMR key-ups wake the hotspot but no call follows | The channel's transmit shift: none for a simplex hotspot, the hotspot's or repeater's for a duplex one. Menu 996 TX trim, the color code, and the link (see [Known issues](#known-issues)). |
+| DMR key-ups wake the hotspot but no call follows | The channel's transmit shift: none for a simplex hotspot, the hotspot's or repeater's for a duplex one. Menu 996 Frequency Trim, the color code, and the link (see [Known issues](#known-issues)). |
 | D-STAR: the hotspot ignores the call | The channel is direct (DV). Use DR mode, or set it in the [codeplug editor](#codeplug-editor) to go through a repeater or hotspot. |
 | Two memories suddenly hold the same channel | [F] then [MR] stores the current channel into another memory. Press [MR] alone to recall one. |
 | Hear noise on a digital channel | Another mode is on the frequency. Stock audio is muted only while a digital-only channel hears a signal we do not decode. |

@@ -1,20 +1,24 @@
 /*
- * Digital TX frequency trim (TH-D74 V1.11).
+ * Frequency trim (TH-D74 V1.11), menu 996.
  *
- * A reference 1 ppm off is 430 Hz at 433 MHz. FM and D-STAR don't mind, but MMDVM hotspots decode DMR/YSF/NXDN/M17
- * 4FSK badly that far off (YSF at the test hotspot: 0.2-0.6% BER within +-50 Hz, broken up at -100 Hz). The trim
- * moves the TX frequency of digital key-ups only, on every channel (VFO, memory, simplex):
+ * One 19.2 MHz TCXO (X362) sets the frequency of both bands, transmit and receive, in every mode. Kenwood aligns it
+ * with a 12-bit tuning value ("Frequency B/S Off", settings 0x4E070, factory data: never written here). The stock
+ * picks that value (or the Beat Shift one) in c00905dc and sends it to the RF sub-MPU ('a' + 3 digits) through
+ * c0063294(value, priority), again at every receive retune and at the start of every transmission. The BL at
+ * 0xC0090316 comes to ref_tune(), which adds the menu's steps. So FM, D-STAR and APRS are corrected as well as the
+ * digital modes, on receive as on transmit, and 0 is Kenwood's own alignment.
  *
- *  - TX on (c00c5610) sends the TX frequency to the RF sub-MPU through c00632c4(hz, band) -> c00ac994 ('N' PLL
- *    word, 'E' + 10-digit Hz). The BL at 0xC00C561E comes to tx_freq(), which adds the trim when the key-up is
- *    digital: the PTT band is DV/DR and its UR call is a DMR/YSF/NXDN/M17 target (TXCFG, the same block the
- *    DSP uses to decide what to transmit).
+ *  - One step is about 0.067 ppm: 29 Hz at 433 MHz, 10 Hz at 145 MHz. Computed, not measured: Beat Shift moves the
+ *    reference by exactly 500 Hz (26 ppm; PLL table 0xC00ACB50), which took 403 steps down on the radio looked at.
+ *  - A changed setting takes effect at the next retune or key-up.
+ *  - Not trimmed: the first hardware revision (8-bit DAC, c00918a0() == 1, another path), and the alignment mode
+ *    while it adjusts this value itself.
  *
- * Menu Configuration > System > 996 "Digital TX Trim": -1000 .. +1000 Hz in 50 Hz steps, 0 Hz by default, for every
- * channel: it corrects this radio's own reference. A hotspot that is off itself is corrected there (RXOffset).
- * In OpenD74 the first option was Auto: the DSP measured a DMR downlink against the discriminator's DC on idle noise.
- * Too inexact (two YSF calls of one hotspot 20 s apart gave +400 and -800 Hz; YSF wants +-75 Hz), and a value learned
- * from one hotspot broke YSF at another (12/2026).
+ * Until V2.15 this menu was "Digital TX Trim", -1000 .. +1000 Hz on the TX frequency of digital key-ups only. That
+ * corrected the wrong end: fixed Hz are right on one band only, and receive stayed off. A value stored by it counts
+ * as 0 here (TRIM_MARK). A hotspot that is off itself is corrected there (RXOffset).
+ *
+ * tx_freq() (BL at 0xC00C561E, TX on: c00632c4(hz, band)) stays for the key-up's other jobs.
  *
  * Menu plumbing: item 204 is a kind-0 list item. Its editor is
  * the new list-editor descriptor 130, appended to a copy of the 130 stock descriptors (0xC003ED5C; 5 literal
@@ -35,6 +39,9 @@
 #define DISP_SEL      (*(volatile uint8_t *)0xC235E2F8u)                    /* active (PTT) band */
 #define BAND_CLASS(b) (*(volatile uint8_t *)(0xC235D3C8u + (b) * 0x14u + 2u))   /* 0 FM, 3 DV, 2 DR */
 #define LAMP_REQUEST  ((void (*)(uint32_t, uint32_t))0xc003975du)
+#define REF_SET       ((void (*)(uint32_t, uint32_t))0xc0063295u)           /* stock: TCXO tuning value to the sub-MPU */
+#define ADJ_ITEM      (*(volatile uint16_t *)0xC235CB54u)                    /* alignment mode: item being adjusted, FFFF none */
+#define SET_WORD(a)   (*(volatile const uint32_t *)(0xC0C00000u + (a)))      /* settings RAM copy, what SET_RD reads under a lock */
 #define TX_OFF        ((void (*)(void))0xc00c5899u)
 /* a band's (1 A, 2 B) receive frequency in the radio task's channel state, as the stock TX getter c00c8a28 finds its
    neighbour, the transmit frequency with the shift applied; the second bank while c00c8dfa says 2 */
@@ -42,34 +49,59 @@
 #define RX_HZ(b)      (*(volatile uint32_t *)(0xC2356730u + (b) * 0x24u + (RF_BANK(b) == 2u ? 0x130u : 0xA0u)))
 #endif
 
-/* settings 0x10EC: {u8 sel, u8 ~sel, s16 unused (OpenD74: Auto's learned Hz)}. sel bits 0..5: 1..41 = -1000 + (n-1)*50 Hz,
-   0 (OpenD74's Auto, or never set) = 0 Hz; menu 997 "MMDVM": bits 7..6 = 00 Off, 01 Terminal,
+/* settings 0x10EC: {u8 sel, u8 ~sel, u16 mark}. sel bits 0..5: 1..41 = -20 + (n-1) steps, 0 (never set) = 0, and only
+   with mark = TRIM_MARK: without it they are the old Digital TX Trim's Hz; menu 997 "MMDVM": bits 7..6 = 00 Off, 01 Terminal,
    11 Hotspot (the settings page has no other free bytes). 10 = Off too: OpenD74's DMR Simplex, now taken from the
    channel (tx_freq) */
 #define TRIM_ADDR  0x10ECu
 #define TRIM_NOPT  41
-#define TRIM_ZERO  20                          /* option 0 Hz */
-#define TRIM_STEP  50
+#define TRIM_ZERO  20                          /* option 0 */
+#define TRIM_MARK  0x4652u
+#define REF_MAX    0xFFF
 #define SEL_TRIM   0x3Fu
 #define SEL_TERM    0x40u
 #define SEL_HS      0xC0u
-typedef struct { uint8_t sel, nsel; int16_t unused; } trim_set_t;
+typedef struct { uint8_t sel, nsel; uint16_t mark; } trim_set_t;
 
+static void trim_check(trim_set_t *t)
+{
+    if ((uint8_t)~t->nsel != t->sel || (t->sel & SEL_TRIM) > TRIM_NOPT) t->sel = 0;
+    if (t->mark != TRIM_MARK) t->sel &= (uint8_t)~SEL_TRIM;
+}
 static void trim_read(trim_set_t *t)
 {
     SET_RD(TRIM_ADDR, 4, t);
-    if ((uint8_t)~t->nsel != t->sel || (t->sel & SEL_TRIM) > TRIM_NOPT) { t->sel = 0; t->unused = 0x7FFF; }
+    trim_check(t);
 }
 static void trim_write(trim_set_t *t)
 {
     t->nsel = (uint8_t)~t->sel;
+    t->mark = TRIM_MARK;
     SET_WR(TRIM_ADDR, 4, t);
 }
 
 void arm_trail(uint32_t code, uint32_t a, uint32_t b);                       /* walk.c (crash trail) */
 static uint8_t tx_lamp;                         /* digital TX on (tx_freq .. tx_off) */
 uint32_t trim_get(void) { trim_set_t t; trim_read(&t); return t.sel & SEL_TRIM ? (t.sel & SEL_TRIM) - 1u : TRIM_ZERO; }   /* option */
-int32_t tx_trim_hz(void) { return ((int32_t)trim_get() - TRIM_ZERO) * TRIM_STEP; }
+int32_t ref_trim(void)                          /* steps. Radio task, at every retune: one word, without SET_RD's lock */
+{
+    union { uint32_t w; trim_set_t t; } u;
+    u.w = SET_WORD(TRIM_ADDR);
+    trim_check(&u.t);
+    return u.t.sel & SEL_TRIM ? (int32_t)(u.t.sel & SEL_TRIM) - 1 - TRIM_ZERO : 0;
+}
+
+uint32_t ref_used;                              /* last tuning value sent (debug: ZR) */
+void ref_tune(uint32_t v, uint32_t prio)        /* replaces bl c0063294 @ 0xC0090316 */
+{
+    uint32_t item = ADJ_ITEM;
+    if (item < 1 || item > 3) {                 /* 1..3: the alignment mode sets the value by hand */
+        int32_t t = (int32_t)v + ref_trim();
+        v = t < 0 ? 0 : t > REF_MAX ? REF_MAX : (uint32_t)t;
+    }
+    ref_used = v;
+    REF_SET(v, prio);
+}
 
 void mmdvm_term_update(uint32_t set);           /* mmdvm.c */
 uint32_t term_setting(void);
@@ -85,7 +117,6 @@ static int digital_keyup(void)
    so a longer key-up went dark mid-transmission. c003975c(0, 1) lights it without the auto-off timer; TX off
    (c00c5898) restarts the timer, so it stays lit for the whole TX and 10 s after, as after a key press. */
 
-uint32_t tx_trim_used;                          /* last applied trim (debug: ZR) */
 extern uint8_t rf_inhibit, rf_blocked;
 void publish_chan(void);                         /* ui.c: the bands' channels, before the DSP reads TXCFG */
 void mmdvm_tx_off(void);                         /* mmdvm.c: hotspot TX latch */           /* mmdvm.c: terminal-mode TX with the transmitter off */
@@ -101,28 +132,41 @@ void tx_freq(uint32_t hz, uint32_t band)        /* replaces bl c00632c4 @ 0xC00C
     else TXCFG[1] |= 1u << 31;
     if (rf_inhibit) { rf_blocked++; return; }   /* interlock: no TX frequency/PLL in terminal mode */
     dig = digital_keyup();
-    int32_t t = dig ? tx_trim_hz() : 0;
-    tx_trim_used = (uint32_t)t;
-    arm_trail(1, band | (uint32_t)dig << 8, (uint32_t)t);
-    TX_SET((uint32_t)((int32_t)hz + t), band);
+    arm_trail(1, band | (uint32_t)dig << 8, (uint32_t)ref_trim());
+    TX_SET(hz, band);
     if (dig) { LAMP_REQUEST(0, 1); tx_lamp = 1; }
 }
+#ifdef SLOTKEY
+void sk_off(void);                               /* slotkey.c */
+#endif
 void tx_off(void)                               /* replaces bl c00c5898 @ 0xC00C582C (back to RX) */
 {
     arm_trail(2, 0, 0);
     TX_OFF();
     rf_inhibit = 0;
+#ifdef SLOTKEY
+    sk_off();
+#endif
     mmdvm_tx_off();
     if (tx_lamp) { tx_lamp = 0; LAMP_REQUEST(0, 0); }
 }
 
-/* ---- menu item 204 "Digital TX Trim": list editor 130 ---- */
+/* ---- menu item 204 "Frequency Trim": list editor 130 ---- */
 void trim_set(uint32_t v)
 {
     trim_set_t t;
     trim_read(&t);
     t.sel = (uint8_t)((t.sel & SEL_HS) | ((v < TRIM_NOPT ? v : TRIM_ZERO) + 1u));
     trim_write(&t);
+}
+
+static char *put_steps(char *p, int32_t n)
+{
+    uint32_t v = (uint32_t)(n < 0 ? -n : n);
+    if (n) *p++ = n < 0 ? '-' : '+';
+    if (v > 9) *p++ = (char)('0' + v / 10u);
+    *p++ = (char)('0' + v % 10u);
+    return p;
 }
 
 #ifndef TRIM_HOST_TEST                          /* the rest: menu plumbing */
@@ -311,18 +355,6 @@ uint32_t le_lookup(uint32_t item)
 }
 
 /* option text (replaces c0003d54): ours for T1_OURS..+81, else the stock T1 table (40 B: EN 20, JP 20) */
-static char *put_hz(char *p, int32_t hz)
-{
-    char d[6];
-    int n = 0;
-    uint32_t v;
-    *p++ = hz < 0 ? '-' : '+';
-    v = (uint32_t)(hz < 0 ? -hz : hz);
-    do { d[n++] = (char)('0' + v % 10u); v /= 10u; } while (v && n < 6);
-    while (n) *p++ = d[--n];
-    *p++ = ' '; *p++ = 'H'; *p++ = 'z';
-    return p;
-}
 void t1_text(char *dst, int idx)
 {
     char t[20], *p = t;
@@ -384,9 +416,7 @@ void t1_text(char *dst, int idx)
         MEMCPY(dst, (const char *)0xc0003d88u + idx * 40 + (LANG() == 1 ? 20 : 0), 20);
         return;
     }
-    if (idx == T1_OURS + TRIM_ZERO) {
-        *p++ = '0'; *p++ = ' '; *p++ = 'H'; *p++ = 'z';
-    } else p = put_hz(p, (idx - T1_OURS - TRIM_ZERO) * TRIM_STEP);
+    p = put_steps(p, idx - T1_OURS - TRIM_ZERO);
     while (p < t + 20) *p++ = 0;
     for (i = 0; i < 20; i++) dst[i] = t[i];
 }

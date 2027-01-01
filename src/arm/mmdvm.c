@@ -653,7 +653,19 @@ static uint8_t term_live;
 void pos_keyup(void);                           /* pos.c */
 void pager_dmr_txreq(void);                     /* pager_tx.c */
 void walk_txreq(void);                          /* walk.c */
+int pager_dmr_keyed(void);                      /* pager_tx.c */
+#define TX_DENY    (*(volatile uint32_t *)0x80001FBCu)  /* TXCFG word 15 (hook.c txcfg_t) */
+#define PO_DENY    (*(volatile uint32_t *)0x80001EC8u & 0x300u)   /* hook.c ch_state: the PTT band's DMR repeater is busy or has
+                                                   another colour code (po_state), 50 ms old at most. 0 for any other target */
 
+#ifdef SLOTKEY                                  /* test firmware (slotkey.c) */
+int sk_prep(int other);
+void sk_pa(void);
+void sk_apc_start(void);
+void sk_live(void);
+uint32_t sk_mark(void);
+extern uint8_t sk_on;
+#endif
 void term_tx_prep(void)                         /* replaces bl c00c55de in handler 17 (every slot-1 TX request) */
 {
     uint8_t t;
@@ -663,6 +675,15 @@ void term_tx_prep(void)                         /* replaces bl c00c55de in handl
     mmdvm_term_update(term_setting());          /* the menu setting itself decides, not a cached copy (trim.c tx_freq
                                                    reads settings in this task the same way) */
     rf_inhibit = (mmdvm_term && TXP[5] == 2u) ? 1u : 0u;   /* DV/DR key-ups only (FM transmits) */
+    TX_DENY = 0;                                /* before the DSP starts: 1 = it ends the key-up and asks for the deny beep */
+    if (PO_DENY && !rf_inhibit && TXP[5] == 2u && !hs_this_tx && !pager_dmr_keyed())     /* a data job waits by itself */
+        TX_DENY = rf_inhibit = 1;               /* as in terminal mode: the radio "transmits", but nothing goes on the air */
+#ifdef SLOTKEY
+    switch (sk_prep(rf_inhibit || hs_this_tx || pager_dmr_keyed())) {
+    case 1: TX_DENY = sk_mark(); break;         /* hook.c: carrier without modulation, no walk, and its own time limit */
+    case 2: TX_DENY = rf_inhibit = 1; break;
+    }
+#endif
     hs_tx = (mmdvm_hot && hs_this_tx && TXP[5] == 2u) ? 1u : 0u;   /* hotspot: this key-up carries a host call */
     HS[63] = hs_tx;                             /* the DSP feeds the host frames to the DV generator (hook.c) */
     if (!rf_inhibit) { TX_PREP(); return; }
@@ -676,6 +697,16 @@ void term_tx_prep(void)                         /* replaces bl c00c55de in handl
 }
 uint32_t term_tx_step(void)                     /* replaces bl c00c56c8 at the state-8 and state-9 step handlers */
 {
+#ifdef SLOTKEY
+    if (sk_on && !rf_inhibit) {
+        uint8_t sub = TXP[0x15];
+        uint32_t r;
+        if (sub == 9u) { sk_apc_start(); TXP[0x15] = 10; STEP(1, 12); return 0x7F; }     /* c00c5716 without the loops */
+        r = TX_STEP();
+        if (sub == 10u) sk_live();
+        return r;
+    }
+#endif
     if (!rf_inhibit) return TX_STEP();
     if (TXP[0x15] != TERM_SUB) rf_blocked++;    /* a stray sub-MPU reply moved the sub-state: still no RF */
     if (!term_live && (PENDING & 2u)) { term_live = 1; DSP_TXLIVE(1); REPLY(1, 0); SET_NEXT(1, 10); }
@@ -685,6 +716,9 @@ uint32_t term_tx_step(void)                     /* replaces bl c00c56c8 at the s
 void term_pa_on(void)                           /* replaces bl c00632cc in c00c5700 (PA on): interlock */
 {
     if (rf_inhibit) { rf_blocked++; return; }
+#ifdef SLOTKEY
+    if (sk_on) { sk_pa(); return; }
+#endif
     PA_ON();
 }
 

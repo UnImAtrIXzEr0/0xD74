@@ -31,10 +31,25 @@ hook_sim: hook_sim.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../golay2
 chan_test: chan_test.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../golay24.c ../ysf_tx.c ../nxdn_rx.c ../nxdn_tx.c ../k5.c \
           ../pocsag_rx.c ../pocsag_tx.c ../m17_rx.c ../m17_tx.c ../m17.c ../p25_rx.c ../p25_tx.c ../arm/pos.c $(VOC) c2host.stamp
 	$(CC) $(CFLAGS) -DHOST -DPOS_HOST_TEST -I../codec2 -o $@ $(filter-out ../dsp/hook.c,$(filter %.c %.o,$^)) c2host/*.o -lm -Wl,-dead_strip
+# polite transmit on a DMR repeater (src/dsp/hook.c po_state and the walk): ./polite_test
+polite_test: polite_test.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../golay24.c ../ysf_tx.c ../nxdn_rx.c ../nxdn_tx.c ../k5.c \
+          ../pocsag_rx.c ../pocsag_tx.c ../m17_rx.c ../m17_tx.c ../m17.c ../p25_rx.c ../p25_tx.c ../arm/pos.c $(VOC) c2host.stamp
+	$(CC) $(CFLAGS) -DHOST -DWALK=1 -DPOS_HOST_TEST -I../codec2 -o $@ $(filter-out ../dsp/hook.c,$(filter %.c %.o,$^)) c2host/*.o -lm -Wl,-dead_strip
+# test firmware for the DMR slot rhythm (src/arm/slotkey.c): ./slotkey_test
+slotkey_test: slotkey_test.c ../arm/slotkey.c
+	$(CC) $(CFLAGS) -o $@ slotkey_test.c -lm
 # 15.4 s after our own transmission, when the DSP's counter comes round, a received call must go on (src/dsp/hook.c): ./tsc_test
 tsc_test: tsc_test.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../golay24.c ../ysf_tx.c ../nxdn_rx.c ../nxdn_tx.c ../k5.c \
           ../pocsag_rx.c ../pocsag_tx.c ../m17_rx.c ../m17_tx.c ../m17.c ../p25_rx.c ../p25_tx.c ../arm/pos.c $(VOC) c2host.stamp
 	$(CC) $(CFLAGS) -DHOST -DPOS_HOST_TEST -I../codec2 -o $@ $(filter-out ../dsp/hook.c,$(filter %.c %.o,$^)) c2host/*.o -lm -Wl,-dead_strip
+# ... and its DSP side (src/dsp/hook.c, SLOTKEY): ./slotkey_dsp_test
+slotkey_dsp_test: slotkey_dsp_test.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../golay24.c ../ysf_tx.c ../nxdn_rx.c ../nxdn_tx.c ../k5.c \
+          ../pocsag_rx.c ../pocsag_tx.c ../m17_rx.c ../m17_tx.c ../m17.c ../p25_rx.c ../p25_tx.c ../arm/pos.c $(VOC) c2host.stamp
+	$(CC) $(CFLAGS) -DHOST -DSLOTKEY -DWALK=1 '-DTX_DV_DC=0,0,0,0,0,0,0,0' '-DTX_HPC_MS=65,65,65,65,65,65,65,65' -DPOS_HOST_TEST -I../codec2 -o $@ $(filter-out ../dsp/hook.c,$(filter %.c %.o,$^)) c2host/*.o -lm -Wl,-dead_strip
+# our modes' modulator samples go out whole though the stock packs them late (src/dsp/hook.c pack_out): ./handover_test
+handover_test: handover_test.c ../dsp/hook.c ../dmr_rx.c ../dmr_tx.c ../ysf_rx.c ../golay24.c ../ysf_tx.c ../nxdn_rx.c ../nxdn_tx.c ../k5.c \
+          ../pocsag_rx.c ../pocsag_tx.c ../m17_rx.c ../m17_tx.c ../m17.c ../p25_rx.c ../p25_tx.c ../arm/pos.c $(VOC) c2host.stamp
+	$(CC) $(CFLAGS) -DHOST -DSLOTKEY -DWALK=1 '-DTX_DV_DC=0,0,0,0,0,0,0,0' '-DTX_HPC_MS=65,65,65,65,65,65,65,65' -DPOS_HOST_TEST -I../codec2 -o $@ $(filter-out ../dsp/hook.c,$(filter %.c %.o,$^)) c2host/*.o -lm -Wl,-dead_strip
 # APRS addressee -> page RIC (src/arm/pager_tx.c): ./pager_addr_test
 pager_addr_test: pager_addr_test.c ../arm/pager_tx.c
 	$(CC) $(CFLAGS) -o $@ pager_addr_test.c
@@ -88,7 +103,7 @@ dmr_sms_test: dmr_sms_test.c ../arm/dmr_sms.c ../arm/dmr_sms.h ../arm/dmr_data.c
 # its diagnostic log (SMSLOG=1): ./smslog_test
 smslog_test: smslog_test.c ../arm/dmr_sms.c ../arm/dmr_sms.h ../arm/dmr_data.c ../arm/dmr_data.h
 	$(CC) $(CFLAGS) -o $@ smslog_test.c
-# digital TX trim, menu 996 (src/arm/trim.c): ./trim_test
+# frequency trim, menu 996 (src/arm/trim.c): ./trim_test
 trim_test: trim_test.c ../arm/trim.c
 	$(CC) $(CFLAGS) -o $@ trim_test.c
 # the name databases on the SD card (src/arm/sdlook.c, tools/dmrdb.py): make names_check

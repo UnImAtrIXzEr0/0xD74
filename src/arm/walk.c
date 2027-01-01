@@ -8,7 +8,8 @@
  *         returns to receive, and band A hears the hotspot's downlink.
  *   KEY   the downlink answered (or another wake-up is due) and PTT is still held: inject a PTT *press*. The button's
  *         own release later passes the key flow's de-duplication, since its last state is our injected press.
- *   FAIL  no answer after the tries: release, if still transmitting.
+ *   FAIL  no answer after the tries, or the repeater is busy or has another colour code: release, if still transmitting.
+ *         A key-up that was refused at once (mmdvm.c term_tx_prep) comes here too, by way of DROP.
  *   TALK  our re-keyed call is on air (polled): after our drop the UI counts PTT as released, so it may not send the
  *         release when the user lets go; if the button is up for 200 ms and the radio still transmits, release.
  *
@@ -369,6 +370,9 @@ void walk_txreq(void) { our_drop = 0; rekey_pending = 0; rel_wait = 0; rel_poste
 #define KEYREC_PTT    (*(volatile uint8_t *)0xC235A221u)     /* key flow: last state of key 0x19 */
 static void drop_now(void) { if (!KEYREC_PTT) KEYREC_PTT = 1; inject_ptt(0); walk_cnt += 1u; }
 
+#ifdef SLOTKEY
+void sk_kill(void);                              /* slotkey.c */
+#endif
 /* DSP request (cmd 0x60), DSP-control task */
 void walk_msg(const volatile uint8_t *d)
 {
@@ -384,6 +388,9 @@ void walk_msg(const volatile uint8_t *d)
     if (idle) our_drop = 0;
     switch (d[0]) {
     case 1:                                                      /* DROP */
+#ifdef SLOTKEY
+        sk_kill();                                               /* a test transmission: RF off now, whatever the key flow does */
+#endif
         /* asked every 20 ms while the wake-up is over and the transmitter still on. Again after 0.5 s without effect, and
            then whoever holds the key: nobody (a data job that is gone) must not mean a carrier without end */
         if (tx && ++drop_wait >= 25) { drop_wait = 0; our_drop = 0; if (!held) drop_now(); }
@@ -396,6 +403,9 @@ void walk_msg(const volatile uint8_t *d)
         if (held && !pager_dmr_keyed()) stock_beep(walk_beep_permit);
         break;
     case 4:                                                      /* FAIL */
+#ifdef SLOTKEY
+        sk_kill();
+#endif
         if (held && tx) inject_ptt(0);
         if (held && !pager_dmr_keyed()) stock_beep(walk_beep_deny);
         walk_cnt += 1u << 16;

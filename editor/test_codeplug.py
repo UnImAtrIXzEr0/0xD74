@@ -46,10 +46,10 @@ def test_settings():
     assert (s['dmr_id'], s['dmr_cc'], s['nxdn_id'], s['p25_nac'], s['pager_ric'], s['mmdvm']) == (0, 1, 0, 'Auto', 0, 'Off')
     def w(a, v): img[a:a + 8] = struct.pack('<II', v, v ^ 0xFFFFFFFF)
     w(0x10E4, (7 ^ 1) << 24 | 1234); w(0x10F0, 1234567); w(0x10F8, 0x8293 << 16 | 4242)
-    img[0x10EC:0x10F0] = struct.pack('<BBh', 0x80 | 25, 0xFF ^ (0x80 | 25), 327)
+    img[0x10EC:0x10F0] = struct.pack('<BBH', 0x80 | 25, 0xFF ^ (0x80 | 25), cp.TRIM_MARK)
     s = cp.settings(img)
     assert (s['dmr_cc'], s['pager_ric'], s['dmr_id'], s['nxdn_id'], s['p25_nac']) == (7, 1234, 1234567, 4242, '293')
-    assert (s['tx_trim'], s['mmdvm']) == ('+200 Hz', 'Off')
+    assert (s['tx_trim'], s['mmdvm']) == ('+4', 'Off')
 
 
 def test_bad_files():
@@ -203,10 +203,13 @@ def test_settings_menu():
     except ValueError: pass
     # bits: 997 keeps 996 in the same byte, and the check byte follows
     e = cp.set_menu(cp.set_menu(img, '996', 21), '997', 2)
-    assert e[0x10EC] == 0xC0 | 22 and e[0x10ED] == e[0x10EC] ^ 0xFF and cp.menu_text(e, by['996']) == '+50 Hz', e[0x10EC:0x10F0]
+    assert e[0x10EC] == 0xC0 | 22 and e[0x10ED] == e[0x10EC] ^ 0xFF and cp.menu_text(e, by['996']) == '+1' and e[0x10EE:0x10F0] == b'\x52\x46', e[0x10EC:0x10F0]
     assert cp.menu_text(e, by['997']) == 'Hotspot'
     e = bytearray(img); e[0x10EC:0x10F0] = struct.pack('<BBh', 0x80, 0x7F, -179)          # Auto of V2.07 and before
-    assert cp.menu_text(bytes(e), by['996']) == cp.menu_text(img, by['996']) == cp.settings(bytes(e))['tx_trim'] == '0 Hz'
+    assert cp.menu_text(bytes(e), by['996']) == cp.menu_text(img, by['996']) == cp.settings(bytes(e))['tx_trim'] == '0'
+    e = bytearray(img); e[0x10EC:0x10F0] = struct.pack('<BBH', 0xC0 | 25, 0xFF ^ (0xC0 | 25), 0x7FFF)     # Digital TX Trim +200 Hz of V2.15
+    assert cp.menu_text(bytes(e), by['996']) == '0' and cp.menu_text(bytes(e), by['997']) == 'Hotspot'
+    e = cp.set_menu(bytes(e), '997', 1); assert e[0x10EC] == 0x40 and cp.menu_text(e, by['996']) == '0'   # old Hz never become steps
     # flags
     e = cp.set_menu(img, '406', [0, 4]); assert e[0x1105] & 0x3F == 0b10001 and cp.menu_text(e, by['406']) == '$GPGGA, $GPRMC'
     # numbers: stored offset (170 Pitch Frequency = value - 4) and a u16
