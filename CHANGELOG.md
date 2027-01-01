@@ -31,6 +31,9 @@ see [README](README.md#what-has-been-tested).
   the call), and the callsign of `DMR.DB` stays when the alias names another. So names appear without a database too, as far as
   the repeater, hotspot or caller sends them. Checked on the PC with texts coded by MMDVMHost's own classes; the recordings of a
   DP4801e, an MD-380 and a hotspot at hand carried no alias. Not tried on a radio yet.
+- **DMR, encrypted calls with a talker alias:** they stay silent all the time. An alias takes the place of every second
+  embedded LC or more, and without a talkgroup filter the radio then forgot between two LCs that the call is encrypted: noise
+  for half of each 0.7 s. Found in the simulation, not on a radio.
 
 ### Changed
 - **New name: Kenwouldn't** in the installer, the build script, the codeplug editor and the README. File names, the folder

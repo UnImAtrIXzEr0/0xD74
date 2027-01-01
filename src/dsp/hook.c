@@ -1233,6 +1233,10 @@ COLD static int tg_pass(int band, uint32_t t)        /* 1: a burst at t may play
 COLD static int slot_enc(int band, uint32_t t)
 {
     slot_lc_t *r = slot_lc_find(band, t);
+    if (r) { r->t = t; r->blk = blocks ? blocks : 1; }   /* the call goes on: keep its LC, as tg_pass does. A call with a talker
+                                                          alias has an LC in every second superframe or fewer (720 ms and
+                                                          more), and without a TG filter its LC ran out in between: an
+                                                          encrypted call was heard as noise half of the time */
     return r && (r->so & 0x40);
 }
 

@@ -403,9 +403,10 @@ static int wave(int argc, char **argv)
     int nb[2], fmt, every, sf = -1, last = 0, which = 0, nxt = 0;
     long m = 0, secs = 10;
     if (argc < 5) { fprintf(stderr, "usage: dmr_ta_test wave out.wav fmt text [every [text2]]\n"); return 2; }
-    fmt = atoi(argv[3]); every = argc > 5 && atoi(argv[5]) >= 2 ? atoi(argv[5]) : 2;
+    fmt = atoi(argv[3]); every = argc > 5 && atoi(argv[5]) >= 1 ? atoi(argv[5]) : 2;   /* 1: no alias at all */
     nb[0] = ascii_enc(fmt, argv[4], blk[0]);
     nb[1] = argc > 6 ? ascii_enc(fmt, argv[6], blk[1]) : 0;
+    if (getenv("TA_SVC")) t.svc = (int)strtol(getenv("TA_SVC"), 0, 0);     /* service options, 0x40: an encrypted call */
     t.src = 2621234; t.dst = 262; t.flco = 0; t.cc = 1; t.dup = 2; t.bs_sync = 1; t.n_hdr = 3; t.n_term = 2; t.voice = voice; t.amp = 3000;
     dmr_tx_start(&t);
     memcpy(lc, t.emb, 128);
