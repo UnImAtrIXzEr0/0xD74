@@ -7,7 +7,7 @@
        variant R also: [--up DAC:US,DAC:US,...] [--gap DAC] [--lead US] [--down US] [--tail US] [--split US]
        (a DAC value is 0 .. 255, or with a % sign part of the learnt one)
        or instead of these a free table: --steps BITS:DAC:US,BITS:DAC:US,... [--rf N]
-       and with it: [--track [--hold N]] [--mod [--sym US] [--lat US]]
+       and with it: [--track [--hold N]] [--mod [--sym US] [--lat US]] [--relock US [--fast US] [--alt] [--nolock]]
   slotkey.py --port P curve HZ,HZ,... [--shift US] [--space US]
                                       a frequency curve against the jump after every switch-on: up to 56 points in Hz, 250 us
                                       apart or as given (missing ones 0), from the moment the ARM sends "on" + shift (negative = earlier).
@@ -47,6 +47,11 @@ symbols are on the air; to be found by measuring (too small: the symbols come la
 TS2 with TC 1). It takes the downlink's bursts of the last moment before PTT; none within 2 s before PTT, fewer than 3 or unsteady ones: no RF.
 US is the time from the antenna to the DSP on receive, on top of --lat (1903, measured); if the bursts on the air come X us after the downlink's, add X.
 status shows what it went by. ONLY ON YOUR OWN HOTSPOT, and only with its downlink already running.
+--relock US: the frequency is sent once more this long before RF begins, in every period. This starts the PLL's fast mode, which then
+catches the jump of the switch-on, whatever the antenna does; the built-in curve stays out (one loaded with curve does not). --fast US: how long the fast
+mode lasts (without it the stock's 5000), counted from when the sub-MPU has passed the command on. It has to last over the edge and
+end before the first symbol, --sym after RF begins. --alt: in turn 2 Hz higher, if the same value does not start it. --nolock: go on although the
+PLL does not report lock at the switch-on (without it the test ends, no RF).
 Example: --track --rf 2 --steps d:0:300,bd:0:300,bd:255:auto,bd:t:27980,bd:0:300,bds::1500,-:0:*
 Example: --steps d:20%:300,bd::200,bd:255:1200,bd:130%:300,bd:100%:27000,bds:0:1500,-:20%:*
 """
@@ -57,23 +62,24 @@ import struct
 import sys
 
 ADDR = 0xC019FF00
-FMT = '<I4B3H2BI4B4B8I4B64s2Hh2B4B3H3HhH60s2I2i2BH2BH'                          # struct sk_s, src/arm/slotkey.c
+FMT = '<I4B3H2BI4B4B8I4B64s2Hh2B4B3H3HhH60s2I2i2BH2BH2H2I'                        # struct sk_s, src/arm/slotkey.c
 NAMES = ('magic arm variant max_s pre_ms on_us off_us stag_us run end l_hz l_pwr l_d1 l_d2 l_ok l_d0 d_on d_off d_last '
-         'n_edge n_defer lat_max late_max n_unlock n_keyed n_slip live_ms n_step rf_step opt spare1 steps '
-         'tau_us sym_us lat_us l_max spare2 th3 th2 th1 th0 dac dac_lo dac_hi n_read n_adj n_skip adj_us mean rd n_sync n_wait err err_max hold tgt n_spi l_rd spare3 n_bad').split()
+         'n_edge n_defer lat_max late_max n_unlock n_keyed n_slip live_ms n_step rf_step opt relock steps '
+         'tau_us sym_us lat_us l_max spare2 th3 th2 th1 th0 dac dac_lo dac_hi n_read n_adj n_skip adj_us mean rd n_sync n_wait err err_max hold tgt n_spi l_rd spare3 n_bad fast n_norep n_relock n_nolock').split()
 END = ['no transmission since', 'key-down', 'time limit', 'the TX state changed by itself', 'UART blocked',
        'refused: power is not EL or L', 'refused: no value learnt for this frequency and power', 'refused: settings out of range',
        'no RF: unknown entry in the stock table', 'ended by the DSP (its own time limit)', 'refused: no DMR ID set (993)',
        'refused: the learnt value is far above the start value (antenna, battery?)', 'refused: the learnt value is older than 10 minutes',
        'ended: the power DAC could not be set back in time (SPI blocked)',
-       'refused: the steps of variant R break a rule', 'refused: --track, --mod or --align with values out of range']
+       'refused: the steps of variant R break a rule', 'refused: --track, --mod or --align with values out of range',
+       'ended: the PLL did not report lock before a switch-on']
 PWR = ['H', 'M', 'L', 'EL']
 
 
 def decode(raw):
     d = dict(zip(NAMES, struct.unpack(FMT, raw)))
     if d['magic'] != 0x31594B53:
-        sys.exit('this is not the slot rhythm test firmware (991 Version must show V2.15-T9)')
+        sys.exit('this is not the slot rhythm test firmware (991 Version must show V2.15-T10)')
     return d
 
 
@@ -213,9 +219,21 @@ def free(learnt, text, rf, period, tau=3160):
     return len(st), rf, [tuple(x) for x in st]
 
 
-def pack_steps(n, rf, st, opt=0):
+def with_relock(learnt, a):
+    """free(), and with --relock a first step: as the gap, its length so that it begins that long before RF"""
+    if a.relock is None:
+        return free(learnt, a.steps, a.rf, a.on + a.off, a.tau)
+    n, rf, st = free(learnt, a.steps, a.rf, a.on + a.off - 1000, a.tau)
+    us = a.relock - sum(x[2] for x in st[:rf])
+    left = st[-1][2] + 1000 - us
+    if n == MAXST or us < 1000 or left < 1500:
+        sys.exit('--relock: at least 1000 us before the first step, one step less in --steps, and the gap has to stay longer than it')
+    return n + 1, rf + 1, [(0, 0, us)] + st[:-1] + [(st[-1][0], st[-1][1], left)]
+
+
+def pack_steps(n, rf, st, opt=0, relock=0):
     """bytes for ADDR + 0x3C"""
-    return struct.pack('<4B', n, rf, opt, 0) + b''.join(struct.pack('<2BH', *x) for x in st).ljust(4 * MAXST, b'\0')
+    return struct.pack('<4B', n, rf, opt, relock) + b''.join(struct.pack('<2BH', *x) for x in st).ljust(4 * MAXST, b'\0')
 
 
 def show_steps(d):
@@ -239,6 +257,10 @@ def show(d):
           f"first burst {d['pre_ms']} ms after live, at most {d['max_s']} s" + (f", driver {d['stag_us']} us apart" if d['variant'] == 68 else ''))
     if d['variant'] == 82:
         show_steps(d)
+    if d['relock'] & 16:
+        print(f"frequency sent again in step {d['relock'] & 15}{', in turn 2 Hz higher' if d['relock'] & 32 else ''}{', switch-ons without lock only counted' if d['relock'] & 64 else ''}; "
+              f"fast mode {('%.2f ms' % (d['fast'] / 480)) if d['fast'] else 'as the stock has it'}. Last time: sent {d['n_relock']} times, "
+              f"{d['n_nolock']} switch-ons without lock, {d['n_norep']} before the sub-MPU had answered")
     if d['l_ok']:
         print(f"learnt: {d['l_hz'] / 1e6:.4f} MHz, power {PWR[d['l_pwr'] & 3]}, DAC {d['l_d1']} / {d['l_d2']} (stock starts at {d['l_d0']})")
     else:
@@ -293,6 +315,10 @@ def main():
     ap.add_argument('--sym', type=int, default=1950)
     ap.add_argument('--lat', type=int, default=0)
     ap.add_argument('--align', type=int, nargs='?', const=ALIGN_US)
+    ap.add_argument('--relock', type=int)
+    ap.add_argument('--fast', type=int)
+    ap.add_argument('--alt', action='store_true')
+    ap.add_argument('--nolock', action='store_true')
     ap.add_argument('--space', type=int, default=250)
     ap.add_argument('--shift', type=int, default=0)
     argv = sys.argv[1:]
@@ -310,6 +336,10 @@ def main():
         ap.error('--mod: period 60000, --sym 0 .. 5000, --lat -10000 .. 10000')
     if a.align is not None and (not a.mod or not -5000 <= a.align <= 20000):
         ap.error('--align: -5000 .. 20000 us, with --mod')
+    if a.relock is not None and (not a.steps or not 1000 <= a.relock <= 18000):
+        ap.error('--relock: 1000 .. 18000 us, with --steps')
+    if (a.fast is not None or a.alt or a.nolock) and a.relock is None or a.fast is not None and not 500 <= a.fast <= 17000:
+        ap.error('--fast: 500 .. 17000 us; --fast, --alt and --nolock need --relock')
     if a.hold and (not a.track or not 1 <= a.hold <= 60):
         ap.error('--hold: 1 .. 60, with --track')
     if a.track and not 500 <= a.tau <= 6000:
@@ -335,7 +365,7 @@ def main():
     if a.op == 'arm' and a.variant == 'R':
         if not d['l_ok']:
             sys.exit('nothing learnt yet: one ordinary DMR transmission of at least 2 s first')
-        ramp = (pack_steps(*free(d['l_d1'], a.steps, a.rf, a.on + a.off, a.tau), a.track + 2 * a.mod + 4 * (a.align is not None)) if a.steps else
+        ramp = (pack_steps(*with_relock(d['l_d1'], a), a.track + 2 * a.mod + 4 * (a.align is not None), 0 if a.relock is None else 16 + 32 * a.alt + 64 * a.nolock) if a.steps else
                 pack_steps(*soft(d['l_d1'], a.up, a.gap, a.lead, a.down, a.tail, a.split, a.on, a.off)))
         if a.track and not any(ramp[4 + 4 * i] & TRACK for i in range(ramp[0])):
             sys.exit('--track: no step with DAC t')
@@ -367,6 +397,7 @@ def main():
                     sys.exit('the steps did not arrive as sent: not armed')
                 cmd(s, f"ZW {ADDR + 0x80:08X},{struct.pack('<2Hh', a.tau, a.sym, a.lat).hex().upper()}")
                 cmd(s, f'ZW {ADDR + 0xE8:08X},{a.hold:02X}')
+                cmd(s, f"ZW {ADDR + 0xF0:08X},{struct.pack('<H', round((a.fast or 0) * 0.48)).hex().upper()}")
                 if a.align is not None:
                     v = struct.pack('<I', ALIGN_MAGIC | (a.lat + a.align & 0xFFFF))
                     cmd(s, f'ZW {ALIGN:08X},{v.hex().upper()}')

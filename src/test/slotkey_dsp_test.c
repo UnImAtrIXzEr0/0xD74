@@ -218,6 +218,8 @@ int main(void)
       sim_skc[2] = 5000; sim_skc[4] = 250; sim_skc[0] = 0x12345678u; mod_run(MARK | 8u, 6000, 12345);
       for (i = 0; i < 8000 * 24; i++) d += a[i] != z[i];
       ck("nothing loaded after power-on: the built-in curve, as if loaded", memcmp(a, rec, sizeof a), 0); ck("  and it does something", d > 100, 1);
+      sim_skc[0] = SKC_OFF; mod_run(MARK | 8u, 6000, 12345); memcpy(a, rec, sizeof a); sim_skc[0] = 0; mod_run(MARK | 8u | 32u, 6000, 12345);
+      ck("the PLL's fast mode goes over the edge (bit 5): the built-in curve stays out", memcmp(a, rec, sizeof a), 0);
       sim_skc[0] = SKC_OFF; sim_skc[1] = 0xFFFFFFFFu; sim_skc[2] = sim_skc[4] = 0; }
     { int k, w1 = 0, w2 = 0, first = 99999, last = 0; double m = 0, me = 0;
       for (k = 0; k < 200; k++) {

@@ -4733,7 +4733,7 @@ static float sk_hpc;                     /* high-pass compensation of this key-u
    value at our output; above the round = none), bursts sent.
    0x80001C14: sk_align's sum of delays, 0x414C0000 + us; 0x80001C1C: not 0 = the ARM's clock runs; 0x80001CE4 ours: sk_align's result.
    TXCFG word 15 bit 3: the call is sent for real, one burst every 60 ms, the curve on top; the ARM makes its gap fit that value. Bit 4: the call begins in time
-   with the downlink, sk_align */
+   with the downlink, sk_align. Bit 5: the PLL's fast mode goes over the edge (slotkey.c relock), so the built-in curve stays out */
 #define SKC_MAGIC 0x31434B53u            /* "SKC1" */
 #define SKC_OFF   0x46464F53u            /* "SOFF": no curve. Neither of the two: the one below, measured with V2.15-T3 on power EL, 433.55 MHz
                                             (it fitted L too), from the switch-on, 0.1 ms apart */
@@ -4851,7 +4851,7 @@ COLD static void sk_out(int16_t *out)
     if (!sk_clk_ok) {                       /* first block of the key-up */
         const volatile int16_t *p = (const volatile int16_t *)(SKC + 16);
         int own = SKC[0] != SKC_MAGIC && SKC[0] != SKC_OFF;
-        sk_curve = SKC[0] != SKC_OFF; sk_shift = own ? 0 : (int)SKC[2];
+        sk_curve = own ? !(txcfg.deny & 32u) : SKC[0] != SKC_OFF; sk_shift = own ? 0 : (int)SKC[2];
         if (sk_shift < -20000 || sk_shift > 20000) sk_curve = 0;
         sk_shift = sk_curve ? sk_shift * 464 / 5 : 0;
         i = own ? 100 : (int)SKC[4]; if (i < 100 || i > 1000) i = 250;

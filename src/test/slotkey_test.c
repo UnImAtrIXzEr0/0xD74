@@ -29,7 +29,10 @@ static int tmr_armed, locked, isr_n;
 static uint64_t uart_until;                      /* our bytes are in the FIFO until then */
 static uint8_t band;                             /* the sub-MPU's 'D' */
 static int dac1 = -1, dac2 = -1, stock_apc, stock_kd, thr_n;
-static uint8_t thr[8];
+static uint8_t thr[16];
+static uint8_t reply = '0'; static uint32_t ak_r4 = 0x11E96000u, r4_now = 0x11E96000u;     /* the sub-MPU's answer; the PLL's register 4 */
+#define NE 4000
+static struct { uint64_t t; uint32_t hz, r4; int isr; } el[NE]; static int nel, no_lock, slow;     /* frequency commands */
 #define NLOG 20000
 static struct { uint64_t t; uint8_t v; int isr; } lg[NLOG];
 static int nlg;
@@ -38,7 +41,16 @@ static uint32_t thr_reg_dummy;
 static void thr_w(uint32_t c)
 {
     thr[thr_n++] = (uint8_t)c;
-    if (thr_n == 4) {
+    if (thr[0] == 'E') {
+        if (thr_n == 11) {
+            uint32_t f = 0; int i;
+            for (i = 1; i < 10; i++) { if (thr[i] < '0' || thr[i] > '9') bad++; f = f * 10u + thr[i] - 48u; }
+            if (thr[10] != 13 || reply != '1') { printf("bad 'E'\n"); bad++; }
+            if (nel < NE) { el[nel].t = now; el[nel].hz = f; el[nel].isr = (band & 0x78u) != 0; el[nel++].r4 = r4_now; }
+            thr_n = 0; uart_until = (now > uart_until ? now : uart_until) + 44330;      /* 478 us */
+            lockbit = !no_lock; if (!slow) reply = '0';
+        }
+    } else if (thr_n == 4) {
         if (thr[0] != 'D' || thr[3] != 13) { printf("bad UART bytes\n"); bad++; }
         d_set((uint8_t)((thr[1] - 0x30) | (thr[2] - 0x30) << 4), 1);
         thr_n = 0; uart_until = now + 16120;      /* 174 us */
@@ -57,6 +69,10 @@ static const uint8_t dtab[3][8] = { { 0x4b, 0x4b, 0x53, 0x63, 4 }, { 0x49, 0x49,
 #define KEYDOWN() (stock_kd++)
 static uint8_t queue[64]; static int nq;
 #define D_SEND(v) (queue[nq++] = (uint8_t)(v))   /* goes out when the stock's task runs: q_run */
+static void b_send(uint32_t w) { if (w >> 26 != 4u || (w & 255u)) { printf("bad 'B'\n"); bad++; } r4_now = w; }
+#define B_SEND(w) b_send(w)
+#define AK_R4 ak_r4
+#define PLL_REPLY reply
 #define UQ_BUSY uq_busy
 #define UART_THR (*(thr_arm(), &thr_reg_dummy))
 static int thr_pending;
@@ -169,7 +185,7 @@ static void keydown(void)
     run_to(now + MS(900));
 }
 static int rf(uint8_t v) { return (v & D_BANDS) != 0; }
-static void dmr(void) { txcfg_[0] = TXCFG_MAGIC; txcfg_[1] = 1; txcfg_[3] = 1234567; txp[5] = 2; txp[6] = 3; *(uint32_t *)txp = 433550000u; dsh[0x19] = 0; dsh[0x0e] = 3; }
+static void dmr(void) { txcfg_[0] = TXCFG_MAGIC; txcfg_[1] = 1; txcfg_[3] = 1234567; txp[5] = 2; txp[6] = 3; *(uint32_t *)txp = *(uint32_t *)dsh = 433550000u; dsh[0x19] = 0; dsh[0x0e] = 3; }
 static int last_rf_after(uint64_t t) { int i, n = 0; for (i = 0; i < nlg; i++) if (lg[i].t >= t && rf(lg[i].v)) n++; return n; }
 static double worst_ms(int on, double *mean, int skip)          /* longest deviation of on -> off (or period) from its plan, us */
 {
@@ -245,7 +261,7 @@ int main(void)
 {
     double m, w; uint64_t t; int i, v, k;
     srand(7);
-    ck("size of the block tools/slotkey.py reads", sizeof sk, 240);
+    ck("size of the block tools/slotkey.py reads", sizeof sk, 252);
     now = MS(5000); dmr();
     puts("-- not armed: the stock way, and the power value is learnt");
     ck("DMR, not armed: stock way", keyup(0), 0);
@@ -491,6 +507,40 @@ int main(void)
         live(now + MS(70)); ck("  live: the DSP may begin", (int)skc_live, 1); keydown(); live(now + MS(1)); sk.opt = SKO_MOD; keyup(0); ck("  the next key-up begins at 0 again", (int)live0, 0); ck("  and is not aligned", (int)(sk_mark() & 16u), 0); live(now + MS(5)); keydown(); live(now + MS(1));
         sk.opt = SKO_ALIGN; ck("aligned without a call: refused", keyup(0), 2); ck("  reason", sk.end, SKE_OPT); sk.opt = 8; ck("unknown option: refused", keyup(0), 2); sk.opt = 3;
         sk.st[6].us -= 1000; ck("another period than 60 ms: refused", keyup(0), 2); sk.st[6].us += 1000; sk.opt = 0; pub_skew = 0;
+    }
+    puts("-- the PLL's fast mode over the edge");
+    {
+        static const struct { uint8_t b, d; uint16_t us; } T[] = { { 0, 0, 3500 }, { 2, 0, 300 }, { 3, 0, 300 }, { 11, 255, 1190 }, { 27, 80, 27980 }, { 11, 0, 300 }, { 7, 0, 900 }, { 8, 4, 25530 } };
+        int early = 0, wrong = 0, n = 0; double lo = 1e9, hi = 0; uint64_t kd;
+        for (i = 0; i < 8; i++) { sk.st[i].bits = T[i].b; sk.st[i].dac = T[i].d; sk.st[i].us = T[i].us; }
+        sk.n_step = 8; sk.rf_step = 3; sk.opt = SKO_MOD; sk.lat_us = 830; sk.max_s = 8; sk.fast = 1680; sk.relock = SKR_ON; nel = 0;
+        ck("taken", keyup(0), 1); ck("  register 4: fast mode, 1680 counts", (int)r4_now, 0x11E00000 | 1680 << 8);
+        dsp_on = 1; dsp_t0 = (double)now + rand() % 11000000; ndl = 0; live(now + MS(3000));
+        for (i = 1, k = 0; i < nlg; i++) if (rf(lg[i].v) && !rf(lg[i - 1].v)) {     /* each switch-on: one command before it */
+            double d; for (; k + 1 < nel && el[k + 1].t < lg[i].t; k++) ;
+            d = (double)(lg[i].t - el[k].t) / 92.8; if (d < lo) lo = d; if (d > hi) hi = d; n++;
+        }
+        for (i = 0; i < nel; i++) { early += el[i].isr; wrong += el[i].hz != 433550000u || el[i].r4 != r4_now; }
+        ck("  bursts seen", n > 45, 1); range("  frequency sent before the band switch by, us, least", lo, 3755, 3845); range("    most", hi, 3755, 3845);
+        ck("  one each", nel - n <= 1 && nel >= n && (int)sk.n_relock == nel, 1); ck("  never with the band switch or the driver on, always the same frequency", early + wrong, 0);
+        range("  RF start against the first symbol, worst, us", worst_sym, 0, 45); ck("  lock and answer always there", (int)(sk.n_nolock + sk.n_norep), 0);
+        keydown(); ck("  key-down: the stock's count is back", (int)r4_now, 0x11E96000);
+        sk.relock |= SKR_ALT; nel = 0; keyup(0); live(now + MS(500)); for (i = 0, wrong = 0; i < nel; i++) wrong += el[i].hz != 433550000u + 2u * (uint32_t)(i & 1); ck("in turn 2 Hz higher", nel > 4 && !wrong, 1); keydown(); sk.relock = SKR_ON;
+        slow = 1; keyup(0); live(now + MS(500)); ck("no answer before the switch-on: counted", sk.n_norep > 4, 1); keydown(); slow = 0; reply = '0';
+        nlg = 0; no_lock = 1; keyup(0); t = now; live(now + MS(500)); ck("no lock at the switch-on: no RF", last_rf_after(0), 0); ck("  reason", sk.end, SKE_LOCK); ck("  the DSP is asked to end it", txcfg_[15] & 4u, 4); keydown(); ck("  the stock's count is back", (int)r4_now, 0x11E96000);
+        sk.relock |= SKR_GO; keyup(0); live(now + MS(500)); ck("  told to go on: counted", sk.n_nolock > 4 && rf(band) + last_rf_after(0) > 4, 1); keydown(); no_lock = 0; lockbit = 1; sk.relock = SKR_ON;
+        ak_r4 = 0; keyup(0); live(now + MS(100)); keydown(); ck("no sensible value of the stock's: the one it has in its code", (int)r4_now, 0x11E96000); ak_r4 = 0x11E96000u;
+        keyup(0); live(now + MS(400)); sk_kill(); ck("the DSP ends it: the stock's count is back", (int)r4_now, 0x11E96000); q_run(); keydown();
+        sk.fast = 0; keyup(0); ck("no count of our own: register 4 is left alone", (int)r4_now, 0x11E96000); live(now + MS(50)); keydown(); sk.fast = 1680;
+        for (k = 0, i = 0; i < 3000; i++) {
+            dsp_t0 = (double)now + rand() % 11000000; busy_p = i & 1 ? 300 : 0; keyup(0); live(now + (uint64_t)(rand() % 200000) * 93u);
+            kd = now + 1; now++; nel = 0; keydown(); k += last_rf_after(kd) + nel + (band != 4) + (tmr_armed != 0) + (sk.run != 0) + (dac1 != 0) + (skc_boost != 0) + (r4_now != 0x11E96000u);
+        }
+        busy_p = 0; dsp_on = 0; ck("3000 key-downs at any moment: anything afterwards", k, 0);
+        sk.relock = SKR_ON | 1; ck("in a step with the driver on: refused", keyup(0), 2); sk.relock = SKR_ON | 3; ck("after RF begins: refused", keyup(0), 2); sk.relock = SKR_ON | 128; ck("unknown bit: refused", keyup(0), 2); sk.relock = SKR_ON;
+        sk.fast = 239; ck("count too small: refused", keyup(0), 2); sk.fast = 8192; ck("too large: refused", keyup(0), 2); ck("  reason", sk.end, SKE_STEPS); sk.fast = 1680;
+        *(uint32_t *)dsh = 439800000u; nlg = 0; keyup(0); run_to(now + MS(300)); ck("the stock's frequency is not this key-up's: no RF", last_rf_after(0), 0); ck("  reason", sk.end, SKE_TABLE); keydown(); *(uint32_t *)dsh = 433550000u;
+        sk.relock = 0; sk.opt = 0; pub_skew = 0;
     }
     sk.variant = 'B'; ndl = 0; keyup(0); run_to(now + MS(500)); ck("variant B leaves the DAC alone", ndl, 0); keydown();
     ck("interrupt locks balanced", locked, 0);

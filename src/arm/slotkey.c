@@ -44,6 +44,12 @@
  *    that it fits; no burst announced: no RF.
  *  - SKO_ALIGN, with SKO_MOD: the DSP puts the call in time with the downlink it heard last, same timeslot, same time (hook.c sk_align).
  *    Without one it ends the key-up, no RF. It begins only when our clock runs (SKC_LIVE), so that no burst is lost at the start.
+ * The TX frequency jumps at every switch-on (300 Hz on a cable, up to 750 Hz with an antenna: RF gets back into the oscillator, how much
+ * depends on the antenna), and the PLL takes 0.8 ms to get over it. sk.relock: its own fast mode goes over the edge instead. The TX PLL is
+ * part of the AK2400 (IC284, compares at 480 kHz). After its frequency has been set, it runs for a count of its clock on a charge pump some
+ * 50 times stronger and a second filter resistor, then goes back by itself. The stock has this switched on (register 4 = 0x1E960: 2400
+ * counts, 5.0 ms), but sets the frequency once per key-up. Here the same 'E' + 9 digits goes out again in one step of the gap, every period.
+ * 'B' + 6 digits writes an AK2400 register: sk.fast is the count for this key-up, the stock's comes back at key-down.
  * Everything else (FM, D-STAR, YSF, NXDN, P25, M17, hotspot, data jobs, DMR with the test not armed) takes the stock way.
  *
  * Controlled over USB with tools/slotkey.py (needs the development CAT commands, which SLOTKEY=1 includes). */
@@ -60,6 +66,9 @@
 #define APC_TICK   ((void (*)(void))0xC0092F91u)
 #define KEYDOWN    ((void (*)(void))0xC00C5837u)
 #define D_SEND(v)  ((void (*)(uint32_t, uint32_t, uint32_t))0xC00AAD7Du)(0x44, v, 0xFF)   /* through the stock's queue (task) */
+#define B_SEND(w)  ((void (*)(uint32_t, uint32_t, uint32_t))0xC00AAE27u)(0x42, w, 0xFF)   /* same way: AK2400 register, (address << 18 | data) << 8 */
+#define AK_R4      (*(volatile uint32_t *)0xC235BC10u) /* the stock's own value for register 4, as for B_SEND */
+#define PLL_REPLY  (*(volatile uint8_t *)0xC235D919u)  /* the sub-MPU's answer to 'E': '0' locked. Set to '1' before asking, as the stock does */
 #define UQ_BUSY    (*(volatile uint8_t *)0xC2351C85u)  /* the stock's UART0 queue: a message is going out */
 #define UART_THR   (*(volatile uint32_t *)0x01C42000u)
 #define UART_LSR   (*(volatile uint32_t *)0x01C42014u) /* bit 5: transmit FIFO empty */
@@ -126,7 +135,11 @@
 #define SK_SNAP    (3u * TICKS_MS)              /* the DSP moves the next burst by more: start afresh */
 
 /* results of a refused / ended test, sk.end */
-enum { SKE_NONE, SKE_KEYDOWN, SKE_LIMIT, SKE_STATE, SKE_UART, SKE_POWER, SKE_NOVALUE, SKE_CFG, SKE_TABLE, SKE_DSP, SKE_NOID, SKE_HIGH, SKE_OLD, SKE_SPI, SKE_STEPS, SKE_OPT };
+enum { SKE_NONE, SKE_KEYDOWN, SKE_LIMIT, SKE_STATE, SKE_UART, SKE_POWER, SKE_NOVALUE, SKE_CFG, SKE_TABLE, SKE_DSP, SKE_NOID, SKE_HIGH, SKE_OLD, SKE_SPI, SKE_STEPS, SKE_OPT, SKE_LOCK };
+#define SKR_ON     16u                          /* sk.relock: bits 0 .. 3 the step that sends the frequency, this bit: do it */
+#define SKR_ALT    32u                          /* in turn 2 Hz higher (one step of the PLL), in case it ignores the same value */
+#define SKR_GO     64u                          /* only count a switch-on without lock, do not end the test */
+#define AK_FAST    0x11E00000u                  /* register 4: fast mode on, strongest pump, + count << 8 */
 
 /* at a fixed address (Makefile, SLOTKEY), read and written by tools/slotkey.py: keep the layout in step with it */
 struct sk_s {
@@ -150,7 +163,7 @@ struct sk_s {
     uint32_t n_keyed;                           /* 30 slot-keyed transmissions */
     uint32_t n_slip;                            /* 34 compare values that were set too late and set again */
     uint32_t live_ms;                           /* 38 the DSP's clock from live to the last command (50 ms steps) */
-    uint8_t  n_step, rf_step, opt, spare;       /* 3C variant R (opt: SKO_): steps of a period; the one at which RF begins to rise */
+    uint8_t  n_step, rf_step, opt, relock;      /* 3C variant R (opt: SKO_): steps of a period; the one at which RF begins to rise */
     struct { uint8_t bits, dac; uint16_t us; } st[SK_STEPS];   /* 40 SKB_, DAC value, length 100 .. 60000 us. The last: all off, DAC at rest */
     uint16_t tau_us, sym_us;                    /* 80 82 SKO_TRACK: time constant of the power voltage. SKO_MOD: RF start to the first symbol */
     int16_t  lat_us;                            /* 84 SKO_MOD: from the DSP's sample to the antenna */
@@ -168,6 +181,9 @@ struct sk_s {
     uint16_t n_spi;                             /* EA error flags of the SPI found and cleared since power-on */
     uint8_t  l_rd, spare3;                      /* EC the stock's last measurement when the value was learnt */
     uint16_t n_bad;                             /* EE scans the SPI task called bad, since power-on */
+    uint16_t fast, n_norep;                     /* F0 F2 relock: count for the fast mode, 240 .. 8191 at 480 kHz, 0 = the stock's. Switch-ons before the sub-MPU's answer */
+    uint32_t n_relock;                          /* F4 frequency sent again */
+    uint32_t n_nolock;                          /* F8 switch-ons at which the PLL did not report lock */
 } __attribute__((aligned(4)));
 #ifndef SK_HOST
 __attribute__((section(".sk"), used))
@@ -193,6 +209,9 @@ static uint8_t sk_fl;                           /* bit 0 they are valid, bit 1 t
 static uint32_t sk_ts;                          /* when the running scan was asked for */
 static uint8_t sk_ts_ok;
 static uint32_t sk_sum, sk_cnt;
+static uint8_t sk_e[2][11], sk_alt;             /* sk.relock: the two texts, which one is next */
+static uint8_t sk_bi;                           /* the step that switches the band on */
+static uint8_t sk_fset;                         /* register 4 holds our count */
 
 /* b - a on the timer's circle, 0 .. TIM_PERIOD - 1 */
 static uint32_t since(uint32_t a, uint32_t b) { return b >= a ? b - a : b + TIM_PERIOD - a; }
@@ -227,11 +246,39 @@ static int steps_ok(void)
     return sum >= 10000u && sum <= 120000u && up <= SK_BOOST_US && lead <= 20000u;
 }
 
+/* sk.relock: in a step with nothing on, before RF begins, and its 11 bytes (0.48 ms) out before the next command */
+static int relock_ok(void)
+{
+    uint32_t i = sk.relock & 15u;
+    if (!(sk.relock & SKR_ON)) return 1;
+    return sk.variant == 'R' && sk.relock < 128u && i < sk.rf_step && !(sk.st[i].bits & (SKB_BAND | SKB_DRV)) && sk.st[i].us >= 1000u
+        && (!sk.fast || (sk.fast >= 240u && sk.fast <= 8191u));
+}
+static void fast_back(void)
+{
+    if (!sk_fset) return;
+    sk_fset = 0;
+    B_SEND((AK_R4 & 0xFE0000FFu) == 0x10000000u && (AK_R4 & 0x1FFF00u) ? AK_R4 : AK_FAST | 2400u << 8);
+}
+static int relock_text(void)                    /* from the frequency the stock has sent for this key-up */
+{
+    uint32_t f = *(volatile uint32_t *)DSH, t = *(volatile uint32_t *)TXP, d = f > t ? f - t : t - f, i, k;
+    if (d > 5000u || f < 100000000u || f > 999999000u) return 0;
+    for (k = 0; k < 2u; k++) {
+        t = f + 2u * k;
+        sk_e[k][0] = 'E'; sk_e[k][10] = 13;
+        for (i = 9; i; i--) { sk_e[k][i] = (uint8_t)(0x30u + t % 10u); t /= 10u; }
+    }
+    sk_alt = 0;
+    return 1;
+}
+
 /* mmdvm.c term_tx_prep, once per key-up, before anything is switched. other: this key-up is refused, a host call, a data job
    or in terminal mode. 0 = stock way, 1 = slot-keyed, 2 = refuse it (no RF) */
 int sk_prep(int other)
 {
     uint8_t p = TXP[6];
+    fast_back();
     if (sk.run) { sk.run = 0; TMR_STOP(); D_SEND(sk.d_off); }     /* a key-up without a key-down before it: the stock's states rule it out */
     sk_on = 0; sk_dmr = 0; sk_dead = 0; sk_n = 0;
     SKC_ON = SKC_NONE; SKC_BOOST = 0; SKC_LIVE = 0; sk_fl = 0; sk_ts_ok = 0; sk_wait = 0; sk_adj = 0;
@@ -247,7 +294,7 @@ int sk_prep(int other)
     if (!sk.l_ok || sk.l_hz != *(volatile uint32_t *)TXP || sk.l_pwr != p) { sk.end = SKE_NOVALUE; return 2; }
     if (DSP_MS - sk_lms > SK_FRESH_MS) { sk.end = SKE_OLD; return 2; }
     if ((uint32_t)sk.l_d1 * 2u > (uint32_t)sk.l_d0 * 3u) { sk.end = SKE_HIGH; return 2; }      /* the loop had to push: bad load or battery */
-    if (sk.variant == 'R' && !steps_ok()) { sk.end = SKE_STEPS; return 2; }
+    if ((sk.variant == 'R' && !steps_ok()) || !relock_ok()) { sk.end = SKE_STEPS; return 2; }
     if (sk.variant != 'R') sk.opt = 0;
     if (sk.opt > 7u || (sk.opt & (SKO_MOD | SKO_ALIGN)) == SKO_ALIGN || ((sk.opt & SKO_TRACK) && (sk.tau_us < 500u || sk.tau_us > 6000u || !sk.l_th[1] || sk.l_th[1] <= sk.l_th[2] || (sk.hold && !sk.l_tgt)))
         || ((sk.opt & SKO_MOD) && (sk.sym_us > 5000u || sk.lat_us < -10000 || sk.lat_us > 10000 || sk_period != 60000u))) { sk.end = SKE_OPT; return 2; }
@@ -255,7 +302,7 @@ int sk_prep(int other)
     return 1;
 }
 /* TXCFG word 15 of that key-up: the DSP's own limit, ms from key-up (about 0.2 s before "live") */
-uint32_t sk_mark(void) { return 2u | (sk.opt & SKO_MOD ? 8u : 0u) | (sk.opt & SKO_ALIGN ? 16u : 0u) | ((uint32_t)sk.max_s * 1000u + 600u) << 8; }
+uint32_t sk_mark(void) { return 2u | (sk.opt & SKO_MOD ? 8u : 0u) | (sk.opt & SKO_ALIGN ? 16u : 0u) | (sk.relock & SKR_ON ? 32u : 0u) | ((uint32_t)sk.max_s * 1000u + 600u) << 8; }
 
 /* instead of the stock's "PA on": its value, not sent (c00ac9f0) */
 void sk_pa(void)
@@ -267,17 +314,20 @@ void sk_pa(void)
     v = D_TAB(p, r);
     if ((v & 0x20u) && (DSH[0x15] == 2u || DSH[0x15] == 3u)) v |= 2u;
     if (!(v & D_BANDS)) { sk.end = SKE_TABLE; return; }
+    if ((sk.relock & SKR_ON) && !relock_text()) { sk.end = SKE_TABLE; return; }
+    sk.n_relock = sk.n_nolock = sk.n_norep = 0;
     sk.d_on = (uint8_t)v;
     sk.d_off = (uint8_t)(v & ~(D_BANDS | D_VTX1));
     sk.d_last = sk.d_off;
     DSH[0x1C] = sk.d_off;                       /* what the stock's key-down starts from */
     D_SEND(sk.d_off);                           /* out of receive, as the stock does here; still no band switched on */
+    if ((sk.relock & SKR_ON) && sk.fast) { sk_fset = 1; B_SEND(AK_FAST | (uint32_t)sk.fast << 8); }
     {
         uint32_t on = TICKS_US(sk.on_us), off = TICKS_US(sk.off_us), st = TICKS_US(sk.stag_us);
         uint8_t gap = sk.d_off, drv = (uint8_t)(v & ~D_VTX1);
         uint32_t i;
         for (i = 0; i < SK_STEPS; i++) { sk_step[i].dac = SK_NODAC; sk_step[i].flag = 0; }
-        sk_lead = 0;
+        sk_lead = 0; sk_bi = SK_STEPS;
         if (sk.variant == 'A') gap = (uint8_t)(v & ~D_BANDS);
         if (sk.variant == 'C') gap = drv;
         if (sk.variant == 'E') gap = (uint8_t)v;
@@ -285,7 +335,7 @@ void sk_pa(void)
             uint8_t was = gap;                  /* the first step comes after the last one, or after sk.d_off sent above */
             for (i = 0; i < sk.n_step; i++) {
                 uint32_t b = sk.st[i].bits, d = gap;
-                if (b & SKB_BAND) d |= v & D_BANDS;
+                if (b & SKB_BAND) { d |= v & D_BANDS; if (sk_bi == SK_STEPS) sk_bi = (uint8_t)i; }
                 if (b & SKB_DRV) d |= v & D_VTX1;
                 if (b & SKB_SOFT) d |= 4u;
                 sk_step[i].val = d == was ? 0 : (uint8_t)d;
@@ -355,6 +405,15 @@ static void uart_d(uint8_t v)                   /* interrupts of this level are 
     sk.d_last = v;
 }
 
+static void uart_e(void)                        /* as uart_d. With a 'D' before it 15 bytes */
+{
+    uint32_t i;
+    PLL_REPLY = '1';
+    for (i = 0; i < 11u; i++) UART_THR = sk_e[sk_alt][i];
+    if (sk.relock & SKR_ALT) sk_alt ^= 1u;
+    sk.n_relock++;
+}
+
 /* The first power DAC, at once. SPI0 as the stock's driver leaves it: always enabled, format and chip select in the upper half of
    SPIDAT1 (c00e8720). The stock leaves up to two received words behind and takes them out before its next transfer. So must we:
    a third one sets the overrun flag, which the stock never clears but reads after every transfer, and then the converter's
@@ -397,11 +456,15 @@ void sk_isr(void)
     if (lag > sk.lat_max) sk.lat_max = lag;
     sk.live_ms = DSP_MS - sk_t0;
     if (sk.live_ms > (uint32_t)sk.max_s * 1000u + 200u) sk_left = 0;     /* a second clock: steps that took too long */
+    if ((sk.relock & SKR_ON) && !sk_wait && sk_i == sk_bi && sk_left && !PLL_LOCK) {
+        sk.n_nolock++;
+        if (!(sk.relock & SKR_GO)) { sk_left = 0; sk.end = SKE_LOCK; }     /* never RF on a frequency that is not there yet */
+    }
     if (TXP[0x15] != 10u || RXTX != 2u || !sk_left) {        /* not transmitting any more, or time is up: off, and no more */
         SK_STOP();                              /* also when the UART is in use just now */
         if (uart_free()) {
             sk.run = 0;
-            if (sk.end != SKE_UART && sk.end != SKE_SPI) sk.end = sk_left ? SKE_STATE : SKE_LIMIT;
+            if (sk.end != SKE_UART && sk.end != SKE_SPI && sk.end != SKE_LOCK) sk.end = sk_left ? SKE_STATE : SKE_LIMIT;
             uart_d(sk.d_off);
             if (sk.variant == 'R' && spi_free()) spi_dac1(0);      /* else the stock's key-down does it, right after this */
             TMR_STOP();
@@ -413,10 +476,14 @@ void sk_isr(void)
         plan = to_burst();
         if (plan == SKC_NONE || plan < TICKS_MS + lag || plan > 70u * TICKS_MS) { plan = TICKS_MS; sk.n_wait++; }
         else { sk_wait = 0; sk_late = 0; }
-    } else if ((!sk_step[sk_i].val || uart_free()) && (sk_step[sk_i].dac == SK_NODAC || spi_free())) {
+    } else if (((!sk_step[sk_i].val && sk.relock != (SKR_ON | (sk.relock & 0x60u) | sk_i)) || uart_free()) && (sk_step[sk_i].dac == SK_NODAC || spi_free())) {
         if (sk_late > sk.late_max) sk.late_max = sk_late;
         if (!PLL_LOCK) sk.n_unlock++;
         if (sk_step[sk_i].val) uart_d(sk_step[sk_i].val);
+        if (sk.relock & SKR_ON) {
+            if (sk_i == (sk.relock & 15u)) uart_e();
+            else if (sk_i == sk_bi && PLL_REPLY != '0' && sk.n_norep < 65535u) sk.n_norep++;
+        }
         if (sk_step[sk_i].dac != SK_NODAC) {
             uint8_t v = sk_step[sk_i].flag & SKB_TRACK ? sk_d : (uint8_t)sk_step[sk_i].dac;
             sk_up = v > sk_d;
@@ -573,6 +640,7 @@ void sk_kill(void)
         DAC1(0); DAC2(0);
         DSH[0x1C] = sk.d_off; D_SEND(sk.d_off); sk.d_last = sk.d_off;
     }
+    fast_back();
 }
 
 /* instead of the stock's start of the APC loop in TX state 10 */
@@ -593,6 +661,7 @@ void sk_keydown(void)
         if (sk.run) { sk.run = 0; sk.end = SKE_KEYDOWN; TMR_STOP(); SKC_ON = SKC_NONE; SKC_BOOST = 0; }
         UNLOCK(f);
         if (sk_n) { if (sk.variant == 'R') DAC1(0); DSH[0x1C] = sk.d_off; D_SEND(sk.d_off); sk.d_last = sk.d_off; }   /* behind whatever the interrupt still wrote */
+        fast_back();
     } else if (sk_dmr) {
         uint8_t p = TXP[6], d1 = APC[3];
         if (DSP_MS - sk_t0 >= SK_LEARN_MS && (p == 2u || p == 3u) && d1 && APC[16]) {      /* without a measurement the loop stood still */
