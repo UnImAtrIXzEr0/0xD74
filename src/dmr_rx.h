@@ -26,6 +26,8 @@ typedef void (*dmr_lc_cb)(void *ctx, int dt, int flco, int fid, uint32_t dst, ui
 /* a talker alias LC from the embedded signalling (ETSI TS 102 361-2, 7.1.1.4 / 7.1.1.5), checked as an embedded voice LC is:
    ts = sample time of its last burst (as lc_ts), blk 0 = the header, 1..3 = block 1..3, d = its 7 octets (LC octets 2..8) */
 typedef void (*dmr_ta_cb)(void *ctx, uint32_t ts, int blk, const unsigned char *d);
+extern dmr_ta_cb dmr_rx_ta_cb;   /* one for all receivers (called with the receiver's ctx), 0 = none: the receivers' own
+                                    memory on the DSP is full to the last bytes (link.cmd HIRX). Set it before the first sample */
 
 /* extra sync pattern detected: t = sample time of its last symbol (best sample phase),
    sign = +1 normal / -1 inverted, c2 = normalised correlation squared */
@@ -82,7 +84,6 @@ typedef struct {
     uint32_t emb_t[2];               /* time of the slot's last fragment (its place on the 60 ms grid) */
     uint32_t n_elc_ok, n_elc_bad;
     dmr_lc_cb lc_cb;
-    dmr_ta_cb ta_cb;
     dmr_data_cb data_cb;
     int      busy;               /* set when a burst decode ran in the last process() call */
     int      sync_only;          /* 1 = count syncs only, never schedule burst decodes (probe use) */

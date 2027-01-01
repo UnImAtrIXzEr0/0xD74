@@ -1,4 +1,4 @@
-/* Host test for the DMR talker alias (ETSI TS 102 361-2, 5.4.3): src/dmr_rx.c emb_lc -> ta_cb, src/arm/dmr_ta.h.
+/* Host test for the DMR talker alias (ETSI TS 102 361-2, 5.4.3): src/dmr_rx.c emb_lc -> dmr_rx_ta_cb, src/arm/dmr_ta.h.
  *   ./dmr_ta_test                          the checks below, PASS / FAILED
  *   ./dmr_ta_test wave out.wav fmt text [every [text2]]
  *                                          a call from a repeater (BS syncs, both slots) as 48 kHz baseband for hook_sim:
@@ -101,7 +101,7 @@ static int mmdvm(void)
     char line[256], want[64];
     unsigned cp[40];
     int texts = 0;
-    dmr_rx_init(&rx, 0, 0, 0); rx.ta_cb = on_ta; rx.lc_cb = on_lc; lc_tables();
+    dmr_rx_init(&rx, 0, 0, 0); dmr_rx_ta_cb = on_ta; rx.lc_cb = on_lc; lc_tables();
     while (fgets(line, sizeof line, stdin)) {
         uint8_t e[128];
         int blk, cnt, off = 0, i, n, k = 0;
@@ -163,7 +163,7 @@ static int listen(int argc, char **argv)
         if (!memcmp(id, "data", 4)) break;
         fseek(in, sz, SEEK_CUR);
     }
-    dmr_rx_init(&r, 0, 0, &r); r.lc_cb = l_lc; r.ta_cb = l_ta_cb;
+    dmr_rx_init(&r, 0, 0, &r); r.lc_cb = l_lc; dmr_rx_ta_cb = l_ta_cb;
     while ((n = fread(b, 2, 24, in)) > 0) {
         if (inv) for (i = 0; i < (int)n; i++) b[i] = (int16_t)-b[i];
         dmr_rx_process(&r, b, (int)n);
@@ -182,7 +182,7 @@ int main(int argc, char **argv)
     if (argc > 1 && !strcmp(argv[1], "wave")) return wave(argc, argv);
     if (argc > 1 && !strcmp(argv[1], "mmdvm")) return mmdvm();
     if (argc > 1 && !strcmp(argv[1], "listen")) return listen(argc, argv);
-    dmr_rx_init(&rx, 0, 0, 0); rx.ta_cb = on_ta; rx.lc_cb = on_lc; lc_tables();
+    dmr_rx_init(&rx, 0, 0, 0); dmr_rx_ta_cb = on_ta; rx.lc_cb = on_lc; lc_tables();
 
     /* 1 */
     for (fmt = 0; fmt < 4; fmt++) for (n = 1; n <= maxlen[fmt]; n++) for (k = 0; k < 20; k++) {

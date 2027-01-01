@@ -1312,6 +1312,9 @@ COLD static void on_ta(void *ctx, uint32_t ts, int blk, const unsigned char *d)
 }
 
 /* the lowest block the ARM does not have yet: [0..2] the caller's ID, [3] band | block << 1, [4..10] its 7 octets */
+#ifndef HOST
+COLD static int mb_send(uint8_t cmd, const uint8_t *payload, int len);
+#endif
 COLD static void ta_send(void)
 {
     uint8_t c[12];
@@ -1751,7 +1754,7 @@ COLD static void init_all(void)
     dmr_rx_init(&rxB, on_voice, on_event, (void *)(intptr_t)1);
     rxA.tsc = read_tsc; rxB.tsc = read_tsc;
     rxA.lc_cb = on_lc; rxB.lc_cb = on_lc;
-    rxA.ta_cb = on_ta; rxB.ta_cb = on_ta;
+    dmr_rx_ta_cb = on_ta;
     ta_have = 0; ta_todo = 0; ta_blocks = 0;
     rxA.data_cb = on_data; rxB.data_cb = on_data;
     aux_ysf = ysf_rx_init(&ysfA, &rxA, on_ysf_voice, on_ysf_call, (void *)(intptr_t)0);
