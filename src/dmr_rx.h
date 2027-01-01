@@ -95,7 +95,9 @@ typedef struct {
     uint32_t pos_ts[2], neg_ts[2];   /* last two same-sign sync times (both slots) */
     int      pos_n, neg_n;
     int      pol_ok;             /* the last syncs prove pol: data syncs closer than a superframe, or voice syncs a superframe apart */
-    int      pol_n;              /* how much of that was seen in a row (dmr_rx.c pol_proof) */
+    int16_t  pol_n;              /* how much of that was seen in a row (dmr_rx.c pol_proof) */
+    int8_t   pol_seen;           /* 2 = pol was found out once since dmr_rx_init: from then on a "voice" burst is no longer
+                                    tried as a data burst upside down (dmr_rx.c pol_data). 1 = one clean EMB so far */
     uint32_t n_pol_flips;
     /* multi-mode front end: extra sync patterns correlated on the same matched-filter
        output (right-aligned in 24 taps, zero-mean, zero padded) */

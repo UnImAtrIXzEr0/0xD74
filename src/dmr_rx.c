@@ -384,6 +384,7 @@ RX_COLD static void emb_cc(dmr_rx_t *rx, uint32_t ts, float g, float c)
     for (k = 0; k < 8; k++)
         w = w << 2 | (uint32_t)sym2dibit(slice((YAT(rx, ts - (uint32_t)(k < 4 ? 23 - k : 7 - k) * DMR_SPS) - c) * ig));
     v = fec_near(w, qr1676_cw, 128, 9, 2);
+    if (rx->pol_seen < 2 && qr1676_cw[w >> 9] == (w & 0x1FFu)) rx->pol_seen++;   /* two clean EMBs: voice, this way round (pol_data) */
     cc_seen(rx, v < 0 ? -1 : v >> 3);
     if (v < 0 || !rx->lc_cb) { *n = -1; return; }
     lcss = v & 3;
@@ -401,6 +402,45 @@ RX_COLD static void emb_cc(dmr_rx_t *rx, uint32_t ts, float g, float c)
 /* scratch kept static: the DSP task stack is small and of unknown size */
 static float s_yv[108], s_sv[108], s_ys[24], s_ss[24];
 static unsigned char s_dib[108];
+
+/* The polarity, found out at the first data burst. A data burst upside down has the voice sync and went to the vocoder as
+   three frames of noise, its LC unread, until on_sync had seen three such pairs 60 ms apart (a downlink: 4 bursts and the
+   call's header gone with them, so an encrypted call was played until its first embedded LC) or five "data" syncs a
+   superframe apart (a radio heard direct: 1.8 s of the call silent). Its slot type tells at once: 20 bits, a (20,8) word
+   with one of the eleven data types; speech in that place makes one by chance once in 6000 bursts A, and of a weak
+   signal's voice the syncs alone may never prove the polarity (pol_ok). So this is tried only until the polarity was
+   found out once (pol_seen 2): proven or turned by on_sync, a data burst's slot type read clean, or two EMBs of voice
+   bursts B..F read clean (upside down no EMB passes, not even with two errors: src/test/pol_test.c). That is the first
+   burst A of the first call at most; the learned polarity is kept from then on, as before.
+   Found: the input is turned, and all that was filtered so far with it, so that this very burst is read as the data
+   burst it is and the next one, already coming in, is whole. 1 = p is a data burst now */
+RX_COLD static int pol_data(dmr_rx_t *rx, dmr_pend_t *p, int d, float g, float c)
+{
+    float ig = -1.0f / g;
+    uint32_t w = 0;
+    int i, k;
+    for (k = 49; k < 59; k++) w = w << 2 | (uint32_t)sym2dibit(slice((YAT(rx, payload_time(p->ts + d, k)) - c) * ig));
+    if (g2087_cw[w >> 12] != (w & 0xFFFu) || (w >> 12 & 15u) > 10u) return 0;
+    if (rx->cc_want >= 0 && (int)(w >> 16) != rx->cc_want) return 0;      /* with the channel's colour code known: once in 100000 */
+    rx->pol = -rx->pol; rx->pol_seen = 2; rx->n_pol_flips++;
+    for (i = 0; i < 256; i++) rx->xin[i] = -rx->xin[i];
+    for (i = 0; i < DMR_RB; i++) rx->y[i] = -rx->y[i];
+    for (i = 0; i < DMR_SPS * 48; i++) ((float *)rx->ph)[i] = -((float *)rx->ph)[i];
+    for (i = 0; i < DMR_SPS * (1 + DMR_MAXAUX); i++) ((double *)rx->ph_s)[i] = -((double *)rx->ph_s)[i];
+    for (i = 0; i < DMR_MAXAUX; i++) rx->aux_sign[i] = -rx->aux_sign[i];
+    rx->trk_sign = -rx->trk_sign;
+    /* the syncs seen so far were the other kind each: the proof (pol_ok, our transmit timing hangs on it) starts anew */
+    for (i = 0; i < 2; i++) { uint32_t t = rx->pos_ts[i]; rx->pos_ts[i] = rx->neg_ts[i]; rx->neg_ts[i] = t; }
+    i = rx->pos_n; rx->pos_n = rx->neg_n; rx->neg_n = i;
+    rx->inv_score = rx->inv_run = 0; rx->pol_ok = 0; rx->pol_n = 0;
+    rx->cach_new = 0;                             /* a TACT read upside down: TS1 and TS2 swapped */
+    for (i = 0; i < DMR_MAXPEND; i++) {           /* "voice" bursts A waiting: data bursts; their flywheel bursts: none */
+        dmr_pend_t *q = &rx->pend[i];
+        if (q->used && !q->burst && !q->fly && !q->st) q->burst = -1;
+        else q->used = 0;
+    }
+    return 1;
+}
 
 /* a voice burst, first part: timing and levels. 1 = the second part (burst_out) is next, in a later call: together they
    were the receiver's worst block (67k cycles) */
@@ -423,6 +463,7 @@ static int decode_burst(dmr_rx_t *rx, dmr_pend_t *p)
         if (best_d > -DMR_FLY_SEARCH && best_d < DMR_FLY_SEARCH && ev[best_d + DMR_FLY_SEARCH - 1] < 1e29f && ev[best_d + DMR_FLY_SEARCH + 1] < 1e29f)
             p->fr = frac_min(ev[best_d + DMR_FLY_SEARCH - 1], best_e, ev[best_d + DMR_FLY_SEARCH + 1]);
         if (p->fly && (!(g > 0) || best_e > FLY_A_ERR)) return 0;
+        if (rx->pol_seen < 2 && !p->fly && g > 0 && pol_data(rx, p, best_d, g, c)) return 1;
         slot_clock(rx, p, &best_d, &p->fr);
         if (p->fly) fly_a(rx, p, best_d);
         /* hand levels to the flywheel bursts of this superframe */
@@ -585,6 +626,7 @@ RX_COLD static int decode_data_burst(dmr_rx_t *rx, dmr_pend_t *p)
         v = fec_near(w, g2087_cw, 256, 12, 3);
         dt = v < 0 ? (int)(w >> 12 & 15) : v & 15;
         cc_seen(rx, v < 0 ? -1 : v >> 4);
+        if (g2087_cw[w >> 12] == (w & 0xFFFu)) rx->pol_seen = 2;      /* a clean slot type: this way round (pol_data) */
         data = v >= 0 && dt >= 6 && dt <= 8 && rx->data_cb;
 #ifdef DBG_SMS
         rx->dg[v < 0 ? 0 : dt == 3 ? 1 : dt >= 6 && dt <= 8 ? 2 : 3]++;
@@ -678,8 +720,9 @@ RX_COLD static void cach_tact(dmr_rx_t *rx, uint32_t ts, int sign)
 /* evidence for the polarity: w > 0 speaks for it, 0 against it */
 RX_COLD static void pol_proof(dmr_rx_t *rx, int w)
 {
-    rx->pol_n = !w ? 0 : rx->pol_n + w > POL_PROOF ? POL_PROOF : rx->pol_n + w;
+    rx->pol_n = (int16_t)(!w ? 0 : rx->pol_n + w > POL_PROOF ? POL_PROOF : rx->pol_n + w);
     rx->pol_ok = rx->pol_n >= POL_PROOF;
+    if (rx->pol_ok) rx->pol_seen = 2;
 }
 
 RX_COLD static void on_sync(dmr_rx_t *rx, uint32_t ts, int sign, float c2, int ms)
@@ -715,7 +758,7 @@ RX_COLD static void on_sync(dmr_rx_t *rx, uint32_t ts, int sign, float c2, int m
     if (rx->inv_score >= POL_FLIP_SCORE || rx->inv_run >= POL_VOICE_RUN) {
         rx->pol = -rx->pol;
         rx->inv_score = rx->inv_run = 0;
-        rx->n_pol_flips++;
+        rx->n_pol_flips++; rx->pol_seen = 2;
         rx->pos_n = rx->neg_n = 0;
         rx->pol_ok = rx->pol_n = 0;
         rx->cach_new = 0;

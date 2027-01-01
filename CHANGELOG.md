@@ -82,6 +82,12 @@ see [README](README.md#what-has-been-tested).
   mute than before. Not tried on a radio, DSP time estimated only.
 
 ### Fixed
+- **DMR reception, first signal after switching on:** each band's receiver has to find out which way round its signal arrives (it differs
+  by band and frequency range) and keeps that until the radio is switched off. Until it knew, data bursts went to the speaker as short
+  noise and the call's header was lost: on a repeater about 0.25 s, so an encrypted call was heard until its first embedded LC (0.36 s
+  and more); of a radio heard direct the first 1.8 s of the call stayed silent. It now knows at the first data burst it can read, and
+  reads that very burst. Joining a running call with nothing but voice on the channel is as before. PC simulation only, not tried on a
+  radio.
 - **M17 reception:** only what the call's TYPE field calls 3200 bit/s voice is played (specification 2.2.0, both layouts of the field). A
   frame whose sync word was found counts as received for the 240 ms limit, as the specification says.
 - **M17 reception:** on M17 channels the receiver uses the specification's own filter (root raised cosine 0.5) in place of the DMR one:
