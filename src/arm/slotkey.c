@@ -46,9 +46,11 @@
  *    Without one it ends the key-up, no RF. It begins only when our clock runs (SKC_LIVE), so that no burst is lost at the start.
  * The TX frequency jumps at every switch-on (300 Hz on a cable, up to 750 Hz with an antenna: RF gets back into the oscillator, how much
  * depends on the antenna), and the PLL takes 0.8 ms to get over it. sk.relock: its own fast mode goes over the edge instead. The TX PLL is
- * part of the AK2400 (IC284, compares at 480 kHz). After its frequency has been set, it runs for a count of its clock on a charge pump some
+ * part of the AK2400 (IC284, compares at 480 kHz as computed; measured with T10 the count runs as if at 240). After its frequency has been set, it runs for a count of its clock on a charge pump some
  * 50 times stronger and a second filter resistor, then goes back by itself. The stock has this switched on (register 4 = 0x1E960: 2400
  * counts, 5.0 ms), but sets the frequency once per key-up. Here the same 'E' + 9 digits goes out again in one step of the gap, every period.
+ * Measured with T10: it starts, but makes it worse (1100 instead of 150 Hz after the edge, more noise beside the channel, and 1.5 ms of
+ * settling when it ends). Kept for measuring only.
  * 'B' + 6 digits writes an AK2400 register: sk.fast is the count for this key-up, the stock's comes back at key-down.
  * Everything else (FM, D-STAR, YSF, NXDN, P25, M17, hotspot, data jobs, DMR with the test not armed) takes the stock way.
  *
@@ -135,7 +137,7 @@
 #define SK_SNAP    (3u * TICKS_MS)              /* the DSP moves the next burst by more: start afresh */
 
 /* results of a refused / ended test, sk.end */
-enum { SKE_NONE, SKE_KEYDOWN, SKE_LIMIT, SKE_STATE, SKE_UART, SKE_POWER, SKE_NOVALUE, SKE_CFG, SKE_TABLE, SKE_DSP, SKE_NOID, SKE_HIGH, SKE_OLD, SKE_SPI, SKE_STEPS, SKE_OPT, SKE_LOCK };
+enum { SKE_NONE, SKE_KEYDOWN, SKE_LIMIT, SKE_STATE, SKE_UART, SKE_POWER, SKE_NOVALUE, SKE_CFG, SKE_TABLE, SKE_DSP, SKE_NOID, SKE_HIGH, SKE_OLD, SKE_SPI, SKE_STEPS, SKE_OPT, SKE_LOCK, SKE_OTHER };
 #define SKR_ON     16u                          /* sk.relock: bits 0 .. 3 the step that sends the frequency, this bit: do it */
 #define SKR_ALT    32u                          /* in turn 2 Hz higher (one step of the PLL), in case it ignores the same value */
 #define SKR_GO     64u                          /* only count a switch-on without lock, do not end the test */
@@ -282,6 +284,7 @@ int sk_prep(int other)
     if (sk.run) { sk.run = 0; TMR_STOP(); D_SEND(sk.d_off); }     /* a key-up without a key-down before it: the stock's states rule it out */
     sk_on = 0; sk_dmr = 0; sk_dead = 0; sk_n = 0;
     SKC_ON = SKC_NONE; SKC_BOOST = 0; SKC_LIVE = 0; sk_fl = 0; sk_ts_ok = 0; sk_wait = 0; sk_adj = 0;
+    if (other && sk.arm && TXP[5] == 2u && target_dmr()) sk.end = SKE_OTHER;     /* stays armed */
     if (other || TXP[5] != 2u || !target_dmr()) return 0;
     if (!sk.arm) { sk_dmr = TXCFG[3] != 0; sk_t0 = DSP_MS; return 0; }     /* no DMR ID: it is a D-STAR key-up (hook.c) */
     sk.arm = 0;                                 /* for this key-up only */

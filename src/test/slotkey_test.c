@@ -325,6 +325,7 @@ int main(void)
     txp[6] = 3; *(uint32_t *)txp = 433562500u; ck("another frequency refused", keyup(0), 2); dmr();
     sk.max_s = 9; ck("limit above 8 s refused", keyup(0), 2); ck("  reason", sk.end, SKE_CFG); sk.max_s = 8;
     txcfg_[3] = 0; ck("no DMR ID: refused", keyup(0), 2); ck("  reason", sk.end, SKE_NOID); dmr();
+    sk.arm = 1; sk.end = SKE_NONE; ck("timeslot busy before the test: not ours to answer", keyup(1), 0); ck("  reason", sk.end, SKE_OTHER); ck("  still armed", sk.arm, 1); dmr();
     sk.l_d1 = 136; ck("learnt value more than 1.5 times the start value (90) refused", keyup(0), 2); ck("  reason", sk.end, SKE_HIGH); sk.l_d1 = 80;
     want = 0; sk.arm = 0; txcfg_[3] = 0; sk.l_ok = 0; keyup(0); run_to(now + MS(2000)); keydown(); ck("a key-up without DMR ID (D-STAR) teaches nothing", sk.l_ok, 0); dmr(); sk.l_ok = 1; want = 1;
     keydown(); old = 1; now += MS(700000); ck("learnt value older than 10 minutes refused", keyup(0), 2); ck("  reason", sk.end, SKE_OLD);

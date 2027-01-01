@@ -47,7 +47,7 @@ symbols are on the air; to be found by measuring (too small: the symbols come la
 TS2 with TC 1). It takes the downlink's bursts of the last moment before PTT; none within 2 s before PTT, fewer than 3 or unsteady ones: no RF.
 US is the time from the antenna to the DSP on receive, on top of --lat (1903, measured); if the bursts on the air come X us after the downlink's, add X.
 status shows what it went by. ONLY ON YOUR OWN HOTSPOT, and only with its downlink already running.
---relock US: the frequency is sent once more this long before RF begins, in every period. This starts the PLL's fast mode, which then
+--relock US (measured with V2.15-T10: makes the jump worse, and --fast lasts about twice as long as given): the frequency is sent once more this long before RF begins, in every period. This starts the PLL's fast mode, which then
 catches the jump of the switch-on, whatever the antenna does; the built-in curve stays out (one loaded with curve does not). --fast US: how long the fast
 mode lasts (without it the stock's 5000), counted from when the sub-MPU has passed the command on. It has to last over the edge and
 end before the first symbol, --sym after RF begins. --alt: in turn 2 Hz higher, if the same value does not start it. --nolock: go on although the
@@ -72,7 +72,8 @@ END = ['no transmission since', 'key-down', 'time limit', 'the TX state changed 
        'refused: the learnt value is far above the start value (antenna, battery?)', 'refused: the learnt value is older than 10 minutes',
        'ended: the power DAC could not be set back in time (SPI blocked)',
        'refused: the steps of variant R break a rule', 'refused: --track, --mod or --align with values out of range',
-       'ended: the PLL did not report lock before a switch-on']
+       'ended: the PLL did not report lock before a switch-on',
+       'refused before the test began, still armed: timeslot busy, other color code, terminal mode, hotspot call or data job']
 PWR = ['H', 'M', 'L', 'EL']
 
 
