@@ -18,7 +18,8 @@ see [README](README.md#what-has-been-tested).
   was first read for the wrong timeslot, a call on TS1 locked TS2. Found on a radio with V2.15-T8, fixed; the fix has not run on a radio.) The carrier in the other timeslot
   is not changed by this.
 - **For measurements only:** `make SLOTKEY=1` builds a test firmware (V2.15-T9) that switches the transmitter on and off in the DMR slot
-  rhythm, as a bare carrier or with real DMR bursts, never on a repeater's channel. The ordinary build is the same byte for byte with and without this code.
+  rhythm, as a bare carrier or with real DMR bursts, never on a repeater's channel;
+  `--align` puts the call in time with the downlink (V2.15-T8 on a duplex hotspot: right timeslot, within 0.03 ms, no bit errors in 34,252 bits). The ordinary build is the same byte for byte with and without this code.
 - **`tools/thd74dbg.py shot --read`:** a copy of the radio's screen from a normal build, by reading only. Not tried on a radio yet.
 
 ### Changed

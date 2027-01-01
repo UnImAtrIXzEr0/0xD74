@@ -12,7 +12,7 @@
                                       a frequency curve against the jump after every switch-on: up to 56 points in Hz, 250 us
                                       apart or as given (missing ones 0), from the moment the ARM sends "on" + shift (negative = earlier).
                                       It stays until power-off; the sign and the shift are to be found by measuring
-  slotkey.py --port P curve off
+  slotkey.py --port P curve off | default (default: the built-in one, also after every power-on)
   slotkey.py --port P hpc MS|off|default
                                       time constant the high-pass compensation counts with, all our digital modes, until power-off
   slotkey.py --port P disarm          the next DMR key-up is an ordinary one (also after every power-off)
@@ -45,7 +45,7 @@ beginning of the first symbol; the 132 symbols take 27500 us, the flat part has 
 symbols are on the air; to be found by measuring (too small: the symbols come late in the burst). Period 60 ms only.
 --align [US]: with --mod, the call goes out in time with the repeater heard last on this channel: same timeslot, same time (TS1 with TC 0,
 TS2 with TC 1). It takes the downlink's bursts of the last moment before PTT; none within 2 s before PTT, fewer than 3 or unsteady ones: no RF.
-US is the time from the antenna to the DSP on receive, on top of --lat; if the bursts on the air come X us after the downlink's, add X.
+US is the time from the antenna to the DSP on receive, on top of --lat (1903, measured); if the bursts on the air come X us after the downlink's, add X.
 status shows what it went by. ONLY ON YOUR OWN HOTSPOT, and only with its downlink already running.
 Example: --track --rf 2 --steps d:0:300,bd:0:300,bd:255:auto,bd:t:27980,bd:0:300,bds::1500,-:0:*
 Example: --steps d:20%:300,bd::200,bd:255:1200,bd:130%:300,bd:100%:27000,bds:0:1500,-:20%:*
@@ -78,7 +78,7 @@ def decode(raw):
 
 
 CURVE = 0x80001C00                               # src/dsp/hook.c sk_out
-CURVE_MAGIC, CURVE_N = 0x31434B53, 56
+CURVE_MAGIC, CURVE_OFF, CURVE_N = 0x31434B53, 0x46464F53, 56
 
 
 def curve(text, shift, space=250):
@@ -98,17 +98,17 @@ def curve(text, shift, space=250):
 
 def show_curve(raw):
     magic, _, shift, _, space = struct.unpack_from('<IIiII', raw)
-    if magic != CURVE_MAGIC:
-        print('curve: off')
-        return
     n, late = struct.unpack_from('<II', raw, 0xC0)
+    if magic != CURVE_MAGIC:
+        print('curve: off' if magic == CURVE_OFF else f'curve: the built-in one; last time {n} samples corrected, DSP block at most {late / 92.8:.0f} us late')
+        return
     print(f"curve: shift {shift} us, every {space} us, {','.join(str(x) for x in struct.unpack_from(f'<{CURVE_N}h', raw, 0x40))} Hz; "
           f"last time {n} samples corrected, DSP block at most {late / 92.8:.0f} us late")
 
 
 BAND, DRV, SOFT, DAC, TRACK, AUTO, MAXST = 1, 2, 4, 8, 16, 32, 16
 HPC, HPC_MAGIC = CURVE + 0x18, 0x48500000
-ALIGN, ALIGN_MAGIC, ALIGN_US = CURVE + 0x14, 0x414C0000, 1200      # hook.c sk_align
+ALIGN, ALIGN_MAGIC, ALIGN_US = CURVE + 0x14, 0x414C0000, 1903      # hook.c sk_align
 
 
 def dac(text, learnt):
@@ -316,7 +316,7 @@ def main():
         ap.error('--track: --tau 500 .. 6000')
     if a.op == 'hpc' and a.variant not in ('off', 'default') and not (a.variant.isdigit() and 5 <= int(a.variant) <= 500):
         ap.error('hpc: 5 .. 500 ms, off or default')
-    cur = curve(a.variant, a.shift, a.space) if a.op == 'curve' and a.variant != 'off' else None
+    cur = curve(a.variant, a.shift, a.space) if a.op == 'curve' and a.variant not in ('off', 'default') else None
     new = settings(a.variant, a.on, a.off, a.pre, a.stag, a.max) if a.op == 'arm' else None
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from thd74dbg import cmd, open_port
@@ -343,7 +343,10 @@ def main():
         v = {'off': HPC_MAGIC + 1, 'default': 0}.get(a.variant)
         cmd(s, f"ZW {HPC:08X},{struct.pack('<I', HPC_MAGIC + int(a.variant) if v is None else v).hex().upper()}")
     elif a.op == 'curve':
-        cmd(s, f'ZW {CURVE:08X},00000000')
+        if a.variant != 'default':
+            cmd(s, f"ZW {CURVE:08X},{struct.pack('<I', CURVE_OFF).hex().upper()}")
+        else:
+            cmd(s, f'ZW {CURVE:08X},00000000')
         if cur:
             cmd(s, f'ZW {CURVE + 8:08X},{cur[0].hex().upper()}')
             for o in range(0, len(cur[1]), 16):

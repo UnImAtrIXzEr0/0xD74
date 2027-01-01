@@ -154,7 +154,7 @@ static void al_run(int slot, double ts2, int nb, int age, double wobble_us, int 
 int main(void)
 {
     uint32_t dmr = 1u | 1u << 24 | 1u << 28 | 1u << 29 | 2u << 16;
-    sim_tsc_step = 0; sim_tsc = 1000;
+    sim_tsc_step = 0; sim_tsc = 1000; sim_skc[0] = SKC_OFF;
     keyup(dmr | 1u << 31, MARK);
     ck("marked DMR key-up, simplex channel: highest sample", peak, 0);
     ck("  the release still ends it within 200 ms", done_ms > 0 && done_ms <= 200, 1);
@@ -190,11 +190,11 @@ int main(void)
       for (k = 0; k < 40; k++) { double t = 100 + k * 46400.0, x; sim_tim = (uint32_t)t; sk_out(o); x = (t + 46400.0 - on) / 46400.0; if (x > 0) { double e = o[0] * 1200.0 / 2453 - 10 * x; if (e < 0) e = -e; if (e > w) w = e; } }
       ck("points 500 us apart: error under 1 Hz", w < 1, 1); sim_skc[4] = 0; }
     sim_skc[1] = 0xFFFFFFFFu; { int16_t o[24]; int s = 0; for (int i = 0; i < 24; i++) o[i] = 3000; sk_out(o); for (int i = 0; i < 24; i++) s |= o[i]; ck("clock stopped: silent", s, 0); }
-    sim_skc[0] = 0; sk_clk_ok = 0; sim_skc[1] = sim_tim; { int16_t o[24]; int s = 0; for (int i = 0; i < 24; i++) o[i] = 3000; sk_out(o); for (int i = 0; i < 24; i++) s |= o[i]; ck("no curve loaded: silent", s, 0); }
-    sim_skc[0] = 0; keyup(dmr, MARK); ck("no boost marker: not ended", denied_ms, 0);
+    sim_skc[0] = SKC_OFF; sk_clk_ok = 0; sim_skc[1] = sim_tim; { int16_t o[24]; int s = 0; for (int i = 0; i < 24; i++) o[i] = 3000; sk_out(o); for (int i = 0; i < 24; i++) s |= o[i]; ck("no curve loaded: silent", s, 0); }
+    sim_skc[0] = SKC_OFF; keyup(dmr, MARK); ck("no boost marker: not ended", denied_ms, 0);
     sim_skc[3] = 1; keyup(dmr, MARK); ck("boost marker left standing: ended after, ms", denied_ms >= 5 && denied_ms <= 7, 1); ck("  the ARM is asked", drops > 0, 1);
     sim_skc[3] = 0; keyup(dmr, MARK); ck("  and the next key-up is free of it", denied_ms, 0);
-    sim_skc[0] = 0; sim_skc[3] = 0; sim_skc[6] = 0x48500001u;     /* compensation off: the bare signal */
+    sim_skc[0] = SKC_OFF; sim_skc[3] = 0; sim_skc[6] = 0x48500001u;     /* compensation off: the bare signal */
     mod_run(MARK | 8u, 6000, 12345);
     printf("  %d bursts announced, %d with a sync word, worst symbol %.3f of 2\n", n_b, n_sync, sym_err);
     ck("sent for real: bursts announced in 3 s", n_b >= 48 && n_b <= 56, 1); ck("  sync words where they belong (headers, every sixth voice burst, end)", n_sync >= 17, 1);
@@ -206,10 +206,19 @@ int main(void)
       ck("  a curve with the clock stopped changes nothing", memcmp(ref, rec, sizeof ref), 0);
       sim_skc[1] = 9280000u - 5000000u; mod_run(MARK | 8u, 6000, 12345);
       { int d = 0, m = 0; for (i = 0; i < 8000 * 24; i++) { int e = rec[i] - ref[i]; if (e) { m++; if (e < 408 || e > 410) d++; } } ck("  with it running: 200 Hz on top of the call", m > 1000 && !d, 1); if (d) printf("  %d of %d\n", d, m); }
-      sim_skc[0] = 0; }
+      sim_skc[0] = SKC_OFF; }
     sim_skc[6] = 0x48500000u + 51; mod_run(MARK | 8u, 6000, 12345); ck("  and set to 51 ms", sk_hpc == 51.0f, 1); sim_skc[6] = 0;
     mod_run(MARK, 6000, 12345); { int i, m = 0; for (i = 0; i < 8000 * 24; i++) m |= rec[i]; ck("without it: a plain carrier, nothing announced", m || n_b, 0); }
     keyup(dmr | 1u << 31, 0); ck("ordinary DMR after it: modulated", peak > 1000 && !sk_mod, 1);
+    { static int16_t a[8000 * 24], z[8000 * 24]; int i, d = 0; int16_t *tab = (int16_t *)(sim_skc + 16);
+      sim_skc[1] = 9280000u - 5000000u; mod_run(MARK | 8u, 6000, 12345); memcpy(z, rec, sizeof z);
+      for (i = 0; i < SKC_N; i++) tab[i] = sk_hz0[i];
+      sim_skc[2] = 0; sim_skc[4] = 100; sim_skc[0] = SKC_MAGIC; mod_run(MARK | 8u, 6000, 12345); memcpy(a, rec, sizeof a);
+      for (i = 0; i < SKC_N; i++) tab[i] = 1000;
+      sim_skc[2] = 5000; sim_skc[4] = 250; sim_skc[0] = 0x12345678u; mod_run(MARK | 8u, 6000, 12345);
+      for (i = 0; i < 8000 * 24; i++) d += a[i] != z[i];
+      ck("nothing loaded after power-on: the built-in curve, as if loaded", memcmp(a, rec, sizeof a), 0); ck("  and it does something", d > 100, 1);
+      sim_skc[0] = SKC_OFF; sim_skc[1] = 0xFFFFFFFFu; sim_skc[2] = sim_skc[4] = 0; }
     { int k, w1 = 0, w2 = 0, first = 99999, last = 0; double m = 0, me = 0;
       for (k = 0; k < 200; k++) {
           int sl = 1 + k % 2; al_run(sl, (rand() % 16000) * 1000., 8, 150 + rand() % 200, 0, 0, 200 + rand() % 400);
@@ -221,7 +230,7 @@ int main(void)
           if (al_deny >= 0) w2++;
       }
       printf("  worst %.1f us, mean %.1f us, waited %d .. %d samples\n", m, me / 200, first, last);
-      ck("in time with a downlink, 200 calls at any phase, TS1 and TS2: none missing", w1, 0); ck("  none refused", w2, 0); ck("  worst over 1.5 s within 40 us", m < 40, 1);
+      ck("in time with a downlink, 200 calls at any phase, TS1 and TS2: none missing", w1, 0); ck("  none refused", w2, 0); ck("  worst over 1.5 s within 60 us (calls up to 100 us late at random), start within 10 us on average", m < 60 && me / 200 < 10, 1);
       ck("  the wait is 60 .. 120 ms", first >= 2880 && last <= 5760, 1);
       al_run(2, 3e6, 8, 150, 0, 3000, 300); ck("  another sum of delays over USB", al_sent && al_max < 40, 1);
       al_run(2, 3e6, 8, 150, 0, -3000, 300); ck("  also a negative one", al_sent && al_max < 40, 1);

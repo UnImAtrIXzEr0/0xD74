@@ -4735,7 +4735,13 @@ static float sk_hpc;                     /* high-pass compensation of this key-u
    TXCFG word 15 bit 3: the call is sent for real, one burst every 60 ms, the curve on top; the ARM makes its gap fit that value. Bit 4: the call begins in time
    with the downlink, sk_align */
 #define SKC_MAGIC 0x31434B53u            /* "SKC1" */
+#define SKC_OFF   0x46464F53u            /* "SOFF": no curve. Neither of the two: the one below, measured with V2.15-T3 on power EL, 433.55 MHz
+                                            (it fitted L too), from the switch-on, 0.1 ms apart */
 #define SKC_N     56
+static const int16_t sk_hz0[SKC_N] = {
+    0, 0, 0, 0, 0, -472, -467, -271, -97, 23, 98, 123, 126,
+    124, 118, 110, 99, 86, 70, 60, 48, 35, 26, 21, 14, 8, 2, -1, -5, -7, -8, -10, -13, -12, -13, -14, -14, -11, -11, -10, -9,
+    -4, -7, -1, 0, 0, -1, -1, 0, -1, -1, 0, 0, 0, 0, 0 };
 #define SK_ROUND  0x8D9A01
 static int sk_over, sk_bst;              /* the ARM left the power DAC above its value (SKC[3], variant R) for 5 ms: end it */
 static int sk_clk, sk_clk_ok, sk_curve, sk_shift, sk_dmax;      /* sk_clk: the timer at this block's first sample */
@@ -4782,7 +4788,7 @@ COLD static int sk_next(void)
    the call has to wait, 60 .. 120 ms; the ARM needs the first 60. Below 0: no downlink to go by, no transmission.
    The delays that cannot be computed, from the antenna to the DSP and back, are one sum in us: SKC[5], found by measuring.
    Result: 1 aligned, 2 no downlink heard on this channel, 3 too long ago, 4 too few bursts, 5 they disagree, 6 the ARM never started */
-#define AL_DELAY_US 2030                 /* 830 measured on the transmit side; receive side 1200, a guess (833 of it our matched filter) */
+#define AL_DELAY_US 2733                 /* measured on a duplex hotspot with V2.15-T8: transmit side 830, receive side 1903 (833 of it our matched filter) */
 static uint32_t al_st[6], sk_ms0;
 COLD static int al_end(uint32_t why)
 {
@@ -4844,12 +4850,13 @@ COLD static void sk_out(int16_t *out)
     sk_inv();
     if (!sk_clk_ok) {                       /* first block of the key-up */
         const volatile int16_t *p = (const volatile int16_t *)(SKC + 16);
-        sk_curve = SKC[0] == SKC_MAGIC; sk_shift = (int)SKC[2];
+        int own = SKC[0] != SKC_MAGIC && SKC[0] != SKC_OFF;
+        sk_curve = SKC[0] != SKC_OFF; sk_shift = own ? 0 : (int)SKC[2];
         if (sk_shift < -20000 || sk_shift > 20000) sk_curve = 0;
         sk_shift = sk_curve ? sk_shift * 464 / 5 : 0;
-        i = (int)SKC[4]; if (i < 100 || i > 1000) i = 250;
+        i = own ? 100 : (int)SKC[4]; if (i < 100 || i > 1000) i = 250;
         sk_per = 5.0f / (464.0f * (float)i);
-        for (i = 0; i < SKC_N; i++) { int v = p[i]; sk_hz[i] = (int16_t)(v > 1500 ? 1500 : v < -1500 ? -1500 : v); }
+        for (i = 0; i < SKC_N; i++) { int v = own ? sk_hz0[i] : p[i]; sk_hz[i] = (int16_t)(v > 1500 ? 1500 : v < -1500 ? -1500 : v); }
         sk_over = sk_bst = 0;
         sk_clk = t; sk_clk_ok = 1; sk_dmax = 0; sk_ncor = 0;
 #ifndef HOST
