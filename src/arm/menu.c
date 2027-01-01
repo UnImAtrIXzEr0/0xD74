@@ -49,7 +49,7 @@ __asm__(
     "    .hword 0\n"
     "    .word 0\n"
     "    .word 0xc013016f\n"
-    /* item 204: "Digital TX Trim" (label 0x7F04), kind 0 = list editor (130, trim.c), row formatter 0xc013014f
+    /* item 204: "Frequency Trim" (label 0x7F04), kind 0 = list editor (130, trim.c), row formatter 0xc013014f
        (stock kind-0: shows the current option's text) */
     "    .hword 0x7F04\n"
     "    .byte 0, 0, 0, 0\n"
@@ -705,7 +705,7 @@ void menu_voice(uint32_t a, uint32_t group, uint32_t sub, uint32_t n)   /* repla
 }
 
 /* ---- label getter hook (0xC0000238: ldr r3,[pc,#0]; bx r3; .word t0_label|1) ---- */
-static const char t0_ext[41][20] = { "DMR", "DMR ID", "NXDN ID", "Pager RIC", "Digital TX Trim", "MMDVM", "P25 NAC",
+static const char t0_ext[41][20] = { "DMR", "DMR ID", "NXDN ID", "Pager RIC", "Frequency Trim", "MMDVM", "P25 NAC",
                                       "DMR Color Code", "Digipeater", "Digipeat(MyCall)", "UIcheck", "UIdigipeat",
                                       "UIdigi Aliases", "UIflood", "UIflood Alias", "UIfloodSubstitution", "UItrace",
                                       "UItrace Alias", "Digital Modes", "Voice AGC", "DMR RX", "DMR OVCM",

@@ -24,6 +24,11 @@ see [README](README.md#what-has-been-tested).
   Codeplug files are now saved as `.kw74`; the earlier `.od74` files open as before. Patch files start with the new name, and the
   installer still reads the earlier ones. In the source, `tools/od74patch.py` is now `tools/kenwouldnt_patch.py`.
 - **Hotspot and terminal mode:** the radio reports itself to the host program as `Kenwouldnt TH-D74 MMDVM terminal`.
+- **Menu 996 is now Frequency Trim** and corrects the radio's reference oscillator: both bands, transmit and receive, in every mode, FM and
+  D-STAR included. −20 to +20 steps of 0.068 ppm (30 Hz at 433 MHz, measured on one radio), 0 by default. Kenwood's factory value is not changed.
+  It replaces Digital TX Trim, which moved only digital key-ups, by the same Hz on every band. **A value set there counts as 0: set it
+  anew.** Going back to V2.15 or before, set 996 anew too: it would read the steps as Hz (+5 as +250 Hz). Measured on
+  one radio: receive, and transmit in FM and the digital modes.
 - **Power-on logo:** *Kenwouldn't. So we did.*, dark on cream, in place of the `0xD74` lettering. The logo is stored packed, which frees about
   75 KB of the space for code; an image of your own with more than 256 colors is reduced to 256.
 - **Codeplug editor:** new colours, heading and icon to match. Warnings are now red, confirmations green.

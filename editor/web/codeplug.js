@@ -152,7 +152,6 @@ const hex = (v, w) => v.toString(16).toUpperCase().padStart(w, '0');
 const comma = v => String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 const plus = v => (v >= 0 ? '+' : '') + v;                  // f'{v:+d}'
 const u16 = (b, a) => b[a] | b[a + 1] << 8;
-const i16 = (b, a) => (b[a] | b[a + 1] << 8) << 16 >> 16;
 const u32 = (b, a) => (b[a] | b[a + 1] << 8 | b[a + 2] << 16 | b[a + 3] << 24) >>> 0;
 const put16 = (b, a, v) => { b[a] = v & 255; b[a + 1] = v >>> 8 & 255; };
 const put32 = (b, a, v) => { b[a] = v & 255; b[a + 1] = v >>> 8 & 255; b[a + 2] = v >>> 16 & 255; b[a + 3] = v >>> 24 & 255; };
@@ -327,9 +326,7 @@ export function pair(img, addr) {
 
 export function settings(img) {
   const ric = pair(img, 0x10E4) || 0, ids = pair(img, 0x10F0) || 0, nx = pair(img, 0x10F8) || 0;
-  let sel = img[0x10EC], learned = i16(img, 0x10EE);
-  const nsel = img[0x10ED];
-  if ((sel ^ nsel) !== 0xFF || (sel & 63) >= 42) { sel = 0; learned = 0x7FFF; }
+  const sel = _trim(img);
   const trim = sel & 63, nac = nx >>> 16;
   const my = img[0x2B0] < 6 ? img[0x2B0] : 0;
   return {
@@ -777,7 +774,8 @@ export function list_areas() {
 export const MENU = MENU_JSON;
 export const MENU_BY_ID = new Map(MENU.map(m => [m.id, m]));
 export const VFO_BANDS = [[136, 174], [216, 260], [410, 470]];   // the K model's factory limits, whole MHz
-export const TRIM = range(0, 41).map(n => `${plus(-1000 + 50 * n)} Hz`.replace('+0 Hz', '0 Hz'));   // 996: stored n + 1; 0 (OpenD74's Auto) = 0 Hz
+export const TRIM = range(0, 41).map(n => plus(n - 20).replace('+0', '0'));   // 996 Frequency Trim, steps: stored n + 1; 0 = 0
+export const TRIM_MARK = 0x4652;      // 0x10EE: a value without it is the old Digital TX Trim in Hz and counts as 0 (src/arm/trim.c)
 export const AGC = ['Off', 'Low', 'Normal', 'High'];               // 650 Voice AGC (src/arm/menu.c agc_get)
 export const DMRRX = ['TG Filter', 'TS Filter', 'TG+TS Filter', 'Monitor'];   // 651 DMR RX (src/arm/menu.c dmrmon_get)
 export const DMRRX_BITS = [0x80000000, 0x00800000, 0x80800000, 0];        // bit 31 TG filter, bit 23 TS filter (0: Monitor)
@@ -808,9 +806,9 @@ const opts = m => new Map(m.options.map(([k, t]) => [k, t]));        // dict(m['
 export function _pair(img, a) { return pair(img, a); }
 export function _put_pair(out, a, v) { put32(out, a, v >>> 0); put32(out, a + 4, ~v >>> 0); }
 export function _trim(img) {
-  const sel = img[0x10EC], nsel = img[0x10ED], learned = i16(img, 0x10EE);
-  if ((sel ^ nsel) !== 0xFF || (sel & 63) >= 42) return [0, 0x7FFF];
-  return [sel, learned];
+  const sel = img[0x10EC], nsel = img[0x10ED];
+  if ((sel ^ nsel) !== 0xFF || (sel & 63) >= 42) return 0;
+  return u16(img, 0x10EE) === TRIM_MARK ? sel : sel & 0xC0;
 }
 
 /** the value the form shows: int, list of ints (flags), str or [lo, hi] */
@@ -829,7 +827,7 @@ export function menu_value(img, m) {
   if (t === 'aprscall') return text(img.subarray(0x1200, 0x1206)) + text(img.subarray(0x1206, 0x1209));
   if (t === 'vfo') return [Math.floor(u32(img, a) / 1_000_000), Math.floor(u32(img, a + 4) / 1_000_000) - 1];
   const ric = pair(img, 0x10E4) || 0, ids = pair(img, 0x10F0), nx = pair(img, 0x10F8) || 0;
-  const [sel] = _trim(img);
+  const sel = _trim(img);
   if (PGRX_IDS.includes(m.id)) {
     const w = pair(img, 0x1780) || 0;
     if (RUBRIC_IDS.includes(m.id)) return _rubrics(img)[Number(m.id) - 670];
@@ -877,7 +875,7 @@ export function menu_text(img, m) {
 export function menu_ranges(m) {
   const t = m.type, a = m.addr ?? null;
   if (t === 'aprscall') return [[0x1200, 0x1209]];
-  if (t === 'own') return m.id === '996' || m.id === '997' ? [[0x10EC, 0x10EE]] : [[a, a + (RUBRIC_IDS.includes(m.id) ? 12 : 8)]];
+  if (t === 'own') return m.id === '996' || m.id === '997' ? [[0x10EC, 0x10F0]] : [[a, a + (RUBRIC_IDS.includes(m.id) ? 12 : 8)]];
   return [[a, a + m.size]];
 }
 
@@ -988,10 +986,10 @@ export function set_menu(img, sid, value) {
       else fail('P25 NAC is Auto or 1 to 3 hex digits, 000 to FFF.');
       _put_pair(out, 0x10F8, nx & 0x7000FFFF | w << 16);   // bits 28-30: 660 / 661
     } else {
-      let [sel, learned] = _trim(img);
+      let sel = _trim(img);
       if (id === '996') sel = sel & 0xC0 | number(value, what, 0, 40) + 1;
       else sel = sel & 0x3F | HS_BITS[number(value, what, 0, 2)];
-      out[0x10EC] = sel; out[0x10ED] = sel ^ 0xFF; put16(out, 0x10EE, learned & 0xFFFF);
+      out[0x10EC] = sel; out[0x10ED] = sel ^ 0xFF; put16(out, 0x10EE, TRIM_MARK);
     }
   }
   return out;
@@ -1000,7 +998,7 @@ export function set_menu(img, sid, value) {
 export function menu(img) { return MENU.map(m => ({ id: m.id, value: menu_value(img, m), text: menu_text(img, m) })); }
 
 export function menu_areas() {
-  return [...MENU.flatMap(m => menu_ranges(m).map(([a, b]) => [a, b, false])), [0x10EE, 0x10F0, false]];
+  return [...MENU.flatMap(m => menu_ranges(m).map(([a, b]) => [a, b, false]))];
 }
 
 // ---------------------------------------------------------------- D-STAR repeater list and callsign list

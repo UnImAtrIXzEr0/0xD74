@@ -283,7 +283,7 @@ test('restore', async () => {
   // everything the editor does not own differs too: calibration, factory data, pairings, logs
   const free = []; for (let a = 0; a < cp.IMAGE_SIZE; a++) if (!cp.area(a)) free.push(a);
   for (const a of free) b.mem[a] = r(256);
-  b.mem[0x10EE] = 0x34; b.mem[0x10EF] = 0x12;                                       // what the TX trim has learned
+  b.mem[0x10EE] = 0x34; b.mem[0x10EF] = 0x12;                                       // no mark: Digital TX Trim of V2.15
   const before = Uint8Array.from(b.mem);
   await b.go('/api/read'); b.st.post('/api/group', '{"g": 9, "name": "unsaved"}');
   let a = b.st.post('/api/restore', old); assert.ok(a.ok && /differences from the backup/.test(a.note) && /another radio/.test(a.note) && a.warn);
