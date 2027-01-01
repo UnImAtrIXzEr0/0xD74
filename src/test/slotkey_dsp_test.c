@@ -115,7 +115,7 @@ static double al_u(void)                                        /* the announced
     if (d < 0) d += SK_ROUND;
     return (double)abs_t + 3 * d;
 }
-static double al_ppm; static int al_mute = 0, al_load = 0, al_lose = 0, al_rxl = 0;       /* DSP clock against the samples, as if 33 ppm were 0; bursts without a readable TACT at the end */
+static double al_ppm; static int al_mute = 0, al_load = 0, al_lose = 0, al_rxl = 0, al_late = 294;       /* DSP clock against the samples, as if 33 ppm were 0; bursts without a readable TACT at the end */
 static void al_run(int slot, double ts2, int nb, int age, double wobble_us, int us, int live_at)
 {
     int n, i, j; double T = 24 * 5800.19 * (1 + al_ppm * 1e-6), P = 120 * T, start = (double)abs_t + 1e6, t_call; const double US = 278.4;
@@ -124,7 +124,7 @@ static void al_run(int slot, double ts2, int nb, int age, double wobble_us, int 
     ch_hz[0] = ch_hz[1] = 433550000u; dl_ok[0] = dl_ok[1] = 0; al_n[0] = al_n[1] = 0;
     sim_skc[5] = us ? 0x414C0000u | (uint32_t)(us & 0xFFFF) : 0; if (!us) us = AL_DELAY_US; sim_skc[7] = 0; sim_skc[50] = SKC_MAGIC; sim_skc[57] = 0;
     for (n = 0; n < 6000; n++) {                                /* receive, 3 s: a TS2 burst at ts2 + k x 60 ms, TS1 between them */
-        uint32_t c; t_call = start + n * T + (rand() % 100) * US + (al_load && n >= 6000 - al_load ? 294 * US : 0);      /* a voice is being decoded: every call late */
+        uint32_t c; t_call = start + n * T + (rand() % 100) * US + (al_load && n >= 6000 - al_load ? al_late * US : 0);      /* a voice is being decoded: every call late */
         if (al_rxl && n >= 5400 && n % 97 < 1 + n % 2) continue;             /* calls lost while a voice is heard */
         abs_t = (uint64_t)t_call; sim_tsc = (uint32_t)abs_t; now_ms(); c = rx_clock(sim_tsc);
         for (j = 0; j < 2; j++) {
@@ -141,7 +141,7 @@ static void al_run(int slot, double ts2, int nb, int age, double wobble_us, int 
     for (n = 0; n < 3000; n++) {
         int16_t o[24]; if (al_lose && n && n < 40 && (n * 7 + al_lose) % 20 < 3) continue;        /* lost, the receiver still has the time */
         for (i = 0; i < 24; i++) o[i] = (int16_t)(i & 8 ? 3000 : -3000);
-        abs_t = (uint64_t)(start + n * T + (rand() % 40) * US + (al_load && n > 100 && n < 700 ? 230 * US : 0)); sim_tsc = (uint32_t)abs_t; sim_tim = (uint32_t)((abs_t / 3) % SK_ROUND);
+        abs_t = (uint64_t)(start + n * T + (rand() % 40) * US + (al_load && n > 100 && n < 700 ? al_late * 0.8 * US : 0)); sim_tsc = (uint32_t)abs_t; sim_tim = (uint32_t)((abs_t / 3) % SK_ROUND);
         if (n >= live_at) sim_skc[7] = 1;
         tx_common(o, 1); walk_tick();
         if (walk_st == W_DENY && al_deny < 0) al_deny = n;
@@ -244,9 +244,35 @@ int main(void)
       al_mute = 0; printf("  %.1f us\n", m); ck("2.2 s of syncs without a readable TACT, one in nine beside the grid: in time, 50 calls", !w1 && m < 40, 1);
       for (al_ppm = -60; al_ppm < 61; al_ppm += 120) { al_blk = 0; al_run(1, 3e6, 8, 300, 0, 0, 300); al_run(2, 3e6, 8, 1500, 0, 0, 900); printf("  %.1f us\n", al_max); ck("DSP clock 60 ppm off: measured, in time", al_sent && al_max < 40, 1); }
       al_ppm = 0; al_blk = 0;
+      for (al_ppm = -50; al_ppm < 51; al_ppm += 50) {
+        double T = 24 * 5800.19 * (1 + al_ppm * 1e-6), t0 = (double)abs_t + 4e9, lo = 1e9, hi = -1e9, e, me1 = 0; int n, lg = 0, left = 0, nl = 0, since = 0; al_blk = 0;      /* long calls: 3 .. 12 s late by 0.1 ms, then not; now and then a block really lost */
+        for (n = 0; n < 240000; n++) {
+            if (!left--) { lg = !lg; left = 6000 + rand() % 18000; }
+            if (rand() % 12000 == 0) { nl++; since = 0; continue; }
+            since++;
+            abs_t = (uint64_t)(t0 + n * T + (rand() % 20 + (lg ? 100 : 0)) * 278.4); sim_tsc = (uint32_t)abs_t; now_ms();
+            e = (double)(int32_t)(rx_clock(sim_tsc) - (uint32_t)(uint64_t)(t0 + n * T)) / 278.4;
+            if (n < 40000) continue;                    /* 20 s to learn */
+            if (al_blk < lo) lo = al_blk;
+            if (al_blk > hi) hi = al_blk;
+            if (!lg && left < 5000 && since > 16) { me1 = e < -me1 ? -e : e > me1 ? e : me1; } }
+        printf("  120 s, %+.0f ppm, %d blocks lost: clock %+.1f .. %+.1f ppm off, %.1f us at most after 0.5 s without load\n", al_ppm, nl, (lo / T - 1) * 1e6, (hi / T - 1) * 1e6, me1);
+        ck("transmissions of many seconds: clock within 5 ppm", lo > T * (1 - 5e-6) && hi < T * (1 + 5e-6), 1); ck("  blocks within 25 us", me1 < 25, 1);
+        w1 = 0; m = 0; for (k = 0; k < 40; k++) { al_load = k & 1 ? 400 + rand() % 5000 : 0; al_late = 60 + rand() % 90; al_rxl = k & 2; al_lose = k & 4 ? k : 0;
+                                                  al_run(1 + k % 2, (rand() % 16000) * 1000., 8, 40, 0, 0, 300); if (!al_sent) w1++; if (al_max > m) m = al_max; }
+        al_load = al_rxl = al_lose = 0; al_late = 294; printf("  then 40 calls, every mix of load and lost blocks: %.1f us, %+.1f ppm\n", m, (al_blk / T - 1) * 1e6); ck("  all in time", !w1 && m < 50, 1); }
+      al_ppm = 0; al_blk = 0; for (k = 0; k < 12; k++) al_run(1, 3e6, 8, 300, 0, 0, 300);
       al_run(2, 3e6, 8, 150, 0, 0, 300); m = 0; w1 = 0; al_load = 2400;
       for (k = 0; k < 50; k++) { al_run(1 + k % 2, (rand() % 16000) * 1000., 8, 150, 0, 0, 300 + rand() % 300); if (!al_sent) w1++; if (al_max > m) m = al_max; }
       al_load = 0; printf("  %.1f us\n", m); ck("every call 0.29 ms late for 1.2 s before PTT and 0.23 ms for 0.3 s after it: in time, 50 calls", !w1 && m < 50, 1);
+      { double lo = 1e9, hi = -1e9, me1 = 0; int lk; w1 = 0; m = 0;
+        for (k = 0; k < 40; k++) { al_load = 400 + rand() % 5000; al_late = 60 + rand() % 90; al_run(1 + k % 2, (rand() % 16000) * 1000., 8, 40, 0, 0, 300); if (!al_sent) w1++; if (al_max > m) m = al_max;
+                                   me1 += al_err; if (al_blk < lo) lo = al_blk; if (al_blk > hi) hi = al_blk; }
+        al_load = 0; al_late = 294; lk = lo > 139204.6 * (1 - 10e-6) && hi < 139204.6 * (1 + 10e-6);
+        printf("  clock %+.1f .. %+.1f ppm off, worst %.1f us, mean %+.1f us\n", (lo / 139204.6 - 1) * 1e6, (hi / 139204.6 - 1) * 1e6, m, me1 / 40);
+        ck("load comes and goes (T11: the clock learnt fell from +26 to +1 ppm, calls 0.1 ms early): clock within 10 ppm", lk, 1); ck("  in time, 40 calls", !w1 && m < 50, 1); }
+      w1 = 0; m = 0; al_load = 600; al_late = 400; for (k = 0; k < 30; k++) { al_run(1 + k % 2, (rand() % 16000) * 1000., 8, 40, 0, 0, 300); if (!al_sent ) w1++; if (al_max > m) m = al_max; }
+      al_load = 0; al_late = 294; printf("  %.1f us\n", m); ck("every call 0.4 ms late for a while: no block counted as lost, in time", !w1 && m < 50, 1);
       m = 0; w1 = 0; al_rxl = 1;
       for (k = 0; k < 50; k++) { al_run(1 + k % 2, (rand() % 16000) * 1000., 8, 40, 0, 0, 20); if (!al_sent) w1++; if (al_max > m) m = al_max; }
       al_rxl = 0; printf("  %.1f us\n", m); ck("calls lost while receiving: in time, 50 calls", !w1 && m < 50, 1);

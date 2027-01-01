@@ -234,19 +234,34 @@ static float al_blk DDRBSS;                 /* TSC ticks per block, measured: th
    calls that were lost (the block before took too long): the clock is whole blocks behind from then on, 16 calls in a row (8 ms) are
    late by about that much or more, and it goes on by whole blocks. The bursts timed in those 8 ms are put right too.
    Any other lasting offset (the blocks begin anew elsewhere) is taken over after 2 s.
-   The block length is measured from one call in time to another, 2 s or more apart */
+   The block length is measured from one call in time to another, 2 s or more apart. Our calls come some 0.1 ms later for as long as there is
+   much to do; the end of that makes a measurement too short, its start makes none, so a mean went down with every long transmission (T11: from
+   +26 to +1 ppm, and calls went out up to 0.1 ms early). So: the middle one of the last 9 */
 #define CLK_RUN 16
+#define AL_VN 9
+#define CLK_OK(v) ((v) > 139190.6f && (v) < 139218.6f)      /* +- 100 ppm: two crystals of one radio, +18 .. +36 measured (V2.15-T10, 0 = 139200) */
+static float al_v[AL_VN] DDRBSS;
+static uint32_t al_vn DDRBSS;
+COLD static float al_median(float v)
+{
+    float a[AL_VN], x; int i, j, n;
+    if (!(al_blk > 0)) al_vn = 0;
+    al_v[al_vn++ % AL_VN] = v; n = al_vn < AL_VN ? (int)al_vn : AL_VN;
+    for (i = 0; i < n; i++) { x = al_v[i]; for (j = i; j && a[j - 1] > x; j--) a[j] = a[j - 1]; a[j] = x; }
+    return (n & 1) ? a[n / 2] : 0.5f * (a[n / 2 - 1] + a[n / 2]);
+}
 static float rx_fr DDRBSS;
 static uint32_t rx_cms DDRBSS, rx_far0[2] DDRBSS, rx_winn DDRBSS, rx_lost DDRBSS;
 static int32_t rx_far DDRBSS, rx_farm DDRBSS, rx_winm DDRBSS;
-/* a run of calls late by more than 3/4 block: after CLK_RUN of them the number of blocks lost, else 0. d in units of which blk make a block */
+/* a run of calls late by a block: after CLK_RUN of them the number of blocks lost, else 0. d in units of which blk make a block. 0.4 ms for
+   many calls in a row is nothing but late (T11 took it for a lost block) */
 COLD static int clk_lost(int32_t d, float blk, int32_t *run, int32_t *least)
 {
     int k;
-    if ((float)d < 0.75f * blk) { *run = 0; return 0; }
+    if ((float)d < 0.97f * blk) { *run = 0; return 0; }
     if (!*run || d < *least) *least = d;
     if (++*run < CLK_RUN) return 0;
-    *run = 0; k = (int)((float)*least / blk + 0.25f);       /* late on top of it, but not by 3/4 block every time */
+    *run = 0; k = (int)((float)*least / blk + 0.03f);
     return k < 1 ? 1 : k;
 }
 COLD static uint32_t rx_clock(uint32_t t)
@@ -262,15 +277,19 @@ COLD static uint32_t rx_clock(uint32_t t)
     if (k) {
         uint32_t j = (uint32_t)((float)k * AL_BLK + 0.5f), i;
         for (b = 0; b < 2; b++) for (i = rx_far0[b]; i != al_n[b]; i++) al_ts2[b][i % AL_N] += j;
-        rx_clk += j; d = (int32_t)(t - rx_clk); rx_caln += (uint32_t)k; rx_lost += (uint32_t)k; rx_winn = 0;
+        rx_clk += j; d = (int32_t)(t - rx_clk); rx_caln = rx_cala = 0; rx_lost += (uint32_t)k; rx_winn = 0;      /* counted or not, no measurement across it */
     }
     if (!rx_winn || d < rx_winm) rx_winm = d;
     if (++rx_winn >= 4096u) {
         rx_winn = 0;
-        if (rx_winm > 5568) { rx_clk += (uint32_t)rx_winm; rx_caln = rx_cala = 0; return rx_clk; }      /* 20 us */
+        if (rx_winm > 5568) {                       /* 20 us: late since then, or the block length is off by that much: a measurement too */
+            float v = (al_blk > 0 ? al_blk : 139205.0f) + (al_blk > 0 && al_vn > 2u ? 1.0f : 14.0f) + (float)rx_winm * (1.0f / 4096.0f);
+            if (CLK_OK(v)) al_blk = al_median(v);
+            rx_clk += (uint32_t)rx_winm; rx_caln = rx_cala = 0; return rx_clk;
+        }
     }
     if (d > 0) {
-        k = d >> 7; d = al_blk > 0 ? 1 : 14;
+        k = d >> 7; d = al_blk > 0 && al_vn > 2u ? 1 : 14;
         rx_clk += (uint32_t)(k < d ? k : d);
         return rx_clk;
     }
@@ -279,7 +298,7 @@ COLD static uint32_t rx_clock(uint32_t t)
     if (rx_cala && rx_caln - rx_cala < 4096u) return t;
     if (rx_cala && rx_caln - rx_cala < 16384u) {
         float v = (float)(t - rx_cal0) / (float)(rx_caln - rx_cala);
-        if (v > 139177.0f && v < 139232.0f) al_blk = al_blk > 0 ? al_blk + 0.25f * (v - al_blk) : v;     /* +- 200 ppm */
+        if (CLK_OK(v)) al_blk = al_median(v);
     }
     rx_cal0 = t; rx_cala = rx_caln;
     return t;
@@ -4911,15 +4930,26 @@ COLD static void sk_out(int16_t *out)
         sk_fr += AL_BLK * (1.0f / 3.0f); k = (int)sk_fr; sk_fr -= (float)k;
         sk_clk += k; if (sk_clk >= SK_ROUND) sk_clk -= SK_ROUND;
         d = sk_diff(t, sk_clk);
-        k = clk_lost(d, AL_BLK * (1.0f / 3.0f), &sk_far, &sk_farm);
+        if (tx_blocks < 3u * CLK_RUN) {      /* nothing is timed yet: whatever 16 calls in a row are late by is taken over, the first one may have been late itself */
+            if (d < 1856) sk_far = 0;       /* 20 us */
+            else {
+                if (!sk_far || d < sk_farm) sk_farm = d;
+                if (++sk_far >= CLK_RUN) {
+                    sk_far = 0; sk_lost += (int)((float)sk_farm * 3.0f / AL_BLK + 0.5f);
+                    sk_clk += sk_farm; if (sk_clk >= SK_ROUND) sk_clk -= SK_ROUND;
+                    d = sk_diff(t, sk_clk);
+                }
+            }
+            k = 0;
+        } else k = clk_lost(d, AL_BLK * (1.0f / 3.0f), &sk_far, &sk_farm);
         if (k) {
-            sk_lost += k; if (sk_al && dtx.phase != DMR_TX_IDLE) sk_slip += k;
+            sk_lost += k; if (sk_al && dtx.phase != DMR_TX_DONE) sk_slip += k;
             sk_clk += (int)((float)k * AL_BLK * (1.0f / 3.0f) + 0.5f); if (sk_clk >= SK_ROUND) sk_clk -= SK_ROUND;
             d = sk_diff(t, sk_clk);
         }
         sk_quiet = d > 23200 ? 0 : sk_quiet + 1;
         if (d < 0 || d > 20 * 92800) { sk_clk = t; sk_fr = 0; }
-        else { if (d > sk_dmax) sk_dmax = d; k = al_blk > 0 ? 1 : 3; sk_clk += (d >> 6) < k ? d >> 6 : k; if (sk_clk >= SK_ROUND) sk_clk -= SK_ROUND; }
+        else { if (d > sk_dmax) sk_dmax = d; k = al_blk > 0 && al_vn > 2u ? 1 : 5; sk_clk += (d >> 6) < k ? d >> 6 : k; if (sk_clk >= SK_ROUND) sk_clk -= SK_ROUND; }
     }
     if (!SKC[3]) sk_bst = 0; else if (++sk_bst >= 10) sk_over = 1;
     if (sk_curve && SKC[1] < (uint32_t)SK_ROUND) { run = 1; rel = sk_diff(sk_clk, (int)SKC[1]) + TX_HANDOVER * 5800 / 3 - sk_shift; }
@@ -5212,7 +5242,8 @@ COLD static void tx_common(int16_t *out, int dv)
             else if (tx_kind == 5) p25_tx_start(&ptx);
             else {
 #ifdef SLOTKEY
-                if (sk_tx) { dtx.n_wake = 0; dtx.pre_syms = sk_mod ? sk_pre : 0; dtx.shift_syms = 0; own_ok = 0; }    /* no walk */
+                if (sk_tx) { dtx.n_wake = 0; dtx.pre_syms = sk_mod ? sk_pre : 0; dtx.shift_syms = 0; own_ok = 0;    /* no walk */
+                             if (sk_al) dtx.n_hdr = 2; }       /* in time: the repeater hears every burst, ten headers were 0.5 s without voice */
                 else
 #endif
                 if (!term_our) tx_align();
