@@ -80,7 +80,7 @@ PWR = ['H', 'M', 'L', 'EL']
 def decode(raw):
     d = dict(zip(NAMES, struct.unpack(FMT, raw)))
     if d['magic'] != 0x31594B53:
-        sys.exit('this is not the slot rhythm test firmware (991 Version must show V2.15-T12)')
+        sys.exit('this is not the slot rhythm test firmware (991 Version must show V2.15-T13)')
     return d
 
 
