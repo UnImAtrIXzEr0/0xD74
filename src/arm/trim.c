@@ -8,8 +8,8 @@
  * 0xC0090316 comes to ref_tune(), which adds the menu's steps. So FM, D-STAR and APRS are corrected as well as the
  * digital modes, on receive as on transmit, and 0 is Kenwood's own alignment.
  *
- *  - One step is about 0.067 ppm: 29 Hz at 433 MHz, 10 Hz at 145 MHz. Computed, not measured: Beat Shift moves the
- *    reference by exactly 500 Hz (26 ppm; PLL table 0xC00ACB50), which took 403 steps down on the radio looked at.
+ *  - One step is 0.0683 ppm: 29.6 Hz at 433.55 MHz, 9.9 Hz at 145 MHz. Measured on one radio (receive, band A, against
+ *    a GPSDO, 1/2027), straight to 0.004 ppm from -20 to +20.
  *  - A changed setting takes effect at the next retune or key-up.
  *  - Not trimmed: the first hardware revision (8-bit DAC, c00918a0() == 1, another path), and the alignment mode
  *    while it adjusts this value itself.

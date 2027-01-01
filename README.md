@@ -252,11 +252,12 @@ The codeplug editor of this fork, with made-up data:
   and broke up at 100 Hz. Both ends can be off: 1 ppm is 430 Hz at 433 MHz.
 
   **Menu → Configuration → System → 996 Frequency Trim** adds −20 to +20 steps to Kenwood's own setting of the radio's
-  reference oscillator. The whole radio follows: both bands, transmit and receive, in every mode. One step is about
-  0.07 ppm: 29 Hz at 433 MHz, 10 Hz at 145 MHz (calculated, not measured yet). A higher value is a higher frequency. The
+  reference oscillator. The whole radio follows: both bands, transmit and receive, in every mode. One step is
+  0.068 ppm: 30 Hz at 433 MHz, 10 Hz at 145 MHz (measured on one radio). A higher value is a higher frequency. The
   default is 0, which is Kenwood's alignment; the factory value itself is never changed. A new value counts from the
   next change of frequency or key-up. It is meant for your radio's own error, best measured on a warm radio against a
-  GPS-locked receiver. If a hotspot is off, correct it there (`RXOffset` in MMDVMHost).
+  GPS-locked receiver. The radio drifts as it warms up: the test radio went down by 0.3 ppm in the first 40 minutes, so
+  one value cannot be exact both cold and warm. If a hotspot is off, correct it there (`RXOffset` in MMDVMHost).
 
   Up to V2.15 this was *Digital TX Trim*, in Hz and for digital key-ups only. A value set there counts as 0 now.
 
