@@ -225,25 +225,64 @@ static int      dl_ok[2] DDRBSS;
 /* the last downlink bursts of each band, as the time of a TS2 burst, and a block clock free of the calls' jitter (sk_align) */
 #define AL_N 8
 static uint32_t al_ts2[2][AL_N] DDRBSS, al_ms[2][AL_N] DDRBSS, al_n[2] DDRBSS;
-static uint32_t rx_clk DDRBSS, rx_cal0 DDRBSS, rx_caln DDRBSS;
+static uint32_t rx_clk DDRBSS, rx_cal0 DDRBSS, rx_caln DDRBSS, rx_cala DDRBSS;
 static float al_blk DDRBSS;                 /* TSC ticks per block, measured: the DSP's clock has its own crystal. 0 = not yet */
 #define AL_BLK  (al_blk > 0 ? al_blk : 24.0f * TSC_PER_SAMPLE)
 #define AL_TOL  55680                       /* 0.2 ms */
-/* our call comes late, never early: follow the earliest ones */
+/* Our call comes late, never early: follow the earliest ones. Two things must not be mixed up (T9: one call went out 0.29 ms late):
+   a call that is only late: the clock runs on by the measured block length and gives way by a few ppm, all that a crystal can be off;
+   calls that were lost (the block before took too long): the clock is whole blocks behind from then on, 16 calls in a row (8 ms) are
+   late by about that much or more, and it goes on by whole blocks. The bursts timed in those 8 ms are put right too.
+   Any other lasting offset (the blocks begin anew elsewhere) is taken over after 2 s.
+   The block length is measured from one call in time to another, 2 s or more apart */
+#define CLK_RUN 16
+static float rx_fr DDRBSS;
+static uint32_t rx_cms DDRBSS, rx_far0[2] DDRBSS, rx_winn DDRBSS, rx_lost DDRBSS;
+static int32_t rx_far DDRBSS, rx_farm DDRBSS, rx_winm DDRBSS;
+/* a run of calls late by more than 3/4 block: after CLK_RUN of them the number of blocks lost, else 0. d in units of which blk make a block */
+COLD static int clk_lost(int32_t d, float blk, int32_t *run, int32_t *least)
+{
+    int k;
+    if ((float)d < 0.75f * blk) { *run = 0; return 0; }
+    if (!*run || d < *least) *least = d;
+    if (++*run < CLK_RUN) return 0;
+    *run = 0; k = (int)((float)*least / blk + 0.25f);       /* late on top of it, but not by 3/4 block every time */
+    return k < 1 ? 1 : k;
+}
 COLD static uint32_t rx_clock(uint32_t t)
 {
-    int32_t d;
-    rx_clk += 139205u; d = (int32_t)(t - rx_clk);
-    if (d < -139200 || d > 20 * 278400) { rx_clk = t; rx_caln = 0; }
-    else rx_clk = d < 0 ? t : rx_clk + ((uint32_t)d >> 7);
-    if (rx_caln == 400u) rx_cal0 = rx_clk;   /* has settled on the earliest calls */
-    else if (rx_caln == 4496u) {             /* 2 s without a gap */
-        float v = (float)(rx_clk - rx_cal0) * (1.0f / 4096.0f);
-        if (v > 139177.0f && v < 139232.0f) al_blk = al_blk > 0 ? al_blk + 0.25f * (v - al_blk) : v;     /* +- 200 ppm */
-        rx_cal0 = rx_clk; rx_caln = 400u;
-    }
+    int32_t d; int k, b;
+    rx_fr += al_blk > 0 ? al_blk : 139205.0f; k = (int)rx_fr; rx_fr -= (float)k;
+    rx_clk += (uint32_t)k; d = (int32_t)(t - rx_clk);
+    k = clk_ms - rx_cms > 50u; rx_cms = clk_ms;     /* the receiver stood still, TSCL may have come round meanwhile */
+    if (k || d < -139200 || d > 20 * 278400) { rx_far = 0; rx_winn = 0; rx_clk = t; rx_fr = 0; rx_caln = rx_cala = 0; return t; }
     rx_caln++;
-    return rx_clk;
+    if (!rx_far) { rx_far0[0] = al_n[0]; rx_far0[1] = al_n[1]; }
+    k = clk_lost(d, AL_BLK, &rx_far, &rx_farm);
+    if (k) {
+        uint32_t j = (uint32_t)((float)k * AL_BLK + 0.5f), i;
+        for (b = 0; b < 2; b++) for (i = rx_far0[b]; i != al_n[b]; i++) al_ts2[b][i % AL_N] += j;
+        rx_clk += j; d = (int32_t)(t - rx_clk); rx_caln += (uint32_t)k; rx_lost += (uint32_t)k; rx_winn = 0;
+    }
+    if (!rx_winn || d < rx_winm) rx_winm = d;
+    if (++rx_winn >= 4096u) {
+        rx_winn = 0;
+        if (rx_winm > 5568) { rx_clk += (uint32_t)rx_winm; rx_caln = rx_cala = 0; return rx_clk; }      /* 20 us */
+    }
+    if (d > 0) {
+        k = d >> 7; d = al_blk > 0 ? 1 : 14;
+        rx_clk += (uint32_t)(k < d ? k : d);
+        return rx_clk;
+    }
+    rx_clk = t; rx_fr = 0;
+    if (rx_caln < 400u) return t;            /* not yet settled on the earliest calls */
+    if (rx_cala && rx_caln - rx_cala < 4096u) return t;
+    if (rx_cala && rx_caln - rx_cala < 16384u) {
+        float v = (float)(t - rx_cal0) / (float)(rx_caln - rx_cala);
+        if (v > 139177.0f && v < 139232.0f) al_blk = al_blk > 0 ? al_blk + 0.25f * (v - al_blk) : v;     /* +- 200 ppm */
+    }
+    rx_cal0 = t; rx_cala = rx_caln;
+    return t;
 }
 static int32_t al_wrap(uint32_t d)           /* a difference of two times, to -30 .. 30 ms on the 60 ms grid; d up to +- 7 s */
 {
@@ -4723,7 +4762,7 @@ COLD static void dv_eot_now(volatile uint8_t *rel)
    sets bit 2 when it wants the transmission ended. sk_max: the DSP's own limit, blocks of 0.5 ms. It needs neither the ARM's
    timer nor its UART: past it, or asked to, the key-up ends the way a refused one does (WOP_DROP until it is off) */
 static int sk_tx, sk_mark, sk_mod, sk_al, sk_sub, sk_pre;
-static uint32_t sk_max;
+static uint32_t sk_max, sk_live;         /* sk_live: the block in which the ARM's clock was first seen running */
 static float sk_hpc;                     /* high-pass compensation of this key-up, every mode: SKC[6] = 0x48500000 + ms, + 1 = off, else as built */
 /* the carrier's frequency jumps by some 300 Hz at every switch-on and the PLL needs 3 ms to pull it back (measured). A fixed curve
    against it, loaded over USB (tools/slotkey.py curve): 56 points in Hz, 0.25 ms apart or as given, from the ARM's switch-on time + shift.
@@ -4746,6 +4785,9 @@ static const int16_t sk_hz0[SKC_N] = {
 static int sk_over, sk_bst;              /* the ARM left the power DAC above its value (SKC[3], variant R) for 5 ms: end it */
 static int sk_clk, sk_clk_ok, sk_curve, sk_shift, sk_dmax;      /* sk_clk: the timer at this block's first sample */
 static uint32_t sk_ncor;
+static float sk_fr;
+static int32_t sk_far, sk_farm;           /* clk_lost */
+static int sk_quiet, sk_lost, sk_slip;     /* blocks since a call was late by half a block; blocks lost in this key-up, and of them after sk_align */
 static int16_t sk_hz[SKC_N];
 static float sk_per;                     /* points per tick */
 #ifndef HOST
@@ -4831,7 +4873,9 @@ COLD static int sk_align(void)
     al_st[4] = (uint32_t)us;
     /* this block's start (sk_clk is the last block's), and when the first symbol would be on its way without any wait */
     d = sk_clk + 46400; if (d >= SK_ROUND) d -= SK_ROUND;
-    first = read_tsc() - (uint32_t)(3 * sk_diff((int)SK_TIM(), d)) + (uint32_t)((float)SK_LEAD * (AL_BLK / 24.0f));
+    i = 4;
+    do { lo = (int)SK_TIM(); first = read_tsc(); hi = (int)SK_TIM(); } while (--i && sk_diff(hi, lo) > 200);     /* the two read together, no interrupt in between */
+    first = first - (uint32_t)(3 * sk_diff(lo, d)) + (uint32_t)((float)SK_LEAD * (AL_BLK / 24.0f));
     /* ref is the middle of the last of the 24 sync symbols, and 54 of the burst's 132 symbols are before the sync: 77.5 from our start */
     if (tx_slot == 1) ref += (uint32_t)(p60 / 2);
     ref -= (uint32_t)(77.5f / 2.4f * AL_BLK) + (uint32_t)(us * 278 + us * 2 / 5);
@@ -4858,15 +4902,24 @@ COLD static void sk_out(int16_t *out)
         sk_per = 5.0f / (464.0f * (float)i);
         for (i = 0; i < SKC_N; i++) { int v = own ? sk_hz0[i] : p[i]; sk_hz[i] = (int16_t)(v > 1500 ? 1500 : v < -1500 ? -1500 : v); }
         sk_over = sk_bst = 0;
-        sk_clk = t; sk_clk_ok = 1; sk_dmax = 0; sk_ncor = 0;
+        sk_clk = t; sk_fr = 0; sk_far = 0; sk_quiet = sk_lost = sk_slip = 0; sk_clk_ok = 1; sk_dmax = 0; sk_ncor = 0;
 #ifndef HOST
         ((volatile uint32_t *)SKC_ADDR)[50] = 0xFFFFFFFFu;
 #endif
-    } else {                                /* our call comes late, never early: follow the earliest ones */
-        sk_clk += 46400; if (sk_clk >= SK_ROUND) sk_clk -= SK_ROUND;
+    } else {                                /* as rx_clock: the same crystal, a third of the speed */
+        int k;
+        sk_fr += AL_BLK * (1.0f / 3.0f); k = (int)sk_fr; sk_fr -= (float)k;
+        sk_clk += k; if (sk_clk >= SK_ROUND) sk_clk -= SK_ROUND;
         d = sk_diff(t, sk_clk);
-        if (d < 0 || d > 20 * 92800) sk_clk = t;
-        else { if (d > sk_dmax) sk_dmax = d; sk_clk += d >> 6; if (sk_clk >= SK_ROUND) sk_clk -= SK_ROUND; }
+        k = clk_lost(d, AL_BLK * (1.0f / 3.0f), &sk_far, &sk_farm);
+        if (k) {
+            sk_lost += k; if (sk_al && dtx.phase != DMR_TX_IDLE) sk_slip += k;
+            sk_clk += (int)((float)k * AL_BLK * (1.0f / 3.0f) + 0.5f); if (sk_clk >= SK_ROUND) sk_clk -= SK_ROUND;
+            d = sk_diff(t, sk_clk);
+        }
+        sk_quiet = d > 23200 ? 0 : sk_quiet + 1;
+        if (d < 0 || d > 20 * 92800) { sk_clk = t; sk_fr = 0; }
+        else { if (d > sk_dmax) sk_dmax = d; k = al_blk > 0 ? 1 : 3; sk_clk += (d >> 6) < k ? d >> 6 : k; if (sk_clk >= SK_ROUND) sk_clk -= SK_ROUND; }
     }
     if (!SKC[3]) sk_bst = 0; else if (++sk_bst >= 10) sk_over = 1;
     if (sk_curve && SKC[1] < (uint32_t)SK_ROUND) { run = 1; rel = sk_diff(sk_clk, (int)SKC[1]) + TX_HANDOVER * 5800 / 3 - sk_shift; }
@@ -4891,7 +4944,7 @@ COLD static void sk_out(int16_t *out)
 #ifdef HOST
     sim_skc[50] = (uint32_t)d; sim_skc[51] = (uint32_t)dtx.n_bursts;
 #else
-    ((volatile uint32_t *)SKC_ADDR)[48] = sk_ncor; ((volatile uint32_t *)SKC_ADDR)[49] = (uint32_t)sk_dmax;
+    ((volatile uint32_t *)SKC_ADDR)[48] = (sk_ncor & 0xFFFFFu) | (uint32_t)(sk_lost > 63 ? 63 : sk_lost) << 20 | (uint32_t)(sk_slip > 63 ? 63 : sk_slip) << 26; ((volatile uint32_t *)SKC_ADDR)[49] = (uint32_t)sk_dmax;
     ((volatile uint32_t *)SKC_ADDR)[50] = (uint32_t)d; ((volatile uint32_t *)SKC_ADDR)[51] = (uint32_t)dtx.n_bursts;
     *(volatile uint32_t *)0x01844040u = SKC_ADDR + 192u; *(volatile uint32_t *)0x01844044u = 16;      /* write back */
 #endif
@@ -5004,7 +5057,7 @@ COLD static void tx_common(int16_t *out, int dv)
             sk_mark = dv && txcfg_read() && (txcfg.deny & 2u);
             sk_tx = tx_on && sk_mark && tx_kind == 1;      /* marked, but not DMR any more or no ID: refused below, silent */
             sk_mod = sk_tx && (txcfg.deny & 8u); sk_al = sk_mod && (txcfg.deny & 16u); sk_sub = 0; sk_ms0 = clk_ms;
-            sk_max = (txcfg.deny >> 8) * 2u; sk_clk_ok = 0;
+            sk_max = (txcfg.deny >> 8) * 2u; sk_clk_ok = 0; sk_live = 0;
             if (sk_tx) walk_st = W_OFF;
             else
 #endif
@@ -5106,6 +5159,13 @@ COLD static void tx_common(int16_t *out, int dv)
 #ifdef SLOTKEY
     if (sk_tx && walk_st != W_DENY && (tx_blocks > sk_max || (sk_clk_ok && sk_over) || (!(tx_blocks & 7u) && sk_stop()))) { walk_st = W_DENY; walk_req = 0; }
     if (sk_mark && !tx_on) for (i = 0; i < 24; i++) out[i] = 0;
+    if (sk_mod && tx_on && SKC[7] && sk_max > 1200u) {       /* a call ends with its terminators before the ARM's time is up (sk_mark: 0.6 s less than
+           our own limit, from the start of its clock), at the end of a superframe if there is one in time */
+        uint32_t end = sk_max - 1200u;
+        if (!sk_live) sk_live = tx_blocks ? tx_blocks : 1u;
+        end += sk_live; end -= 120u * (uint32_t)(dtx.n_term + 2);
+        if (dtx.phase == DMR_TX_VOICE && (tx_blocks >= end || (tx_blocks + 720u >= end && dtx.n_vframes && !dtx.vburst))) dmr_tx_stop(&dtx);
+    }
 #endif
     if (!tx_on) { dump_capture(out); return; }
     mod_ours = dv;                                            /* goes out one block later: TX_HANDOVER */
@@ -5140,7 +5200,7 @@ COLD static void tx_common(int16_t *out, int dv)
 #ifdef SLOTKEY
             if (sk_al) {                      /* the ARM's clock first, so that the call's first burst is on the air too */
                 int w = -1;
-                if (!SKC[7] && tx_blocks < 2000u) { for (i = 0; i < 24; i++) out[i] = 0; sk_out(out); dump_capture(out); return; }
+                if ((!SKC[7] || sk_quiet < 2 * CLK_RUN) && tx_blocks < 2000u) { for (i = 0; i < 24; i++) out[i] = 0; sk_out(out); dump_capture(out); return; }
                 if (!SKC[7]) { for (i = 0; i < 6; i++) al_st[i] = 0; al_end(6); } else w = sk_align();
                 if (w < 0) { tx_on = 0; walk_st = W_DENY; walk_req = 0; for (i = 0; i < 24; i++) out[i] = 0; dump_capture(out); return; }
                 sk_pre = w / 10; sk_sub = (10 - w % 10) % 10;

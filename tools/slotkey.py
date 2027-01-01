@@ -79,7 +79,7 @@ PWR = ['H', 'M', 'L', 'EL']
 def decode(raw):
     d = dict(zip(NAMES, struct.unpack(FMT, raw)))
     if d['magic'] != 0x31594B53:
-        sys.exit('this is not the slot rhythm test firmware (991 Version must show V2.15-T10)')
+        sys.exit('this is not the slot rhythm test firmware (991 Version must show V2.15-T11)')
     return d
 
 
@@ -105,11 +105,15 @@ def curve(text, shift, space=250):
 def show_curve(raw):
     magic, _, shift, _, space = struct.unpack_from('<IIiII', raw)
     n, late = struct.unpack_from('<II', raw, 0xC0)
+    lost, slip = n >> 20 & 63, n >> 26
+    n &= 0xFFFFF
+    if lost:
+        print(f"DSP: {lost} blocks of 0.5 ms lost in the last key-up" + (f", {slip} of them after the call was put in time: it went out {slip / 2:.1f} ms late from there on" if slip else ', all before the call was put in time: no harm'))
     if magic != CURVE_MAGIC:
-        print('curve: off' if magic == CURVE_OFF else f'curve: the built-in one; last time {n} samples corrected, DSP block at most {late / 92.8:.0f} us late')
+        print('curve: off' if magic == CURVE_OFF else f'curve: the built-in one; last time {n} samples corrected, DSP called at most {late / 92.8:.0f} us late')
         return
     print(f"curve: shift {shift} us, every {space} us, {','.join(str(x) for x in struct.unpack_from(f'<{CURVE_N}h', raw, 0x40))} Hz; "
-          f"last time {n} samples corrected, DSP block at most {late / 92.8:.0f} us late")
+          f"last time {n} samples corrected, DSP called at most {late / 92.8:.0f} us late")
 
 
 BAND, DRV, SOFT, DAC, TRACK, AUTO, MAXST = 1, 2, 4, 8, 16, 32, 16

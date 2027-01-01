@@ -70,7 +70,7 @@ static void curve_run(int shift_us, int jitter, uint32_t start)
     mean_err = err / m;
 }
 /* SKO_MOD: the call on the air, the start of every burst announced. The announced time must hit the symbols: matched filter, levels, sync */
-static int16_t rec[8000 * 24]; static double sym_err; static int n_b, n_sync, n_late, n_out_slot, n_none;
+static int16_t rec[8000 * 24]; static double sym_err, at_last; static int n_b, n_sync, n_late, n_out_slot, n_none;
 static void mod_run(uint32_t deny, int rel_at, uint32_t tim0)
 {
     int n, i, k, nb = 0; static double at[200]; double last = -1;
@@ -89,7 +89,7 @@ static void mod_run(uint32_t deny, int rel_at, uint32_t tim0)
             else if (a - last > 1 || a - last < -1) n_late++;
         }
     }
-    sym_err = 0; n_b = nb; n_sync = 0; n_out_slot = 0;
+    at_last = nb ? at[nb - 1] : 0; sym_err = 0; n_b = nb; n_sync = 0; n_out_slot = 0;
     n_none = sim_skc[50] == 0xFFFFFFFFu;
     for (k = 0; k < nb; k++) {
         double lv[132], a3 = 0; int m = 0; uint64_t sy = 0;
@@ -115,7 +115,7 @@ static double al_u(void)                                        /* the announced
     if (d < 0) d += SK_ROUND;
     return (double)abs_t + 3 * d;
 }
-static double al_ppm; static int al_mute = 0;       /* DSP clock against the samples, as if 33 ppm were 0; bursts without a readable TACT at the end */
+static double al_ppm; static int al_mute = 0, al_load = 0, al_lose = 0, al_rxl = 0;       /* DSP clock against the samples, as if 33 ppm were 0; bursts without a readable TACT at the end */
 static void al_run(int slot, double ts2, int nb, int age, double wobble_us, int us, int live_at)
 {
     int n, i, j; double T = 24 * 5800.19 * (1 + al_ppm * 1e-6), P = 120 * T, start = (double)abs_t + 1e6, t_call; const double US = 278.4;
@@ -124,7 +124,8 @@ static void al_run(int slot, double ts2, int nb, int age, double wobble_us, int 
     ch_hz[0] = ch_hz[1] = 433550000u; dl_ok[0] = dl_ok[1] = 0; al_n[0] = al_n[1] = 0;
     sim_skc[5] = us ? 0x414C0000u | (uint32_t)(us & 0xFFFF) : 0; if (!us) us = AL_DELAY_US; sim_skc[7] = 0; sim_skc[50] = SKC_MAGIC; sim_skc[57] = 0;
     for (n = 0; n < 6000; n++) {                                /* receive, 3 s: a TS2 burst at ts2 + k x 60 ms, TS1 between them */
-        uint32_t c; t_call = start + n * T + (rand() % 100) * US;
+        uint32_t c; t_call = start + n * T + (rand() % 100) * US + (al_load && n >= 6000 - al_load ? 294 * US : 0);      /* a voice is being decoded: every call late */
+        if (al_rxl && n >= 5400 && n % 97 < 1 + n % 2) continue;             /* calls lost while a voice is heard */
         abs_t = (uint64_t)t_call; sim_tsc = (uint32_t)abs_t; now_ms(); c = rx_clock(sim_tsc);
         for (j = 0; j < 2; j++) {
             double k0 = start + ts2 + j * P / 2, a = start + n * T, k = (a - k0) / P; int q = (int)k; double at = k0 + q * P;
@@ -138,9 +139,10 @@ static void al_run(int slot, double ts2, int nb, int age, double wobble_us, int 
     start += 6000 * T;
     start += age * 1000. * US; al_err = al_max = 0; al_sent = 0; al_deny = -1;
     for (n = 0; n < 3000; n++) {
-        int16_t o[24]; for (i = 0; i < 24; i++) o[i] = (int16_t)(i & 8 ? 3000 : -3000);
-        abs_t = (uint64_t)(start + n * T + (rand() % 40) * US); sim_tsc = (uint32_t)abs_t; sim_tim = (uint32_t)((abs_t / 3) % SK_ROUND);
-        if (n == live_at) sim_skc[7] = 1;
+        int16_t o[24]; if (al_lose && n && n < 40 && (n * 7 + al_lose) % 20 < 3) continue;        /* lost, the receiver still has the time */
+        for (i = 0; i < 24; i++) o[i] = (int16_t)(i & 8 ? 3000 : -3000);
+        abs_t = (uint64_t)(start + n * T + (rand() % 40) * US + (al_load && n > 100 && n < 700 ? 230 * US : 0)); sim_tsc = (uint32_t)abs_t; sim_tim = (uint32_t)((abs_t / 3) % SK_ROUND);
+        if (n >= live_at) sim_skc[7] = 1;
         tx_common(o, 1); walk_tick();
         if (walk_st == W_DENY && al_deny < 0) al_deny = n;
         if (sim_skc[50] < SK_ROUND) {
@@ -242,6 +244,15 @@ int main(void)
       al_mute = 0; printf("  %.1f us\n", m); ck("2.2 s of syncs without a readable TACT, one in nine beside the grid: in time, 50 calls", !w1 && m < 40, 1);
       for (al_ppm = -60; al_ppm < 61; al_ppm += 120) { al_blk = 0; al_run(1, 3e6, 8, 300, 0, 0, 300); al_run(2, 3e6, 8, 1500, 0, 0, 900); printf("  %.1f us\n", al_max); ck("DSP clock 60 ppm off: measured, in time", al_sent && al_max < 40, 1); }
       al_ppm = 0; al_blk = 0;
+      al_run(2, 3e6, 8, 150, 0, 0, 300); m = 0; w1 = 0; al_load = 2400;
+      for (k = 0; k < 50; k++) { al_run(1 + k % 2, (rand() % 16000) * 1000., 8, 150, 0, 0, 300 + rand() % 300); if (!al_sent) w1++; if (al_max > m) m = al_max; }
+      al_load = 0; printf("  %.1f us\n", m); ck("every call 0.29 ms late for 1.2 s before PTT and 0.23 ms for 0.3 s after it: in time, 50 calls", !w1 && m < 50, 1);
+      m = 0; w1 = 0; al_rxl = 1;
+      for (k = 0; k < 50; k++) { al_run(1 + k % 2, (rand() % 16000) * 1000., 8, 40, 0, 0, 20); if (!al_sent) w1++; if (al_max > m) m = al_max; }
+      al_rxl = 0; printf("  %.1f us\n", m); ck("calls lost while receiving: in time, 50 calls", !w1 && m < 50, 1);
+      m = 0; w1 = 0;
+      for (k = 0; k < 50; k++) { al_lose = 1 + k; al_run(1 + k % 2, (rand() % 16000) * 1000., 8, 40, 0, 0, 5 + rand() % 40); if (!al_sent) w1++; if (al_max > m) m = al_max; }
+      al_lose = 0; printf("  %.1f us\n", m); ck("calls lost in the first 20 ms after PTT (T9: 0.29 ms late): in time, 50 calls", !w1 && m < 50, 1);
       al_run(2, 3e6, 8, 2200, 0, 0, 300); ck("last heard 2.2 s before: refused", al_sent == 0 && al_deny >= 0, 1); ck("  reason", sim_skc[57] & 255, 3);
       al_run(2, 3e6, 1, 150, 0, 0, 300); ck("one or two bursts: refused", al_sent == 0 && al_deny >= 0, 1); ck("  reason", sim_skc[57] & 255, 4);
       al_run(2, 3e6, 8, 150, 300, 0, 300); ck("bursts 0.6 ms apart: refused", al_sent == 0 && al_deny >= 0, 1); ck("  reason", sim_skc[57] & 255, 5);
@@ -249,6 +260,10 @@ int main(void)
       al_run(1, 3e6, 8, 150, 0, 0, 300); ck("  and the next one goes out", al_sent > 0 && al_deny < 0, 1);
       ck("the ARM is never told of a burst further off than 71 ms", sk_next() < 0 || sk_next() < 3408, 1);
     }
+    sim_skc[7] = 1; mod_run(2u | 8u | 2600u << 8, -1, 12345); sim_skc[7] = 0;
+    printf("  limit of 2 s: %u bursts, %u voice frames, last control byte 0x%02X, last burst announced for %.0f ms\n", dtx.n_bursts, dtx.n_vframes, dtx.ctl, n_b ? at_last / 48 : 0.);
+    ck("the call ends by itself before the time limit: terminators", dtx.ctl == 0x42 && dtx.phase == DMR_TX_DONE, 1);
+    ck("  after a whole superframe", dtx.n_vframes % 18, 0); ck("  the last one inside the limit", at_last / 48 < 2000 && at_last / 48 > 1400, 1);
     keyup(dmr | 1u << 31, 0); ck("ordinary DMR after all that", peak > 1000 && !sk_al, 1);
     printf("%s\n", bad ? "WRONG" : "all ok");
     return bad != 0;
