@@ -235,7 +235,7 @@ def test_settings_menu():
     e = cp.set_menu(img, '100a', ['144', '148']); assert e[0x750:0x758] == struct.pack('<II', 144_000_000, 149_000_000)
     try: cp.set_menu(img, '100a', [130, 148]); raise AssertionError('vfo')
     except ValueError: pass
-    # 0xD74 words as src/arm/menu.c packs them
+    # our words as src/arm/menu.c packs them
     e = cp.set_menu(cp.set_menu(img, '995', '1234567'), '992', 7)
     assert cp.pair(e, 0x10E4) == 1234567 | (7 ^ 1) << 24 and cp.menu_value(e, by['995']) == '1234567' and cp.menu_value(e, by['992']) == 7
     assert cp.menu_value(cp.set_menu(e, '995', ''), by['992']) == 7

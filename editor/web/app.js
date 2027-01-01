@@ -1,9 +1,9 @@
-// The 0xD74 codeplug editor's page: the former Python editor's page script, with its server replaced by editor.js.
+// The Kenwouldn't codeplug editor's page: the former Python editor's page script, with its server replaced by editor.js.
 import { State } from './editor.js';
 import { NXDN_URL, USERS_URL, copyToCard, fetchTgs, idsDb } from './databases.js';
 
 const NOSERIAL = 'This browser cannot reach the radio over USB. Use Chrome or Edge on a desktop computer, with this page opened ' +
-  'over https, from localhost, or as the file 0xd74-editor.html. You can still open, edit and save codeplug files here.';
+  'over https, from localhost, or as the file kenwouldnt-editor.html. You can still open, edit and save codeplug files here.';
 function download(name, data, type) {
   const url = URL.createObjectURL(new Blob([data], { type }));
   const a = document.createElement('a');
@@ -15,7 +15,7 @@ function download(name, data, type) {
 const KEEP = 10;
 function db() {
   return new Promise((ok, no) => {
-    const r = indexedDB.open('0xd74-editor', 1);
+    const r = indexedDB.open('0xd74-editor', 1);          // the old name on purpose: the backups kept by earlier versions are in it
     r.onupgradeneeded = () => r.result.createObjectStore('backups', { keyPath: 'name' });
     r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
   });
@@ -79,14 +79,14 @@ function rows() {
 function options(sel, first, items) { const v = sel.value; sel.replaceChildren(new Option(first, ''), ...items.map(([t, x]) => new Option(t, x))); sel.value = items.some(i => i[1] === v) ? v : ''; }
 const PRIVATE = ['500', '993', '994'];
 const TRIM = Array.from({ length: 41 }, (_, n) => { const v = n - 20; return (v > 0 ? '+' : '') + v; });
-const OD74 = { '650': [[0, 'Off'], [1, 'Low'], [2, 'Normal'], [3, 'High']], '651': [[0, 'TG Filter'], [1, 'TS Filter'], [2, 'TG+TS Filter'], [3, 'Monitor']], '652': [[0, 'Off'], [1, 'On']], '653': [[0, 'DN'], [1, 'VW']], '654': [[0, 'Off'], [2, 'Manual'], [1, 'On']], '660': [[0, '512'], [1, '1200'], [2, '2400']], '661': [[0, 'Off'], [1, 'On']],
+const OWN_MENU = { '650': [[0, 'Off'], [1, 'Low'], [2, 'Normal'], [3, 'High']], '651': [[0, 'TG Filter'], [1, 'TS Filter'], [2, 'TG+TS Filter'], [3, 'Monitor']], '652': [[0, 'Off'], [1, 'On']], '653': [[0, 'DN'], [1, 'VW']], '654': [[0, 'Off'], [2, 'Manual'], [1, 'On']], '660': [[0, '512'], [1, '1200'], [2, '2400']], '661': [[0, 'Off'], [1, 'On']],
   '662': [[0, 'Off'], [1, 'On'], [2, 'Named'], [3, 'Monitor']], '663': [[0, 'Off'], [1, 'On']],
   ...Object.fromEntries(Array.from({ length: 10 }, (_, k) => [String(670 + k), Array.from({ length: 96 }, (_, i) => [i, i ? String(i) : 'Off'])])), '992': Array.from({ length: 16 }, (_, i) => [i, String(i)]), '996': TRIM.map((t, i) => [i, t]),
   '997': ['Off', 'Terminal', 'Hotspot'].map((t, i) => [i, t]) };
 function control(d, v, set) {
   const sel = opts => { const x = el('select'); opts.forEach(([k, t]) => x.add(new Option(t, k))); x.value = v; if (x.value !== String(v)) { x.add(new Option(`(stored ${v})`, v)); x.value = v; } x.onchange = () => set(Number(x.value)); return x; };
   if (d.type === 'choice') return sel(d.options);
-  if (d.type === 'od74' && OD74[d.id]) return sel(OD74[d.id]);
+  if (d.type === 'own' && OWN_MENU[d.id]) return sel(OWN_MENU[d.id]);
   if (d.type === 'number' && Object.keys(d.display || {}).length) { const o = []; for (let n = d.min; n <= d.max; n += d.step) o.push([n, d.display[n] ?? String(n)]); return sel(o); }
   if (d.type === 'number') { const x = el('input', null, 'cell'); x.type = 'number'; x.min = d.min; x.max = d.max; x.step = d.step; x.value = v; x.style.width = '8em'; x.onchange = () => set(x.value); return x; }
   if (d.type === 'flags') { const box = el('span'); d.options.forEach(([b, t]) => { const l = el('label'), c = el('input'); c.type = 'checkbox'; c.checked = v.includes(b); l.style.marginRight = '14px';
@@ -352,7 +352,7 @@ $('ndlg').ondrop = async e => {                                               //
   });
 };
 $('nsave').onclick = () => { for (const [name, b] of Object.entries(NAMES)) download(name, b, 'application/octet-stream');
-  $('ncops').textContent = 'Saved. Put them into KENWOOD/TH-D74/0XD74 on the card.'; };
+  $('ncops').textContent = 'Saved. Put them into KENWOOD/TH-D74/KENWOULDNT on the card.'; };
 $('ncopy').hidden = !window.showDirectoryPicker;
 $('nmac').hidden = !/Mac/.test(navigator.platform) || !window.showDirectoryPicker;
 const copyNames = pickCard => namesDo('ncops', 'Choose the card …', async () => {

@@ -183,7 +183,7 @@ export function carry(base, mine, cur, { whole = false, check = false } = {}) {
     if (b === w || c === w) continue;
     let next = null;
     try { next = cp.set_menu(img, m.id, JSON.parse(w)); } catch { /* a value the radio's own menu does not have */ }
-    if (!next && !check && m.type !== 'od74') {                   // the radio's own data, however odd
+    if (!next && !check && m.type !== 'own') {                   // the radio's own data, however odd
       next = Uint8Array.from(img);
       for (const [p, q] of cp.menu_ranges(m)) put(next, mine, p, q - p);
     }

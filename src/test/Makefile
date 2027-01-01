@@ -102,6 +102,9 @@ names_check: names_sd_test
 	cd names_db && python3 ../../../tools/dmrdb.py --csv u.csv && python3 ../../../tools/dmrdb.py --nxdn --csv n.csv && python3 ../../../tools/dmrdb.py --tg --json t.json
 	./names_sd_test names_db
 	rm -rf names_db
+# the packed power-on logo: tools/boot_logo.py against src/arm/logo.c
+logo_check:
+	CC=$(CC) python3 logo_check.py
 # DAPNET rubric names on the SD card (src/arm/sdlook.c): ./rubric_sd_test
 rubric_sd_test: rubric_sd_test.c ../arm/sdlook.c
 	$(CC) $(CFLAGS) -o $@ rubric_sd_test.c

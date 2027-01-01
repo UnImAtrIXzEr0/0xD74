@@ -254,8 +254,8 @@ test('a write that fails at any block: read again, write again, or restore the b
     const cut = Uint8Array.from(b.mem); seen.push(cut);
     assert.throws(() => b.st.post('/api/restore', b.kept[0]), /broke off/);            // what was read is no longer what is there
     j = await b.go('/api/read', { keep: true }); assert.ok(!j.error && !j.warn && eq(b.st.img, want), what + j.note);
-    if (!eq(cut, want)) { j = await b.go('/api/write'); assert.equal(j.error, '', what); assert.equal(b.names[1].endsWith('-unfinished.od74'), !alike(cut, img), what); }
-    assert.ok(eq(b.mem, want) && /-\d{6}\.od74$/.test(b.names[0]) && !b.st.unfinished, what);
+    if (!eq(cut, want)) { j = await b.go('/api/write'); assert.equal(j.error, '', what); assert.equal(b.names[1].endsWith('-unfinished.kw74'), !alike(cut, img), what); }
+    assert.ok(eq(b.mem, want) && /-\d{6}\.kw74$/.test(b.names[0]) && !b.st.unfinished, what);
     b.mem = cut; load(b); assert.ok(eq(b.st.img, cut));                    // or back to the start
     b.st.post('/api/restore', b.kept[0]); assert.ok(alike(b.st.img, img), what);
     if (!alike(cut, img)) { assert.ok(b.st.changes().length); j = await b.go('/api/write'); assert.equal(j.error, '', what); }

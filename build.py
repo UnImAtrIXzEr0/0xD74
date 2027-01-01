@@ -21,7 +21,8 @@ from pathlib import Path
 import install                                          # finds and checks Kenwood's updater
 
 HERE = Path(__file__).resolve().parent
-IMAGE = "0xd74-build:1"
+IMAGE = "kenwouldnt-build:1"
+OLD_IMAGE = "0xd74-build:1"                              # the same compilers, as 0xD74 named them
 SEGMENTS = {"FIRMWARE": "00_FIRMWARE_00200000.bin", "DATA_00E0": "02_DATA_00E0_00e00000.bin"}
 NOTICE = """Kenwouldn't contains voice codecs (AMBE+2) that may be covered by patents in your country. This project grants no
 patent licence. If you need one, get it from the patent holder before you build, use or pass on this firmware.
@@ -44,6 +45,8 @@ def need_docker():
 def need_image(accepted):
     if docker("image", "inspect", IMAGE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
         return
+    if docker("tag", OLD_IMAGE, IMAGE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+        return                                          # fetched before the project was renamed
     print("The compilers are fetched once (about 200 MB):\n"
           "  - Arm GNU Toolchain, from developer.arm.com\n"
           "  - TI C6000 Code Generation Tools 8.5.0.LTS, from ti.com, under TI's own licence:\n"
@@ -71,23 +74,24 @@ def main():
         (HERE / "re" / "v111" / f).write_bytes(stock[n])
     need_image(a.accept_ti_licence)
     (HERE / "build").mkdir(exist_ok=True)
-    (HERE / "build" / "0xd74.patch").unlink(missing_ok=True)      # install.py must never find the one of an older build
+    install.PATCH.unlink(missing_ok=True)               # install.py must never find the one of an older build
     user = ["--user", f"{os.getuid()}:{os.getgid()}"] if hasattr(os, "getuid") else []
     print("Building. This takes a few minutes, much longer on a Mac with an Apple chip ...", flush=True)
     log = HERE / "build" / "build.log"
     with open(log, "wb") as f:
         r = docker("run", "--rm", "--platform", "linux/amd64", *user, "-v", f"{HERE}:/w", IMAGE, "sh", "-c",
                    "python3 src/vocoder/fetch_xombe.py && make dsp arm patch DSP_HOST=local PY=python3 PYV=python3 "
-                   "PATCH=build/0xd74.patch", stdout=f, stderr=subprocess.STDOUT)
+                   "PATCH=build/kenwouldnt.patch", stdout=f, stderr=subprocess.STDOUT)
     if r.returncode:
         print("\n".join(log.read_text(errors="replace").splitlines()[-15:]))
         raise install.Stop(f"The build failed. The full log: {log}")
     same = True
     for line in (HERE / "firmware" / "images.sha256").read_text().splitlines():
         want, name = line.split()
+        name = name.replace("0xd74", "kenwouldnt")      # the list holds 0xD74 V2.15's own names
         same = same and hashlib.sha256((HERE / "build" / name).read_bytes()).hexdigest() == want
-    print("\nDone. " + ("Both images are identical to the ones tested on the radio." if same else
-                        "The images differ from the released ones: normal if you changed something, otherwise please report it."))
+    print("\nDone. " + ("Both images are identical to 0xD74 V2.15." if same else
+                        "The images differ from 0xD74 V2.15, as they should: Kenwouldn't changes it."))
     print("Next: python3 install.py")
 
 

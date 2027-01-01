@@ -101,7 +101,7 @@ int main(void) { char l[64]; urmode_t m;
     const n = Array.from({ length: r.int(0, 16) }, () => r.choice([...'CTSct 0123-A', 'RAN', 'ran'])).join('').slice(0, 16).trimEnd();
     cases.push([u, n]);
   }
-  const t = mkdtempSync(join(tmpdir(), 'od74-'));
+  const t = mkdtempSync(join(tmpdir(), 'kw74-'));
   let out;
   try {
     writeFileSync(join(t, 'r.c'), c);
@@ -510,7 +510,7 @@ test('read and write through the page', async () => {
   f.serial.getPorts = async () => [f.port]; st.openLink = async () => link;
   st.post('/api/write', '{}');
   await st.running;
-  assert.equal(downloads.length, 1); assert.ok(/^before-write-\d{4}-\d\d-\d\d-\d{6}\.od74$/.test(downloads[0][0]) && eq(downloads[0][1], mem));
+  assert.equal(downloads.length, 1); assert.ok(/^before-write-\d{4}-\d\d-\d\d-\d{6}\.kw74$/.test(downloads[0][0]) && eq(downloads[0][1], mem));
   assert.ok(st.job.stale && st.job.error.includes('Nothing was written') && !link.log.some(x => x[0] === 'W') && link.log.at(-1) === 'E');
   st.openLink = async () => radioFor(other);
   st.post('/api/read', JSON.stringify({ keep: true }));
@@ -545,7 +545,7 @@ test('read and write through the page', async () => {
   assert.ok(downloads.length === 3 && eq(downloads[2][1], held));      // at once, in the click
   await st.running;
   assert.equal(st.job.note, 'Written and checked. The radio is restarting.');
-  // no radio, not a TH-D74, not 0xD74
+  // no radio, not a TH-D74, not our firmware
   f = fakeSerialApi([], { granted: false });
   const s2 = new State({ serial: f.serial, openLink: f.openLink });
   s2.start_read(); await s2.running; assert.equal(s2.job.error, 'No radio found. Connect it with USB, turn it on, and try again.');

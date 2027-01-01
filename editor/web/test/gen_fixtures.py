@@ -4,7 +4,7 @@ JavaScript port. Codeplugs are made here (as in editor/test_codeplug.py), plus r
 
   .venv/bin/python editor/web/test/gen_fixtures.py [OUT.json]
 
-Codeplugs in backups/editor/*.od74 are used too if there are any: they hold the owner's callsign and IDs, so OUT must
+Codeplugs in backups/editor/*.kw74 and *.od74 are used too if there are any: they hold the owner's callsign and IDs, so OUT must
 be outside the repository (the default is a temporary folder), and nothing from them may be copied into it.
 """
 import base64
@@ -298,7 +298,7 @@ for a, v in ((0x10E4, (7 ^ 1) << 24 | 1234), (0x10F0, 1234567), (0x10F8, 0x8293 
     s[a:a + 8] = struct.pack('<II', v, v ^ 0xFFFFFFFF)
 s[0x10EC:0x10F0] = struct.pack('<BBH', 0x80 | 25, 0xFF ^ (0x80 | 25), 0x4652)
 store('set', s)
-backups = sorted(glob.glob(os.path.join(REPO, 'backups', 'editor', '*.od74')))
+backups = sorted(f for e in ('kw74', 'od74') for f in glob.glob(os.path.join(REPO, 'backups', 'editor', '*.' + e)))
 for k, p in enumerate(backups):
     with open(p, 'rb') as f:
         store(f'backup{k}', f.read())

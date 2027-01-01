@@ -97,7 +97,7 @@ int pghot_mode_ok(uint8_t mode);
 
 /* v1 reports no capabilities: hosts infer them from the text (ReflectorLink treats "... D-Star terminal" as D-STAR
    only), and the status's mode byte says what is enabled */
-static const char version_desc[] = "0xD74 TH-D74 MMDVM terminal";
+static const char version_desc[] = "Kenwouldnt TH-D74 MMDVM terminal";
 #define MODES_TERM      0x1Fu                   /* D-Star, DMR, YSF, P25, NXDN */
 
 /* per-port frame assembler */

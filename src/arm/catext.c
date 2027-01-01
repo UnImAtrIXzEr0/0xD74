@@ -1,5 +1,5 @@
 /*
- * 0xD74 CAT commands for the TH-D74 (V1.11), added to the stock CAT table.
+ * Kenwouldn't CAT commands for the TH-D74 (V1.11), added to the stock CAT table.
  *
  * Every build has ZV and ZR (read-only: the codeplug editor reads the codeplug with ZR, the installer the running
  * version). The others are development tools (screenshots, memory writes, keys, SD card) and are built only with
