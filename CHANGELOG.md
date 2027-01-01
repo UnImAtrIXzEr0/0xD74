@@ -21,6 +21,8 @@ see [README](README.md#what-has-been-tested).
 - **File names:** the build makes `kenwouldnt.patch`, `kenwouldnt_dsp.bin` and `kenwouldnt_fw.bin` instead of `0xd74…`, the codeplug
   editor is `kenwouldnt-editor.html`, and `make package` packs `Kenwouldnt-<version>.zip`. The installer still updates radios with any
   0xD74 or OpenD74 version, and the editor still finds its earlier backups if it is opened in the same browser and way as before.
+  Codeplug files are now saved as `.kw74`; the earlier `.od74` files open as before. Patch files start with the new name, and the
+  installer still reads the earlier ones. In the source, `tools/od74patch.py` is now `tools/kenwouldnt_patch.py`.
 - **Hotspot and terminal mode:** the radio reports itself to the host program as `Kenwouldnt TH-D74 MMDVM terminal`.
 - **Power-on logo:** *Kenwouldn't. So we did.*, dark on cream, in place of the `0xD74` lettering. The logo is stored packed, which frees about
   75 KB of the space for code; an image of your own with more than 256 colors is reduced to 256.

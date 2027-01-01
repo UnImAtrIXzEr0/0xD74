@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Get xombe (AMBE+2 codec, MIT licence, https://github.com/x0rro/xombe) for the DSP build.
 
-0xD74 does not contain it. This downloads the pinned release from its own project, applies
+This repository does not contain it. This downloads the pinned release from its own project, applies
 0xD74's changes (xombe.diff) and checks every file against xombe.sha256.
 
     python3 src/vocoder/fetch_xombe.py              -> src/vocoder/xombe/ (kept if it is there, also with your own changes)

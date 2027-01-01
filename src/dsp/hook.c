@@ -1,5 +1,5 @@
 /*
- * TH-D74 DSP hook (0xD74): multi-mode digital voice receiver and transmitter on both bands.
+ * TH-D74 DSP hook (Kenwouldn't): multi-mode digital voice receiver and transmitter on both bands.
  *
  * Entry d74_process(ring, src) runs once per 0.5 ms block (called via entry.asm d74_hook on a private stack from the
  * USB-feeder call sites, which execute every block in every mode). Inputs are the internal codec channels of the RX

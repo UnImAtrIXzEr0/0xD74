@@ -78,7 +78,7 @@ flash-arm:
 	$(PY) tools/thd74flash.py flashstock --port $(PORT) --firmware $(FW_IMAGE) --execute
 
 patch:
-	$(PY) tools/od74patch.py make re/v111 $(FW_IMAGE) $(DSP_IMAGE) $(PATCH)
+	$(PY) tools/kenwouldnt_patch.py make re/v111 $(FW_IMAGE) $(DSP_IMAGE) $(PATCH)
 
 # the version is the patch's own; a build of other source code than the committed one is refused
 package:

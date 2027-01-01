@@ -11,7 +11,8 @@ TH-D74 over USB with Web Serial.
 2. Connect the radio with USB and turn it on normally. Choose **Read radio** (or first **Connect radio**): the browser
    asks which device to use, choose the TH-D74. It asks once per site.
 3. Edit, then **Write to radio**. Before it writes, the browser keeps a backup of what it read: the last 10 are under
-   **Backups**, each can be restored, deleted or downloaded (`before-write-YYYY-MM-DD-HHMMSS.od74`).
+   **Backups**, each can be restored, deleted or downloaded (`before-write-YYYY-MM-DD-HHMMSS.kw74`; files from earlier
+   versions end in `.od74` and open just the same).
 4. If a write breaks off, choose **Read again and keep my changes**, then write again. To go back instead, read the radio
    and restore the backup made before that write (one marked *half written* is not the one to go back to).
 
@@ -55,6 +56,6 @@ node --test editor/web/test/*.mjs                      # the checks of editor/te
 EDITORJS_FIXTURES="$TMPDIR/editorjs/fixtures.json" node --test editor/web/test/*.mjs
 ```
 
-`gen_fixtures.py` records what `editor/codeplug.py`, the format reference, does with made-up codeplugs (and with `backups/editor/*.od74`, if
+`gen_fixtures.py` records what `editor/codeplug.py`, the format reference, does with made-up codeplugs (and with `backups/editor/*.kw74`, if
 there are any); the Node tests replay it through the JavaScript and require the same bytes, values and messages. Keep
 that file outside the repository: made from backups, it holds your callsign and IDs.

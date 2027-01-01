@@ -79,14 +79,14 @@ function rows() {
 function options(sel, first, items) { const v = sel.value; sel.replaceChildren(new Option(first, ''), ...items.map(([t, x]) => new Option(t, x))); sel.value = items.some(i => i[1] === v) ? v : ''; }
 const PRIVATE = ['500', '993', '994'];
 const TRIM = Array.from({ length: 41 }, (_, n) => { const v = -1000 + 50 * n; return (v > 0 ? '+' : '') + v + ' Hz'; });
-const OD74 = { '650': [[0, 'Off'], [1, 'Low'], [2, 'Normal'], [3, 'High']], '651': [[0, 'TG Filter'], [1, 'TS Filter'], [2, 'TG+TS Filter'], [3, 'Monitor']], '652': [[0, 'Off'], [1, 'On']], '653': [[0, 'DN'], [1, 'VW']], '654': [[0, 'Off'], [2, 'Manual'], [1, 'On']], '660': [[0, '512'], [1, '1200'], [2, '2400']], '661': [[0, 'Off'], [1, 'On']],
+const OWN = { '650': [[0, 'Off'], [1, 'Low'], [2, 'Normal'], [3, 'High']], '651': [[0, 'TG Filter'], [1, 'TS Filter'], [2, 'TG+TS Filter'], [3, 'Monitor']], '652': [[0, 'Off'], [1, 'On']], '653': [[0, 'DN'], [1, 'VW']], '654': [[0, 'Off'], [2, 'Manual'], [1, 'On']], '660': [[0, '512'], [1, '1200'], [2, '2400']], '661': [[0, 'Off'], [1, 'On']],
   '662': [[0, 'Off'], [1, 'On'], [2, 'Named'], [3, 'Monitor']], '663': [[0, 'Off'], [1, 'On']],
   ...Object.fromEntries(Array.from({ length: 10 }, (_, k) => [String(670 + k), Array.from({ length: 96 }, (_, i) => [i, i ? String(i) : 'Off'])])), '992': Array.from({ length: 16 }, (_, i) => [i, String(i)]), '996': TRIM.map((t, i) => [i, t]),
   '997': ['Off', 'Terminal', 'Hotspot'].map((t, i) => [i, t]) };
 function control(d, v, set) {
   const sel = opts => { const x = el('select'); opts.forEach(([k, t]) => x.add(new Option(t, k))); x.value = v; if (x.value !== String(v)) { x.add(new Option(`(stored ${v})`, v)); x.value = v; } x.onchange = () => set(Number(x.value)); return x; };
   if (d.type === 'choice') return sel(d.options);
-  if (d.type === 'od74' && OD74[d.id]) return sel(OD74[d.id]);
+  if (d.type === 'own' && OWN[d.id]) return sel(OWN[d.id]);
   if (d.type === 'number' && Object.keys(d.display || {}).length) { const o = []; for (let n = d.min; n <= d.max; n += d.step) o.push([n, d.display[n] ?? String(n)]); return sel(o); }
   if (d.type === 'number') { const x = el('input', null, 'cell'); x.type = 'number'; x.min = d.min; x.max = d.max; x.step = d.step; x.value = v; x.style.width = '8em'; x.onchange = () => set(x.value); return x; }
   if (d.type === 'flags') { const box = el('span'); d.options.forEach(([b, t]) => { const l = el('label'), c = el('input'); c.type = 'checkbox'; c.checked = v.includes(b); l.style.marginRight = '14px';

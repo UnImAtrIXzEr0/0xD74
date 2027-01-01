@@ -1,4 +1,4 @@
-// TH-D74 settings memory (320 KB, RAM mirror 0xC0C00000 on the radio) -> memory channels and 0xD74 settings.
+// TH-D74 settings memory (320 KB, RAM mirror 0xC0C00000 on the radio) -> memory channels and Kenwouldn't settings.
 //
 // A port of editor/codeplug.py: same format, same rules, same messages. Codeplugs are Uint8Arrays; every editing
 // function returns a new one and leaves its input alone. CodeplugError stands for Python's ValueError: a message for
@@ -871,13 +871,13 @@ export function menu_text(img, m) {
   if (t === 'flags') return m.options.filter(([b]) => v.includes(b)).map(([, x]) => x).join(', ') || 'None';
   if (t === 'number') { const d = m.display || {}; return hasOwn(d, String(v)) ? d[String(v)] : String(v); }
   if (t === 'vfo') return `${v[0]} - ${v[1]} MHz`;
-  return v || (t === 'od74' ? 'Not set' : '');
+  return v || (t === 'own' ? 'Not set' : '');
 }
 
 export function menu_ranges(m) {
   const t = m.type, a = m.addr ?? null;
   if (t === 'aprscall') return [[0x1200, 0x1209]];
-  if (t === 'od74') return m.id === '996' || m.id === '997' ? [[0x10EC, 0x10EE]] : [[a, a + (RUBRIC_IDS.includes(m.id) ? 12 : 8)]];
+  if (t === 'own') return m.id === '996' || m.id === '997' ? [[0x10EC, 0x10EE]] : [[a, a + (RUBRIC_IDS.includes(m.id) ? 12 : 8)]];
   return [[a, a + m.size]];
 }
 
@@ -932,7 +932,7 @@ export function set_menu(img, sid, value) {
     const band = VFO_BANDS[parseInt(m.id.at(-1), 36) - 10];
     if (!(band[0] <= lo && lo <= hi && hi < band[1])) fail(`${m.label}: from ${band[0]} to ${band[1] - 1} MHz, lower first.`);
     put32(out, a, lo * 1_000_000); put32(out, a + 4, (hi + 1) * 1_000_000);
-  } else {                                             // 0xD74, as src/arm/menu.c and trim.c do it
+  } else {                                             // our own menus, as src/arm/menu.c and trim.c do it
     const id = m.id;
     const ric = pair(img, 0x10E4) || 0, nx = pair(img, 0x10F8) || 0;
     const filled = x => strip(pyStr(x)) !== '';

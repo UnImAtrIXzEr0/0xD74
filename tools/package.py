@@ -11,7 +11,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-import od74patch
+import kenwouldnt_patch
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -20,7 +20,7 @@ def main():
     if len(sys.argv) != 2:
         raise SystemExit(__doc__)
     patch = Path(sys.argv[1]).resolve()
-    version = od74patch.read(patch)[0]["version"]
+    version = kenwouldnt_patch.read(patch)[0]["version"]
     if not re.fullmatch(r"[\w.-]+", version):
         raise SystemExit(f"odd version in the patch: {version!r}")
 

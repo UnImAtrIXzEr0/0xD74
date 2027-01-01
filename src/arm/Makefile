@@ -154,7 +154,7 @@ clean:
 	    catext.o catext.elf
 .PHONY: image clean
 
-# ---- 0xD74 CAT commands (catext.c), installed on top of the caller-ID image: ZV ZR always (editor, installer);
+# ---- Kenwouldn't CAT commands (catext.c), installed on top of the caller-ID image: ZV ZR always (editor, installer);
 # with CAT_DEBUG=1 also the development commands (ZW ZS ZT ZK ZE ZD and the SD card ones).
 # relocated CAT table: dispatchers D1 (0xc002a6cc) / D2 (0xc002a798) load its address from the old table's first
 # word (adr -> ldr literal, same offset) and compare against CAT_N (53 stock + ours)
