@@ -146,8 +146,10 @@ void ui_class_watch(void);
 void ui_queue_run(void);                        /* ui.c: received pages, rubric news, the clock */
 void ui_wake_dsp(void) { ui_wake(0x10); }       /* DSP-control task */
 void pos_tick(void);
+void hang_ui(void);                         /* walk.c: debug, the pools' low marks */
 void ui_loop_tick(void)
 {
+    hang_ui();
     ui_beat++;
     ui_waking = 0;                              /* before the work: what comes later wakes us again */
     pos_tick();                                 /* pos.c: first, a call is waiting for it */

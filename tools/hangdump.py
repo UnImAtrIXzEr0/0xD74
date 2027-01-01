@@ -6,10 +6,12 @@ and the last steps of our code (walk.c hang_log). Read-only.
 
 Needs the DEBUG=1 build: its memory read (mmdvm.c CMD_MEMR) is answered by the Com task, also while the UI task hangs.
 --zr reads with the CAT command ZR instead: any build, but only while the UI runs. --elf: the callerid.elf of the
-build on the radio, for the log and the names of our functions.
+build on the radio, or the output of nm -n on it as *.sym (taken by itself: callerid.sym next to this script), for the
+log and the names of our functions.
 """
 import argparse
 import bisect
+import os
 import struct
 import subprocess
 import sys
@@ -63,9 +65,15 @@ class Radio:
 
 
 def symbols(elf):
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'callerid.sym')
+    elf = elf or (here if os.path.exists(here) else None)
     if not elf:
+        print('no callerid.elf/.sym: without the last steps and the pools\' low marks')
         return [], {}
-    t = subprocess.run(['arm-none-eabi-nm', '-n', elf], capture_output=True, text=True, check=True).stdout
+    if elf.endswith('.sym'):
+        t = open(elf).read()
+    else:
+        t = subprocess.run(['arm-none-eabi-nm', '-n', elf], capture_output=True, text=True, check=True).stdout
     v = [(int(x[0], 16), x[2]) for x in (ln.split() for ln in t.splitlines()) if len(x) == 3]
     return v, {n: a for a, n in v}
 
@@ -140,6 +148,14 @@ def main():
             st = r.words(sp, n // 4)
             ret = [name(x) for x in st if x & 1 and 0xC0000100 <= x < 0xC01A2000]
             p(f'     stack {sp:08x} ({base + size - sp:x} used of {size:x}):', ' '.join(ret))
+    m = r.read(0xC235E319, 1)[0]
+    p(f'\nafter an error the stock firmware', 'stops for good' if m & 0x81 == 1 else 'starts again', f'({m:02x})')
+    if 'hang_min' in by_name:
+        w, ids = r.words(by_name['hang_min'], 21), r.read(by_name['hang_pool'], 7)
+        p('least room in the pools since power-on (pool: free of size, at step):',
+          ', '.join(f'{ids[i]:x}: {w[3 * i]} of {w[3 * i + 1]} at {w[3 * i + 2]}' for i in range(7)))
+    if 'hang_err' in by_name:
+        p("the stock's error record as found at power-on:", ' '.join(f'{x:08x}' for x in r.words(by_name['hang_err'], 6)))
     if 'hang_log' in by_name:
         n, beats = r.words(by_name['hang_n'], 1)[0], r.words(by_name['hang_beats'], 1)[0]
         p(f'\nlast steps ({n} in all, {beats} DSP messages): kernel counter (no clock), step, a, b, free in the UI pool / DSP-control pool')

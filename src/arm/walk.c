@@ -181,9 +181,25 @@ void crash_msg(const volatile uint8_t *d) { (void)d; }
 #define KERNEL_CNT  (KCB[9])
 #define HL_N       256u
 uint32_t hang_log[HL_N][4], hang_n, hang_beats, hang_err[6];
+/* The least room seen in each pool, and the step number then: a pool that runs out is what stops a task, or what the
+   stock answers with a restart (c001ada0). 0x1A: the UI task's messages to itself, 512 bytes, the stock never waits */
+static const uint8_t hang_pool[7] = { 0xB, 0xD, 0xF, 0x10, 0x12, 0x1A, 0xE };
+uint32_t hang_min[7][3];                         /* free, size, hang_n */
+static void hang_low(void)
+{
+    uint32_t i;
+    for (i = 0; i < 7; i++) {
+        const volatile uint32_t *w = (const volatile uint32_t *)((const volatile uint32_t *)KCB[29])[hang_pool[i]];
+        uint32_t f = w[5];
+        if (!hang_min[i][1] || f < hang_min[i][0]) { hang_min[i][0] = f; hang_min[i][1] = w[4]; hang_min[i][2] = hang_n; }
+    }
+}
+void hang_ui(void) { hang_low(); }               /* UI task, after every message */
 static void hang_step(uint32_t code, uint32_t a, uint32_t b)
 {
-    uint32_t *e = hang_log[hang_n++ % HL_N];         /* several tasks write: an entry may get lost, never more */
+    uint32_t *e;
+    hang_low();
+    e = hang_log[hang_n++ % HL_N];         /* several tasks write: an entry may get lost, never more */
     e[0] = KERNEL_CNT; e[1] = code << 24 | (a & 0xFFFFFFu); e[2] = b;
     e[3] = POOL_FREE(0x10) << 16 | (POOL_FREE(0x0F) & 0xFFFFu);
 }
@@ -207,7 +223,7 @@ static char *hc_x(char *p, uint32_t v)
 #define HC_MS    30000u
 void hang_check(void)
 {
-    static const uint8_t box[5] = { 0xD, 0xE, 0xF, 0x10, 0x12 }, pool[7] = { 0xB, 0xD, 0xF, 0x10, 0x12, 0x1A, 0xE };
+    static const uint8_t box[5] = { 0xD, 0xE, 0xF, 0x10, 0x12 };
     static uint32_t idx[5], since[12], last, line, top;   /* since: the first look that found it so, 0 = it is fine */
     static uint8_t busy, runs;
     const volatile uint32_t *w, *mb = (const volatile uint32_t *)KCB[23], *mp = (const volatile uint32_t *)KCB[29];
@@ -223,7 +239,7 @@ void hang_check(void)
                 w = (const volatile uint32_t *)mb[box[i]];
                 if (w[2] != (uint32_t)w + 8u || w[7] != idx[i]) { idx[i] = w[7]; since[i] = 0; continue; }
             } else {
-                w = (const volatile uint32_t *)mp[pool[i - 5]];
+                w = (const volatile uint32_t *)mp[hang_pool[i - 5]];
                 if (w[0] == (uint32_t)w) { since[i] = 0; continue; }
             }
             if (!since[i]) since[i] = now ? now : 1u;
@@ -236,7 +252,7 @@ void hang_check(void)
     } else if (msg_room(0x12) < 400u) { busy = 0; return; }
     else if (line == 1) {                              /* pools: number, free */
         *p++ = 'P';
-        for (i = 0; i < 7; i++) { p = hc_x(p, pool[i]); p = hc_x(p, ((const volatile uint32_t *)mp[pool[i]])[5]); }
+        for (i = 0; i < 7; i++) { p = hc_x(p, hang_pool[i]); p = hc_x(p, ((const volatile uint32_t *)mp[hang_pool[i]])[5]); }
         line = 2;
     } else if (line < 2 + 0x1B) {                      /* a task: state, waits for, called from, stack */
         uint32_t t = ((const volatile uint32_t *)KCB[20])[line - 1];
@@ -276,12 +292,14 @@ static void hang_beat(void)                          /* every DSP message: the U
         hang_err[4] = *(const volatile uint32_t *)0xFFFF1FF8u; hang_err[5] = *(const volatile uint32_t *)0xFFFF1FFCu;
     }
     hang_beats++;
+    hang_low();
     if (v != last && v < 7) arm_trail(0x40, v, *(const volatile uint32_t *)0xC235DE7Cu);
     last = v;
     hang_check();
 }
 #else
 void hang_check(void) {}
+void hang_ui(void) {}
 #endif
 
 /* a PTT key event as the GPIO task posts it (c0161250): {src 0x0c, dst 0x210, ev 0xc01202, len 4, key 0x19, state} */
