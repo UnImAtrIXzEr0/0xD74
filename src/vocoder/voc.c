@@ -391,6 +391,15 @@ __attribute__((noinline)) static void drop_queue(void)
     xo_reset();
 }
 
+/* our own transmission has begun and nobody hears the rest of the voice: no more work on it. The next call starts fresh */
+__attribute__((noinline)) void voc_drop(void)
+{
+    if (!playing && pstate == P_IDLE && q_head == q_tail && !f_cnt && !up_tail) return;
+    drop_queue();
+    playing = 0; frame_pos = N; start_hold = 0;
+    f_head = f_cnt = 0; up_reset();
+}
+
 L2TEXT int voc_block(int16_t out48[24], int heavy_busy)
 {
     int i;

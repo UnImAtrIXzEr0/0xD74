@@ -193,6 +193,14 @@ int main(void)
     ck("the ARM asks for the end at 500 ms: passed on within 5 ms", denied_ms >= 500 && denied_ms <= 506, 1);
     keyup(dmr, 1);
     ck("ordinary refusal (polite check) as before: ended at once", denied_ms, 1);
+    {   /* voice still queued when we key up: played out until it has faded, then dropped */
+        char fr[4][24]; int16_t o[24]; int k, n0, a1, a2, h;
+        memset(fr, 0, sizeof fr); voc_init(); for (k = 0; k < 8; k++) voc_push_frame(fr); for (k = 0; k < 150; k++) voc_block(o, 0);
+        tx_on = 1; tx_kind = 1; tx_blocks = 20; tx_last_tsc = read_tsc(); sim_voice_gone = 0; h = m17_tx_hold(); a1 = voc_block(o, 0);
+        sim_voice_gone = 1; n0 = (int)voc_stats.frames_prepared; m17_tx_hold(); a2 = 0; for (k = 0; k < 400; k++) a2 |= voc_block(o, 0);
+        ck("queued voice at key-up: held, still playing while it fades", h && a1, 1); ck("  then dropped, nothing decoded any more", a2 || n0 != (int)voc_stats.frames_prepared, 0);
+        tx_on = 0; sim_voice_gone = 0; voc_init();
+    }
     keyup(dmr | 1u << 31, 0);
     ck("ordinary DMR after all that: modulated, never ended", peak > 1000 && !drops, 1);
     curve_run(0, 0, 5000); ck("curve, even calls: worst error away from its step, Hz", (int)(worst_hz + .5) <= 2, 1); ck("  something is sent", n_out > 1000, 1);

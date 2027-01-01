@@ -17,6 +17,8 @@ see [README](README.md#what-has-been-tested).
   while the repeater holds the slot for a call on another talkgroup, or when it has another color code. (The repeater's busy bit
   was first read for the wrong timeslot, a call on TS1 locked TS2. Found on a radio with V2.15-T8, fixed; the fix has not run on a radio.) The carrier in the other timeslot
   is not changed by this.
+- **Key-up while the other timeslot is heard:** voice still waiting to be played is dropped once it has faded out. It was decoded to the end, unheard, for
+  up to 0.1 s, next to the encoder: transmit blocks came up to 1 ms late (measured). Tested on a PC only.
 - **For measurements only:** `make SLOTKEY=1` builds a test firmware (V2.15-T16, as T12 with the log for a hanging radio) that switches the transmitter on and off in the DMR slot
   rhythm, as a bare carrier or with real DMR bursts, never on a repeater's channel;
   `--align` puts the call in time with the downlink (V2.15-T8 on a duplex hotspot: right timeslot, within 0.03 ms, no bit errors in 34,252 bits). `--relock` starts the PLL's own

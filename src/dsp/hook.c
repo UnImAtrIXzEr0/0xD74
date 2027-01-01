@@ -4067,11 +4067,22 @@ COLD static void m17_tx_status(void)
    up to 41 blocks (100 symbols) per call, and the hotspot heard a TS2 key-up on TS1 or not at all (12/2026, TX on
    TS2 while TS1 talks; 0 lost blocks = TS2 every time). M17 from the start (the Codec2 encoder needs the cycles),
    the others after 16 blocks (the received voice fades out over the first 8, inj_update). Afterwards the encoder
-   lets go of the shared Codec2 work space (M17 RX decodes again) */
+   lets go of the shared Codec2 work space (M17 RX decodes again). Once faded out the rest of the received voice goes too: up to
+   0.1 s of it was still being decoded, unheard, in steps of up to 78k cycles next to our encoder's (1/2027: up to 1 ms late with the
+   other slot's call in our ear, never without) */
+#if SPK_INJECT
+#define VOICE_GONE (inj_g <= 0.0f)
+#elif defined(HOST)
+int sim_voice_gone;
+#define VOICE_GONE sim_voice_gone
+#else
+#define VOICE_GONE 0
+#endif
 COLD static int m17_tx_hold(void)
 {
     int on = tx_on && (tx_kind == 4 || tx_blocks > 16u) && tx_last_tsc && (read_tsc() - tx_last_tsc) < TX_GAP_CYC;
     if (!on && c2d && tx_kind == 4) c2s_enc_stop(c2d);
+    if (on && VOICE_GONE) { c2_mode = 0; voc_drop(); }
     return on;
 }
 

@@ -13,6 +13,7 @@ void voc_push_imbe(const char d[88], int errs);     /* 88 IMBE data bits (P25 Ph
 /* One 0.5 ms block. heavy_busy != 0 forbids a frame prepare in this block
  * (another heavy job already ran). Fills out48[24]; returns 1 if voice active. */
 int  voc_block(int16_t out48[24], int heavy_busy);
+void voc_drop(void);                                 /* what is queued or playing is not wanted any more */
 int  voc_is_imbe(void);                              /* the frames playing are IMBE (P25), not AMBE+2 */
 
 typedef struct {
