@@ -47,6 +47,15 @@ int main(void)
         if (w > 0.01) bad++;
         if (P[i] == 1 && r < 1) { printf("   never proven\n"); bad++; }
     }
+    {   /* what pol_data (dmr_rx.c) rests on: upside down (the first bit of every dibit turned) no EMB of a voice burst is
+           taken for one, not even with the two errors emb_cc lets through, and no slot type read clean stays one */
+        int v, n = 0, m = 0;
+        cc_tables();
+        for (v = 0; v < 128; v++) n += fec_near(((uint32_t)v << 9 | qr1676_cw[v]) ^ 0xAAAAu, qr1676_cw, 128, 9, 2) >= 0;
+        for (v = 0; v < 256; v++) { uint32_t w = ((uint32_t)v << 12 | g2087_cw[v]) ^ 0xAAAAAu; m += g2087_cw[w >> 12] == (w & 0xFFFu); }
+        printf("upside down: %d of 128 EMBs pass, %d of 256 slot types stay clean%s\n", n, m, n || m ? "  WRONG" : "");
+        bad += n || m;
+    }
     printf(bad ? "%d FAILED\n" : "all passed\n", bad);
     return bad != 0;
 }
