@@ -4819,7 +4819,7 @@ static float sk_per;                     /* points per tick */
 #define SK_TIM()  (*(volatile uint32_t *)0x01F0C010u)
 #define SKC       ((const volatile uint32_t *)SKC_ADDR)
 #else
-uint32_t sim_tim, sim_skc[64];
+uint32_t sim_tim, sim_skc[64], sim_skl[32];
 #define SK_TIM()  sim_tim
 #define SKC       sim_skc
 #endif
@@ -4855,6 +4855,7 @@ COLD static int sk_next(void)
    it is settled before the burst ends; what is lost later waits for the next pause. At most 5 blocks at a time: the ARM follows up to 3 ms.
    More than that would reach into the other timeslot: the call ends */
 #define SK_SKIP 5
+COLD static void skl_out(void);
 COLD static void sk_catch(void)
 {
     int p;
@@ -4864,30 +4865,39 @@ COLD static void sk_catch(void)
     if (!sk_skip || dtx.unit_dup != 1 || dtx.unit_sym < 24) return;
     p = dtx.unit_sym * 10 - (dtx.sub ? 10 - dtx.sub : 0) + 24 * sk_skip;
     dtx.unit_sym = (p + 9) / 10; dtx.sub = p % 10;
-    sk_pend -= sk_skip; sk_back += sk_skip; sk_skip = 0;
+    sk_pend -= sk_skip; sk_back += sk_skip; sk_skip = 0; skl_out();
 }
 /* When and why calls come late, for tools/slotkey.py status: 0x80001B80, two lines nobody uses in this build. Magic, then how many; 5 x 6 words:
-   the TX block | us late << 16; blocks lost (0: none, it came back by itself) | phase << 4 | pause << 8 | symbol << 12; the four blocks before,
+   the TX block | us late << 16, the most of it; blocks lost (0: none, it came back by itself) | phase << 4 | pause << 8 | symbol << 12; the four blocks before,
    the latest first: our TX hook | RX hook << 12 (128 cycles each) | time from TX call to TX call << 24 (1/32 ms). What is left is the stock's */
 #define SKL_ADDR 0x80001B80u
 #define SKL_N    5
-static uint32_t skl[32]; static int skl_n;
+static uint32_t skl[32]; static int skl_n, skl_on;      /* skl_on: the call before was late too, it is the same event */
 COLD static void skl_out(void)
 {
-#ifndef HOST
     int i;
     skl[0] = 0x31474C53u; skl[1] = (uint32_t)skl_n | (uint32_t)(sk_back & 255) << 8;
+#ifndef HOST
     for (i = 0; i < 32; i++) ((volatile uint32_t *)SKL_ADDR)[i] = skl[i];
     *(volatile uint32_t *)0x01844040u = SKL_ADDR; *(volatile uint32_t *)0x01844044u = 32;      /* write back */
+#else
+    for (i = 0; i < 32; i++) sim_skl[i] = skl[i];
 #endif
 }
 COLD static void sk_note(int d)
 {
     uint32_t *w = skl + 2 + 6 * (skl_n % SKL_N); int i;
-    w[0] = (tx_blocks & 0xFFFFu) | (uint32_t)(d * 5 / 464) << 16;
+    d = d * 5 / 464;                         /* us */
+    if (skl_on) {
+        w = skl + 2 + 6 * ((skl_n - 1) % SKL_N);
+        if ((uint32_t)d > w[0] >> 16) { w[0] = (w[0] & 0xFFFFu) | (uint32_t)d << 16; skl_out(); }
+        return;
+    }
+    skl_on = 1;
+    w[0] = (tx_blocks & 0xFFFFu) | (uint32_t)d << 16;
     w[1] = ((uint32_t)dtx.phase & 15u) << 4 | ((uint32_t)dtx.unit_dup & 1u) << 8 | (uint32_t)dtx.unit_sym << 12;
     for (i = 0; i < 4; i++) w[2 + i] = sk_hist[i];
-    skl_n++;
+    skl_n++; skl_out();
 }
 COLD static void sk_time(uint32_t t)        /* the start of a TX call at t */
 {
@@ -4897,12 +4907,14 @@ COLD static void sk_time(uint32_t t)        /* the start of a TX call at t */
     sk_txl = t; sk_rxd = 0; sk_txd = 0;
 }
 /* A call in time with the repeater. Measured on a duplex hotspot with a commercial radio (2027-01-01): a radio's burst on TS1 goes out at the
-   same time as the downlink's TC 0 burst, TS2 as TC 1, its middle 0.16 ms after it. We aim at 0. From the last downlink bursts (at least 3 of
+   same time as the downlink's TC 0 burst, TS2 as TC 1, its middle 0.16 ms after it. We aim at 0.13. From the last downlink bursts (at least 3 of
    them, the last at most 2 s before PTT, all of them on one 60 ms grid within 0.2 ms; al_sync) the number of samples from the start of this block by which
    the call has to wait, 60 .. 120 ms; the ARM needs the first 60. Below 0: no downlink to go by, no transmission.
    The delays that cannot be computed, from the antenna to the DSP and back, are one sum in us: SKC[5], found by measuring.
    Result: 1 aligned, 2 no downlink heard on this channel, 3 too long ago, 4 too few bursts, 5 they disagree, 6 the ARM never started */
-#define AL_DELAY_US 2733                 /* measured on a duplex hotspot with V2.15-T8: transmit side 830, receive side 1903 (833 of it our matched filter) */
+/* Measured on a duplex hotspot: transmit side 830, receive side 1903 (833 of it our matched filter, V2.15-T8). Less 138: a bought radio's bursts
+   are 0.10 .. 0.14 ms after the downlink's, and next to one the hotspot replaced 27 % of its frames with us at 0, 4 % at +0.13 ms (T15) */
+#define AL_DELAY_US 2595
 static uint32_t al_st[6], sk_ms0;
 COLD static int al_end(uint32_t why)
 {
@@ -4974,15 +4986,16 @@ COLD static void sk_out(int16_t *out)
         sk_per = 5.0f / (464.0f * (float)i);
         for (i = 0; i < SKC_N; i++) { int v = own ? sk_hz0[i] : p[i]; sk_hz[i] = (int16_t)(v > 1500 ? 1500 : v < -1500 ? -1500 : v); }
         sk_over = sk_bst = 0;
-        sk_clk = t; sk_fr = 0; sk_far = 0; sk_quiet = sk_lost = sk_slip = 0; sk_pend = sk_skip = sk_back = skl_n = 0; sk_clk_ok = 1; sk_dmax = 0; sk_ncor = 0;
+        sk_clk = t; sk_fr = 0; sk_far = 0; sk_quiet = sk_lost = sk_slip = 0; sk_pend = sk_skip = sk_back = skl_n = skl_on = 0; skl_out(); sk_clk_ok = 1; sk_dmax = 0; sk_ncor = 0;
 #ifndef HOST
         ((volatile uint32_t *)SKC_ADDR)[50] = 0xFFFFFFFFu;
 #endif
     } else {                                /* as rx_clock: the same crystal, a third of the speed */
-        int k, ran = sk_far, live = sk_al && dtx.phase != DMR_TX_IDLE && dtx.phase != DMR_TX_DONE;     /* live: only then it is the call that goes out late */
+        int k, lost = sk_lost, live = sk_al && dtx.phase != DMR_TX_IDLE && dtx.phase != DMR_TX_DONE;     /* live: only then it is the call that goes out late */
         sk_fr += AL_BLK * (1.0f / 3.0f); k = (int)sk_fr; sk_fr -= (float)k;
         sk_clk += k; if (sk_clk >= SK_ROUND) sk_clk -= SK_ROUND;
         d = sk_diff(t, sk_clk);
+        if (d > 45000 && d < 20 * 92800) sk_note(d); else skl_on = 0;
         if (tx_blocks < 3u * CLK_RUN) {      /* nothing is timed yet: whatever 16 calls in a row are late by is taken over, the first one may have been late itself */
             if (d < 1856) sk_far = 0;       /* 20 us */
             else {
@@ -4995,12 +5008,14 @@ COLD static void sk_out(int16_t *out)
             }
             k = 0;
         } else k = clk_lost(d, AL_BLK * (1.0f / 3.0f), &sk_far, &sk_farm);
-        if (!ran && sk_far && tx_blocks >= 3u * CLK_RUN) { sk_note(d); skl_out(); }
         if (k) {
             sk_lost += k; if (live) { sk_slip += k; sk_pend += k; }
-            if (skl_n) { skl[3 + 6 * ((skl_n - 1) % SKL_N)] |= (uint32_t)(k > 15 ? 15 : k); skl_out(); }
             sk_clk += (int)((float)k * AL_BLK * (1.0f / 3.0f) + 0.5f); if (sk_clk >= SK_ROUND) sk_clk -= SK_ROUND;
             d = sk_diff(t, sk_clk);
+        }
+        if (sk_lost > lost && skl_n) {
+            uint32_t *w = skl + 3 + 6 * ((skl_n - 1) % SKL_N);
+            k = (int)(*w & 15u) + sk_lost - lost; *w = (*w & ~15u) | (uint32_t)(k > 15 ? 15 : k); skl_out();
         }
         sk_quiet = d > 23200 ? 0 : sk_quiet + 1;
         if (d < -23200 && d > -20 * 46400 && live) {         /* early by whole blocks: they were not lost after all */

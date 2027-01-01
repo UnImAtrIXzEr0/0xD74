@@ -17,13 +17,13 @@ see [README](README.md#what-has-been-tested).
   while the repeater holds the slot for a call on another talkgroup, or when it has another color code. (The repeater's busy bit
   was first read for the wrong timeslot, a call on TS1 locked TS2. Found on a radio with V2.15-T8, fixed; the fix has not run on a radio.) The carrier in the other timeslot
   is not changed by this.
-- **For measurements only:** `make SLOTKEY=1` builds a test firmware (V2.15-T15, as T12 with the log for a hanging radio) that switches the transmitter on and off in the DMR slot
+- **For measurements only:** `make SLOTKEY=1` builds a test firmware (V2.15-T16, as T12 with the log for a hanging radio) that switches the transmitter on and off in the DMR slot
   rhythm, as a bare carrier or with real DMR bursts, never on a repeater's channel;
   `--align` puts the call in time with the downlink (V2.15-T8 on a duplex hotspot: right timeslot, within 0.03 ms, no bit errors in 34,252 bits). `--relock` starts the PLL's own
   fast mode before every burst, against the frequency jump at the switch-on that changes with the antenna (V2.15-T10, not tried on a radio). V2.15-T11: a call stays in time when the DSP loses
   blocks just after PTT because the other timeslot is still being heard (on a radio with T9, one call 0.29 ms late), and a call that runs into the time limit ends with its
   terminators (both seen on a radio). V2.15-T12, tested on a PC only: the block clock is learnt
-  from the middle of nine measurements (T11's went wrong after long transmissions, calls up to 0.1 ms early), two voice headers instead of ten in a call in time with a downlink. V2.15-T15, tested on a PC only: blocks lost in the call itself are made up for in the next pause, a call that would be more than 2.5 ms late ends, and `status` lists when calls came late and how long our parts took. The ordinary build is the same byte for byte with and without this code.
+  from the middle of nine measurements (T11's went wrong after long transmissions, calls up to 0.1 ms early), two voice headers instead of ten in a call in time with a downlink. V2.15-T15, tested on a PC only: blocks lost in the call itself are made up for in the next pause, a call that would be more than 2.5 ms late ends, and `status` lists when calls came late and how long our parts took (T15 on a duplex hotspot next to a commercial radio: ten calls, none lost a block). V2.15-T16, tested on a PC only: `--align` aims 0.13 ms after the downlink, where commercial radios are (the hotspot replaced 4 % of the other slot's frames, 27 % at 0), and the list of late calls is each call's own. The ordinary build is the same byte for byte with and without this code.
 - **`tools/thd74dbg.py shot --read`:** a copy of the radio's screen from a normal build, by reading only. Not tried on a radio yet.
 
 ### Changed

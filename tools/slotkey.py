@@ -45,7 +45,8 @@ beginning of the first symbol; the 132 symbols take 27500 us, the flat part has 
 symbols are on the air; to be found by measuring (too small: the symbols come late in the burst). Period 60 ms only.
 --align [US]: with --mod, the call goes out in time with the repeater heard last on this channel: same timeslot, same time (TS1 with TC 0,
 TS2 with TC 1). It takes the downlink's bursts of the last moment before PTT; none within 2 s before PTT, fewer than 3 or unsteady ones: no RF.
-US is the time from the antenna to the DSP on receive, on top of --lat (1903, measured); if the bursts on the air come X us after the downlink's, add X.
+US is the time from the antenna to the DSP on receive, on top of --lat. 1903 puts our bursts at the same time as the
+downlink's; the default 1765 puts them 0.13 ms after it, where bought radios are. If they come X us later than wanted, add X.
 status shows what it went by. ONLY ON YOUR OWN HOTSPOT, and only with its downlink already running.
 --relock US (measured with V2.15-T10: makes the jump worse, and --fast lasts about twice as long as given): the frequency is sent once more this long before RF begins, in every period. This starts the PLL's fast mode, which then
 catches the jump of the switch-on, whatever the antenna does; the built-in curve stays out (one loaded with curve does not). --fast US: how long the fast
@@ -80,7 +81,7 @@ PWR = ['H', 'M', 'L', 'EL']
 def decode(raw):
     d = dict(zip(NAMES, struct.unpack(FMT, raw)))
     if d['magic'] != 0x31594B53:
-        sys.exit('this is not the slot rhythm test firmware (991 Version must show V2.15-T15)')
+        sys.exit('this is not the slot rhythm test firmware (991 Version must show V2.15-T16)')
     return d
 
 
@@ -135,7 +136,7 @@ def show_curve(raw):
 
 BAND, DRV, SOFT, DAC, TRACK, AUTO, MAXST = 1, 2, 4, 8, 16, 32, 16
 HPC, HPC_MAGIC = CURVE + 0x18, 0x48500000
-ALIGN, ALIGN_MAGIC, ALIGN_US = CURVE + 0x14, 0x414C0000, 1903      # hook.c sk_align
+ALIGN, ALIGN_MAGIC, ALIGN_US = CURVE + 0x14, 0x414C0000, 1765      # hook.c sk_align
 
 
 def dac(text, learnt):

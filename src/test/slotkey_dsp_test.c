@@ -124,7 +124,7 @@ static double al_u(void)                                        /* the announced
     return (double)abs_t + 3 * d;
 }
 static int jam_n; static double al_at[200]; static int al_nb;      /* jam_n: the calls come 1 ms late for that long, none lost */
-static int cut_at, cut_n, cut_back, al_after; static double al_end_max, al_cut_max;      /* cut_n calls lost at call cut_at, the announced time at its worst later than al_after calls behind it */
+static int cut_at, cut_n, al_after; static double al_end_max, al_cut_max;      /* cut_n calls lost at call cut_at, the announced time at its worst later than al_after calls behind it */
 static double al_ppm; static int al_mute = 0, al_load = 0, al_lose = 0, al_rxl = 0, al_late = 294;       /* DSP clock against the samples, as if 33 ppm were 0; bursts without a readable TACT at the end */
 static void al_run(int slot, double ts2, int nb, int age, double wobble_us, int us, int live_at)
 {
@@ -303,6 +303,12 @@ int main(void)
           ck("  what goes out is where it was announced, before and after", x0 > 3 && se > 0 && se < 0.35, 1); skip_a = skip_b = 0; sim_skc[6] = 0; }
         cut_n = 0; jam_n = 0; den = 0; cnt = 0; for (k = 0; k < 200; k++) { jam_n = 17 + k; cut_at = 1000 + rand() % 1000; al_run(2, 3e6, 8, 150, 0, 0, 300); cnt += sk_slip || sk_pend; den += al_deny >= 0; }
         ck("calls 1 ms late for 8 .. 108 ms, none lost: taken back", cnt + den, 0); jam_n = 0;
+        { int b1 = 0, b2 = 0, b3 = 0;           /* the list status shows: every call's own, with the worst of it, from the first block on */
+          for (k = 0; k < 40; k++) { uint32_t *e = sim_skl + 2; cut_at = k & 1 ? 1000 : 5 + k % 12; jam_n = 3 + k % 10; al_run(1 + k % 2, 5e6, 8, 40, 0, 0, 300);
+            b1 += (sim_skl[1] & 255) != 1 || (e[0] & 0xFFFF) != (uint32_t)cut_at + 1 || (e[0] >> 16) < 990 || (e[0] >> 16) > 1100 || (e[1] & 15);
+            jam_n = 0; cut_n = k & 1 ? 2 : 0; al_run(1 + k % 2, 5e6, 8, 40, 0, 0, 300); b2 += cut_n ? (sim_skl[1] & 255) != 1 || (e[1] & 15) != 2 || sim_skl[1] >> 8 != 2 : (sim_skl[1] & 255) != 0; cut_n = 0; 
+            al_run(1, 5e6, 8, 40, 0, 0, 300); b3 += (sim_skl[1] & 255) != 0; }
+          ck("list of late calls: once, when it began, how late at most, 40 calls", b1, 0); ck("  lost blocks in the same line, left out of pauses", b2, 0); ck("  empty again in the next call", b3, 0); }
         cut_n = 9; cut_at = 1500; al_run(2, 3e6, 8, 150, 0, 0, 300); ck("9 blocks lost at once: the call ends within 10 ms", al_deny > 1500 && al_deny < 1530, 1);
         cut_n = 2; den = 0; for (cut_at = 60; cut_at < 700; cut_at += 20) { al_run(2, 3e6, 8, 150, 0, 0, 800); den += sk_slip || al_max > 60; } ck("2 blocks lost before the call begins: not counted as its own, in time", den, 0);
         cut_n = 0; }
