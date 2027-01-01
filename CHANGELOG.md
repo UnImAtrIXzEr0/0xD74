@@ -42,8 +42,8 @@ see [README](README.md#what-has-been-tested).
 - **DMR, YSF, NXDN, M17, P25, transmit: short phase jumps.** Some blocks' first samples reached the modulator 1 ms old, because the stock
   copies them out only after our voice encoder is through (measured on a cable with V2.15-f5: jumps of 13 to 67 degrees, per second about
   14 in DMR, 5 in P25, 4 in YSF, 1 in NXDN, hardly any in M17). They are handed over at the start of the next block now, as the speaker's
-  already were. 0.5 ms more delay, taken off the alignment to a repeater or hotspot. FM and D-STAR are not changed. The first try (test
-  firmware V2.15-T6) wrote them into the wrong word and cured nothing on the radio; this one is checked on the PC only.
+  already were. 0.5 ms more delay, taken off the alignment to a repeater or hotspot. FM and D-STAR are not changed. Measured on the
+  radio (test firmware V2.15-T7, on a cable): no jump left in 24 recordings of all five modes; the version before had 240.
 - **A stray `0xE0` byte on the USB or Bluetooth port** no longer swallows CAT commands while menu 997 is Off.
 - **Installer:** it no longer reports success when the radio did not confirm the last step of a flash.
 - **Installer on Linux:** it no longer stops with "You may not use /dev/ttyACM..." when the radio changes to programming mode and the
