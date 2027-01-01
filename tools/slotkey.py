@@ -69,7 +69,7 @@ PWR = ['H', 'M', 'L', 'EL']
 def decode(raw):
     d = dict(zip(NAMES, struct.unpack(FMT, raw)))
     if d['magic'] != 0x31594B53:
-        sys.exit('this is not the slot rhythm test firmware (991 Version must show V2.15-T5)')
+        sys.exit('this is not the slot rhythm test firmware (991 Version must show V2.15-T6)')
     return d
 
 
@@ -357,6 +357,10 @@ def main():
           f"since power-on {d['n_spi']} cleared, {d['n_bad']} scans of the converter bad")
     h = struct.unpack('<I', mem(HPC, 4))[0] ^ HPC_MAGIC
     print('high-pass compensation: ' + ('off' if h == 1 else f'{h} ms' if 5 <= h <= 500 else 'as built'))
+    n, late, miss, lead = struct.unpack('<4I', mem(CURVE + 0xD0, 16))
+    if n < 1 << 24:                              # every digital key-up, the last one
+        print(f"modulator hand-over, last digital key-up: {n} blocks, {late} packed too late by the stock (a phase jump each up to V2.15-T5), "
+              f"{miss} too late in spite of the early copy, least lead {lead} samples of 24")
     show_curve(mem(CURVE, 0xC8))
 
 

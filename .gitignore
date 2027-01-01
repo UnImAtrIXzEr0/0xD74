@@ -127,3 +127,4 @@ src/test/mq.inc
 src/test/polite_test
 src/test/slotkey_test
 src/test/slotkey_dsp_test
+src/test/handover_test

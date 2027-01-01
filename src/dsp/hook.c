@@ -1722,7 +1722,7 @@ COLD static void mute_update(void *frame_struct)
 #endif
 
 /* Replaces the Swi body's call to the stock TX pack (0x11815120).
- * Frame struct +24 = speaker AF (int32 x24). +28 (modulator DAC) never touched. */
+ * Frame struct +24 = speaker AF (int32 x24), +28 = modulator: only our own digital modes' blocks are touched (pack_out). */
 typedef void (*txpack_t)(void *frame_struct, int pingpong);
 
 /* Speaker hand-over to the McASP TX DMA. The stock pack 0x11815120 copies the frame struct's four channels into the
@@ -1733,20 +1733,54 @@ typedef void (*txpack_t)(void *frame_struct, int pingpong);
    (2026-12-19, dbg_dma3: measured; the DSP's own output was clean). Now the speaker samples go out one block late:
    pack_out swaps the block's final samples for the previous block's, and spk_prefill writes those into the next half
    at the start of the next block, before any heavy work. The stock pack then writes the same samples again, so a
-   late pack no longer changes what plays. Costs 0.5 ms of latency. */
+   late pack no longer changes what plays. Costs 0.5 ms of latency.
+   The modulator (word 1, frame struct + 28) goes through the same late pack, after the TX hook and the vocoder's encoder. Its
+   first 1-3 samples were then 1 ms old: phase jumps of 13-50 degrees on the 0.5 ms grid in every digital mode, 5-15 a second
+   (cable, 2027-01-01), none in FM. So our modes' samples take the same way; FM and D-STAR keep the stock's. */
 #ifdef DBG_DMA
 static uint32_t dbg_pf_skip;
 #endif
-static int32_t spk_dly[24] DDRBSS;
-static int spk_last_pp DDRBSS, spk_dly_ok DDRBSS;
+static int32_t spk_dly[24] DDRBSS, mod_dly[24] DDRBSS;
+static int spk_last_pp DDRBSS, spk_dly_ok DDRBSS, mod_dly_ok DDRBSS, pf_done DDRBSS;
+static int mod_ours DDRBSS;                  /* tx_common: this block's modulator samples are ours */
+#ifdef SLOTKEY                               /* counted for the test firmware, 0x80001CD0: see pack_out and spk_prefill */
+#define SKC_ADDR  0x80001C00u
+static uint32_t mod_cnt[4] DDRBSS;           /* blocks, packs too late for the DMA, prefills too late, least lead of a prefill in samples */
+#endif
+#ifndef HOST
 #define SPK_HALF(h) ((volatile int32_t *)((h) ? 0x11828870u : 0x118286F0u))
+#define SPK_SRC()   (((volatile const uint32_t *)0x01C04000u)[9] - 0x118286F0u)       /* what the DMA reads next, from half 0 */
+#else
+int32_t sim_dma[2][96];
+uint32_t sim_dma_src;
+#define SPK_HALF(h) (sim_dma[(h) != 0])
+#define SPK_SRC()   sim_dma_src
+#endif
 COLD static void pack_out(void *frame_struct, int pingpong)
 {
-    int32_t *ch = *(int32_t **)((char *)frame_struct + 24);
+    int32_t *ch = *(int32_t **)((char *)frame_struct + 24), *mod = ((int32_t **)((char *)frame_struct + 24))[1];
     int i;
     for (i = 0; i < 24; i++) { int32_t t = ch[i]; ch[i] = spk_dly[i]; spk_dly[i] = t; }
+    if (mod_ours) {
+        if (!mod_dly_ok) for (i = 0; i < 24; i++) mod_dly[i] = mod[0];       /* key-up: nothing kept yet, hold the first value */
+        for (i = 0; i < 24; i++) { int32_t t = mod[i]; mod[i] = mod_dly[i]; mod_dly[i] = t; }
+#ifdef SLOTKEY
+        {
+            uint32_t at = SPK_SRC() - (pingpong ? 384u : 0u);
+            if (!mod_dly_ok) { mod_cnt[0] = mod_cnt[1] = mod_cnt[2] = 0; mod_cnt[3] = 24; }
+            mod_cnt[0]++;
+            if (at < 384u) mod_cnt[1]++;                                     /* without the prefill a phase jump */
+#ifndef HOST
+            for (i = 0; i < 4; i++) ((volatile uint32_t *)SKC_ADDR)[52 + i] = mod_cnt[i];
+            *(volatile uint32_t *)0x01844040u = SKC_ADDR + 192u; *(volatile uint32_t *)0x01844044u = 16;      /* write back */
+#endif
+        }
+#endif
+    }
+    mod_dly_ok = mod_ours;
+    mod_ours = 0;
     spk_last_pp = pingpong != 0;
-    spk_dly_ok = 1;
+    spk_dly_ok = 1; pf_done = 0;
 #if defined(DBG_DMA) && !defined(HOST)
     /* debug: is the pack late? Stock pack 0x11815120 fills half 0 = 0x118286F0..0x11828870 or half 1 =
        0x11828870..0x118289F0 (24 samples x 16 B); the McASP TX DMA (EDMA3 PaRAM set 1 SRC) must not be inside the
@@ -1773,32 +1807,38 @@ COLD static void pack_out(void *frame_struct, int pingpong)
 #endif
 #ifndef HOST
     ((txpack_t)0x11815120)(frame_struct, pingpong);
+#else
+    { int32_t *h = SPK_HALF(pingpong); for (i = 0; i < 24; i++) { h[i * 4] = ch[i]; if (mod) h[i * 4 + 1] = mod[i]; } }
 #endif
 }
 COLD static void spk_prefill(void);
 COLD static void spk_prefill_tick(void)
 {
-    static uint32_t last DDRBSS;
-    if (blocks == last) return;          /* now_ms also runs from the TX hooks and mid-block */
-    last = blocks;
+    if (pf_done) return;                 /* now_ms also runs from the TX hooks and mid-block */
+    pf_done = 1;
     spk_prefill();
 }
-/* block start (from now_ms): the kept samples into the half this block will pack, unless the DMA is already in it */
+/* block start (from now_ms; on the air from the TX hook, before the generator): the kept samples into the half this block will
+   pack. Is the DMA in it already, the samples it has not reached yet */
 COLD static void spk_prefill(void)
 {
-#ifndef HOST
-    int h = !spk_last_pp, i;
-    uint32_t base = h ? 0x11828870u : 0x118286F0u, src = ((volatile const uint32_t *)0x01C04000u)[9];
+    int h = !spk_last_pp, i = 0;
+    uint32_t at = SPK_SRC() - (h ? 384u : 0u);
     volatile int32_t *d = SPK_HALF(h);
     if (!spk_dly_ok) return;
-    if (src >= base && src < base + 384u) {
+    if (at < 384u) {
 #ifdef DBG_DMA
         dbg_pf_skip++;
 #endif
-        return;
+        i = (int)(at / 16u) + 2;
     }
-    for (i = 0; i < 24; i++) d[i * 4] = spk_dly[i];
+#ifdef SLOTKEY
+    if (mod_dly_ok) {
+        if (i) mod_cnt[2]++;
+        else { uint32_t lead = ((h ? 384u : 768u) - SPK_SRC()) / 16u; if (lead < mod_cnt[3]) mod_cnt[3] = lead; }
+    }
 #endif
+    for (; i < 24; i++) { d[i * 4] = spk_dly[i]; if (mod_dly_ok) d[i * 4 + 1] = mod_dly[i]; }
 }
 #ifdef DBG_USB_SPK
 #ifndef SPK_CAP_SHIFT
@@ -2441,6 +2481,7 @@ PGTEXT static void dd_sent(void)
 #endif
     dd_live = 0;
 }
+#define TX_HANDOVER 24                    /* samples our TX block goes out later than rendered (pack_out): one block = 2.4 symbols */
 #ifndef TX_DL_OFS
 #define TX_DL_OFS 216                     /* symbols: our TS2 burst start after the downlink TS2 sync end (mod 288);
                                              calibrated (cal2): 180-252 -> TS2, 36-108 -> TS1, 0 / 144 slot edges */
@@ -2652,7 +2693,7 @@ COLD static void tx_phase(uint32_t ref, uint32_t now)
     ofs += (int32_t)(dl_cal_n % 8u) * TX_DL_SWEEP;
     tx_al_n = dl_cal_n++;
 #endif
-    d = (int32_t)(ref + (uint32_t)((float)ofs * TSC_PER_SYM) - now) % (int32_t)TSC_PER_60MS;
+    d = (int32_t)(ref + (uint32_t)((float)ofs * TSC_PER_SYM - (TX_HANDOVER / 10.0f) * TSC_PER_SYM) - now) % (int32_t)TSC_PER_60MS;
     if (d < 0) d += (int32_t)TSC_PER_60MS;
     dtx.pre_syms = (int)((float)d * (1.0f / TSC_PER_SYM)) % 288;
     dtx.n_wake = 0;
@@ -2723,7 +2764,7 @@ COLD static void tx_align(void)
         int32_t ofs = TX_DL_OFS + (tx_slot == 1 ? 144 : 0);
         /* + 576: two 60 ms frames, the same phase; keeps the value >= 0 for TS1's ofs (360), whose float -> uint32
            conversion would be undefined below 0 */
-        own_ts2_tsc = now + (uint32_t)((float)((int32_t)(syms % 288u) - ofs + 576) * TSC_PER_SYM);
+        own_ts2_tsc = now + (uint32_t)(((float)((int32_t)(syms % 288u) - ofs + 576) + TX_HANDOVER / 10.0f) * TSC_PER_SYM);
         own_end_ms = ms; own_ok = 1; own_hz = hz;
         po_call((int)(txcfg.mode >> 30 & 1u), tx_slot, (int)(txcfg.mode >> 8 & 0xFFu), txcfg.dst, txcfg.src);     /* the hang time after it is ours */
     }
@@ -4624,7 +4665,6 @@ static float sk_hpc;                     /* high-pass compensation of this key-u
    (int16); 0x80001CC0 ours: samples corrected, longest delay of our block in ticks, start of the first symbol of the next burst (timer
    value at our output; above the round = none), bursts sent.
    TXCFG word 15 bit 3: the call is sent for real, one burst every 60 ms, the curve on top; the ARM makes its gap fit that value */
-#define SKC_ADDR  0x80001C00u
 #define SKC_MAGIC 0x31434B53u            /* "SKC1" */
 #define SKC_N     56
 #define SK_ROUND  0x8D9A01
@@ -4662,7 +4702,7 @@ COLD static int sk_next(void)
     if (!sk_mod || dtx.phase == DMR_TX_IDLE || dtx.phase == DMR_TX_DONE) return -1;
     n = pos ? 2 * DMR_TX_UNIT_SYMS - pos : 0;
     n = n * 10 + (dtx.sub ? 10 - dtx.sub : 0) + (dtx.stop_req ? 0 : dtx.hold * 10);
-    return n + DMR_TX_GUARD * 10 + 40 - 5;     /* 40: the middle of the 81 taps (dmr_rrc.h); a symbol begins half its length earlier */
+    return n + TX_HANDOVER + DMR_TX_GUARD * 10 + 40 - 5;     /* 40: the middle of the 81 taps (dmr_rrc.h); a symbol begins half its length earlier */
 }
 /* a marked key-up's 24 samples: the plain carrier or the call, and the curve. Once per block */
 COLD static void sk_out(int16_t *out)
@@ -4689,7 +4729,7 @@ COLD static void sk_out(int16_t *out)
         else { if (d > sk_dmax) sk_dmax = d; sk_clk += d >> 6; if (sk_clk >= SK_ROUND) sk_clk -= SK_ROUND; }
     }
     if (!SKC[3]) sk_bst = 0; else if (++sk_bst >= 10) sk_over = 1;
-    if (sk_curve && SKC[1] < (uint32_t)SK_ROUND) { run = 1; rel = sk_diff(sk_clk, (int)SKC[1]) - sk_shift; }
+    if (sk_curve && SKC[1] < (uint32_t)SK_ROUND) { run = 1; rel = sk_diff(sk_clk, (int)SKC[1]) + TX_HANDOVER * 5800 / 3 - sk_shift; }
     for (i = 0; i < 24; i++) {
         float x = ((float)rel + (float)i * (92800.0f / 48.0f)) * sk_per;
         if (!sk_mod) out[i] = 0;
@@ -4928,6 +4968,7 @@ COLD static void tx_common(int16_t *out, int dv)
     if (sk_mark && !tx_on) for (i = 0; i < 24; i++) out[i] = 0;
 #endif
     if (!tx_on) { dump_capture(out); return; }
+    mod_ours = dv;                                            /* goes out one block later: TX_HANDOVER */
     if (dv && tx_kind == 4) m17_tx_block();
 #ifdef DMR_XCODE
     /* YSF and NXDN build their next frame inside the render (up to ~60k cycles): in that block the encoder waits */
@@ -5197,6 +5238,7 @@ COLD void d74_txmod_dv_c(void *obj, int16_t *out, void *in)
     txc_prev = t0;
 #endif
     tx_in = (const float *)in;
+    spk_prefill_tick();                  /* first: the last block's samples, before anything that takes time */
 #ifndef HOST
     ((dv_gen_t)0x1180d620)(obj, out, in);
 #endif

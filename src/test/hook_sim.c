@@ -95,6 +95,7 @@ int main(int argc, char **argv)
     static int32_t ch[2][24], spk[24];
     dmr_test_channels(ch[0], ch[1]);
     char fs[64]; memset(fs, 0, sizeof fs); *(int32_t **)(fs + 24) = spk;
+    static int32_t mod[24]; ((int32_t **)(fs + 24))[1] = mod;       /* the modulator's channel */
     int16_t blk[24], o16[24];
     long n = 0;
     int ring;

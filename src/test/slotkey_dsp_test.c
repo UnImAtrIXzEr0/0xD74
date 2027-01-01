@@ -58,7 +58,7 @@ static void curve_run(int shift_us, int jitter, uint32_t start)
         for (i = 0; i < 24; i++) o[i] = 3000;
         sk_out(o);
         for (i = 0; i < 24; i++) {
-            double x = (t + i * 92800.0 / 48 - on) / 23200.0 - shift_us / 250.0, w = 0, e;
+            double x = (t + (i + 24) * 92800.0 / 48 - on) / 23200.0 - shift_us / 250.0, w = 0, e;
             if (x < -120) x += T / 23200.0;                 /* the burst before this plan */
             if (x > 120) x -= T / 23200.0;
             if (x >= 0 && x < SKC_N - 1) { int k = (int)x; w = tab[k] + (x - k) * (tab[k + 1] - tab[k]); }
@@ -84,7 +84,7 @@ static void mod_run(uint32_t deny, int rel_at, uint32_t tim0)
         tx_common(o, 1);
         if (sim_skc[50] < SK_ROUND) {
             double a = (double)sk_diff((int)sim_skc[50], (int)sim_tim); if (a < 0) a += SK_ROUND;
-            a = a * 3 / 5800 + 24. * n;                     /* the sample at which it says the symbol begins */
+            a = a * 3 / 5800 + 24. * n - 24;                     /* the sample at which it says the symbol begins; a block goes out one later (pack_out) */
             if (last < 0 || a > last + 100) { if (nb < 200) at[nb++] = a; if (last >= 0 && !(a - last > 2879 && a - last < 2881)) n_late += 1000; last = a; }
             else if (a - last > 1 || a - last < -1) n_late++;
         }
@@ -142,7 +142,7 @@ int main(void)
       int16_t *tab = (int16_t *)(sim_skc + 16); int16_t o[24]; double w = 0;
       (void)T; for (k = 0; k < SKC_N; k++) tab[k] = (int16_t)(10 * k);
       sim_skc[0] = SKC_MAGIC; sim_skc[1] = (uint32_t)on; sim_skc[2] = 0; sim_skc[4] = 500; sk_clk_ok = 0;
-      for (k = 0; k < 40; k++) { double t = 100 + k * 46400.0, x; sim_tim = (uint32_t)t; sk_out(o); x = (t - on) / 46400.0; if (x > 0) { double e = o[0] * 1200.0 / 2453 - 10 * x; if (e < 0) e = -e; if (e > w) w = e; } }
+      for (k = 0; k < 40; k++) { double t = 100 + k * 46400.0, x; sim_tim = (uint32_t)t; sk_out(o); x = (t + 46400.0 - on) / 46400.0; if (x > 0) { double e = o[0] * 1200.0 / 2453 - 10 * x; if (e < 0) e = -e; if (e > w) w = e; } }
       ck("points 500 us apart: error under 1 Hz", w < 1, 1); sim_skc[4] = 0; }
     sim_skc[1] = 0xFFFFFFFFu; { int16_t o[24]; int s = 0; for (int i = 0; i < 24; i++) o[i] = 3000; sk_out(o); for (int i = 0; i < 24; i++) s |= o[i]; ck("clock stopped: silent", s, 0); }
     sim_skc[0] = 0; sk_clk_ok = 0; sim_skc[1] = sim_tim; { int16_t o[24]; int s = 0; for (int i = 0; i < 24; i++) o[i] = 3000; sk_out(o); for (int i = 0; i < 24; i++) s |= o[i]; ck("no curve loaded: silent", s, 0); }
