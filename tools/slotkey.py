@@ -43,6 +43,10 @@ the stock's thresholds and corrects in the gap. status shows what it read, by ms
 --mod: the DSP sends a real DMR call, a burst every 60 ms, and the gap is made to fit it. --sym: from the start of RF (step --rf) to the
 beginning of the first symbol; the 132 symbols take 27500 us, the flat part has to last until then. --lat: how much later than computed the
 symbols are on the air; to be found by measuring (too small: the symbols come late in the burst). Period 60 ms only.
+--align [US]: with --mod, the call goes out in time with the repeater heard last on this channel: same timeslot, same time (TS1 with TC 0,
+TS2 with TC 1). It takes the downlink's bursts of the last moment before PTT; none within 1 s, fewer than 3 or unsteady ones: no RF.
+US is the time from the antenna to the DSP on receive, on top of --lat; if the bursts on the air come X us after the downlink's, add X.
+status shows what it went by. ONLY ON YOUR OWN HOTSPOT, and only with its downlink already running.
 Example: --track --rf 2 --steps d:0:300,bd:0:300,bd:255:auto,bd:t:27980,bd:0:300,bds::1500,-:0:*
 Example: --steps d:20%:300,bd::200,bd:255:1200,bd:130%:300,bd:100%:27000,bds:0:1500,-:20%:*
 """
@@ -62,14 +66,14 @@ END = ['no transmission since', 'key-down', 'time limit', 'the TX state changed 
        'no RF: unknown entry in the stock table', 'ended by the DSP (its own time limit)', 'refused: no DMR ID set (993)',
        'refused: the learnt value is far above the start value (antenna, battery?)', 'refused: the learnt value is older than 10 minutes',
        'ended: the power DAC could not be set back in time (SPI blocked)',
-       'refused: the steps of variant R break a rule', 'refused: --track or --mod with values out of range']
+       'refused: the steps of variant R break a rule', 'refused: --track, --mod or --align with values out of range']
 PWR = ['H', 'M', 'L', 'EL']
 
 
 def decode(raw):
     d = dict(zip(NAMES, struct.unpack(FMT, raw)))
     if d['magic'] != 0x31594B53:
-        sys.exit('this is not the slot rhythm test firmware (991 Version must show V2.15-T7)')
+        sys.exit('this is not the slot rhythm test firmware (991 Version must show V2.15-T8)')
     return d
 
 
@@ -104,6 +108,7 @@ def show_curve(raw):
 
 BAND, DRV, SOFT, DAC, TRACK, AUTO, MAXST = 1, 2, 4, 8, 16, 32, 16
 HPC, HPC_MAGIC = CURVE + 0x18, 0x48500000
+ALIGN, ALIGN_MAGIC, ALIGN_US = CURVE + 0x14, 0x414C0000, 1200      # hook.c sk_align
 
 
 def dac(text, learnt):
@@ -254,6 +259,14 @@ def show_track(d):
               f"{d['n_wait']} ms without a burst announced; first symbol {d['sym_us']} us after RF start, --lat {d['lat_us']}")
 
 
+def show_align(raw):
+    n, spread, age, wait, us = struct.unpack('<4Ii', raw)
+    why = {1: 'in time', 2: 'no RF: no downlink heard on this channel', 3: 'no RF: the last downlink burst is too old', 4: 'no RF: fewer than 3 downlink bursts',
+           5: 'no RF: the downlink bursts disagree', 6: 'no RF: the transmitter did not come up within 1 s'}.get(n & 255)
+    if why:
+        print(f"last --align: {why}; {n >> 8} downlink bursts, {spread} us apart at most, the last {age} ms before, waited {wait / 48:.2f} ms, delays {us} us")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--port')
@@ -278,6 +291,7 @@ def main():
     ap.add_argument('--mod', action='store_true')
     ap.add_argument('--sym', type=int, default=1950)
     ap.add_argument('--lat', type=int, default=0)
+    ap.add_argument('--align', type=int, nargs='?', const=ALIGN_US)
     ap.add_argument('--space', type=int, default=250)
     ap.add_argument('--shift', type=int, default=0)
     argv = sys.argv[1:]
@@ -293,6 +307,8 @@ def main():
         ap.error('--track and --mod need --steps')
     if a.mod and (a.on + a.off != 60000 or not 0 <= a.sym <= 5000 or not -10000 <= a.lat <= 10000):
         ap.error('--mod: period 60000, --sym 0 .. 5000, --lat -10000 .. 10000')
+    if a.align is not None and (not a.mod or not -5000 <= a.align <= 20000):
+        ap.error('--align: -5000 .. 20000 us, with --mod')
     if a.hold and (not a.track or not 1 <= a.hold <= 60):
         ap.error('--hold: 1 .. 60, with --track')
     if a.track and not 500 <= a.tau <= 6000:
@@ -318,7 +334,7 @@ def main():
     if a.op == 'arm' and a.variant == 'R':
         if not d['l_ok']:
             sys.exit('nothing learnt yet: one ordinary DMR transmission of at least 2 s first')
-        ramp = (pack_steps(*free(d['l_d1'], a.steps, a.rf, a.on + a.off, a.tau), a.track + 2 * a.mod) if a.steps else
+        ramp = (pack_steps(*free(d['l_d1'], a.steps, a.rf, a.on + a.off, a.tau), a.track + 2 * a.mod + 4 * (a.align is not None)) if a.steps else
                 pack_steps(*soft(d['l_d1'], a.up, a.gap, a.lead, a.down, a.tail, a.split, a.on, a.off)))
         if a.track and not any(ramp[4 + 4 * i] & TRACK for i in range(ramp[0])):
             sys.exit('--track: no step with DAC t')
@@ -347,6 +363,11 @@ def main():
                     sys.exit('the steps did not arrive as sent: not armed')
                 cmd(s, f"ZW {ADDR + 0x80:08X},{struct.pack('<2Hh', a.tau, a.sym, a.lat).hex().upper()}")
                 cmd(s, f'ZW {ADDR + 0xE8:08X},{a.hold:02X}')
+                if a.align is not None:
+                    v = struct.pack('<I', ALIGN_MAGIC | (a.lat + a.align & 0xFFFF))
+                    cmd(s, f'ZW {ALIGN:08X},{v.hex().upper()}')
+                    if mem(ALIGN, 4) != v:
+                        sys.exit('the delay did not arrive as sent: not armed')
             cmd(s, f'ZW {ADDR + 4:08X},01')
         d = read()
     show(d)
@@ -361,6 +382,7 @@ def main():
     if n < 1 << 24:                              # every digital key-up, the last one
         print(f"modulator hand-over, last digital key-up: {n} blocks, {late} packed too late by the stock (a phase jump each up to V2.15-T6), "
               f"{jump} of them after the modulator had read old samples, {miss} too late in spite of the early copy, least lead {lead} samples of 24")
+    show_align(mem(CURVE + 0xE4, 20))
     show_curve(mem(CURVE, 0xC8))
 
 

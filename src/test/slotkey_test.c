@@ -75,7 +75,8 @@ static int inside, stretch;                      /* ticks lost inside the interr
 #define LOCK(f) (*(f) = 1, locked++)
 #define UNLOCK(f) ((void)(f), locked--)
 #define TXCFG txcfg_
-static uint32_t skc_on, skc_boost;
+static uint32_t skc_on, skc_boost, skc_live = 7, live0;
+#define SKC_LIVE skc_live
 #define SKC_BOOST skc_boost
 /* the DAC over the SPI from the interrupt */
 static int spi_stuck, rev = 3, spi_bad, spi_rx; static uint8_t dacsh[8]; static uint32_t spi_reg;
@@ -136,7 +137,7 @@ static int keyup(int other)
     int r;
     if (want) { sk.arm = 1; if (!old) sk_lms = DSP_MS; }
     txcfg_[15] = 0;
-    r = sk_prep(other);
+    r = sk_prep(other); live0 = skc_live;
     if (r == 1) txcfg_[15] = sk_mark();
     dac1 = dac2 = -1; stock_apc = stock_kd = 0; nlg = 0; rxtx = 2; txp[0x15] = 8;
     if (r == 2) return r;
@@ -486,6 +487,9 @@ int main(void)
             kd = now + 1; now++; keydown(); k += last_rf_after(kd) + (band != 4) + (tmr_armed != 0) + (sk.run != 0) + (dac1 != 0) + (skc_boost != 0);
         }
         busy_p = 0; dsp_on = 0; ck("3000 key-downs at any moment: anything afterwards", k, 0);
+        sk.opt = SKO_MOD | SKO_ALIGN; ck("aligned to a downlink: taken", keyup(0), 1); ck("  the DSP is told (bits 1, 3, 4)", (int)(sk_mark() & 0xFF), 2 | 8 | 16); ck("  clock not running before it", (int)live0, 0);
+        live(now + MS(70)); ck("  live: the DSP may begin", (int)skc_live, 1); keydown(); live(now + MS(1)); sk.opt = SKO_MOD; keyup(0); ck("  the next key-up begins at 0 again", (int)live0, 0); ck("  and is not aligned", (int)(sk_mark() & 16u), 0); live(now + MS(5)); keydown(); live(now + MS(1));
+        sk.opt = SKO_ALIGN; ck("aligned without a call: refused", keyup(0), 2); ck("  reason", sk.end, SKE_OPT); sk.opt = 8; ck("unknown option: refused", keyup(0), 2); sk.opt = 3;
         sk.st[6].us -= 1000; ck("another period than 60 ms: refused", keyup(0), 2); sk.st[6].us += 1000; sk.opt = 0; pub_skew = 0;
     }
     sk.variant = 'B'; ndl = 0; keyup(0); run_to(now + MS(500)); ck("variant B leaves the DAC alone", ndl, 0); keydown();

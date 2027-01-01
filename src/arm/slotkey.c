@@ -42,6 +42,8 @@
  *    due is left out.
  *  - SKO_MOD: the DSP sends real DMR bursts, one every 60 ms, and says when the next one begins (SKC_SYM). The gap is made so long
  *    that it fits; no burst announced: no RF.
+ *  - SKO_ALIGN, with SKO_MOD: the DSP puts the call in time with the downlink it heard last, same timeslot, same time (hook.c sk_align).
+ *    Without one it ends the key-up, no RF. It begins only when our clock runs (SKC_LIVE), so that no burst is lost at the start.
  * Everything else (FM, D-STAR, YSF, NXDN, P25, M17, hotspot, data jobs, DMR with the test not armed) takes the stock way.
  *
  * Controlled over USB with tools/slotkey.py (needs the development CAT commands, which SLOTKEY=1 includes). */
@@ -74,6 +76,7 @@
 #endif
 #ifndef SK_HOST
 #define SKC_ON     (*(volatile uint32_t *)0x80001C04u) /* hook.c sk_out: when the next burst is switched on, a compare value */
+#define SKC_LIVE   (*(volatile uint32_t *)0x80001C1Cu) /* hook.c: 1 = the clock runs, bursts can go out */
 #define SKC_BOOST  (*(volatile uint32_t *)0x80001C0Cu) /* hook.c sk_out: not 0 = the DAC stands above the learnt value */
 #define SPI_IDLE   (*(volatile uint8_t *)0xC235E315u == 1u)   /* the stock's SPI0 task: 1 idle, 2 a transfer runs */
 #define SPI_FLG    (*(volatile uint32_t *)0x01C41010u) /* bit 9: transmit buffer empty */
@@ -116,6 +119,7 @@
 #define SK_BOOST_US 2000u
 #define SKO_TRACK  1u
 #define SKO_MOD    2u
+#define SKO_ALIGN  4u
 #define SK_ADC_CH  11u
 #define SK_SETTLE  (4u * TICKS_MS)              /* flat part: measured no earlier than this */
 #define SK_QUIET   (3u * TICKS_MS / 4u)         /* no scan this long before a DAC value */
@@ -230,7 +234,7 @@ int sk_prep(int other)
     uint8_t p = TXP[6];
     if (sk.run) { sk.run = 0; TMR_STOP(); D_SEND(sk.d_off); }     /* a key-up without a key-down before it: the stock's states rule it out */
     sk_on = 0; sk_dmr = 0; sk_dead = 0; sk_n = 0;
-    SKC_ON = SKC_NONE; SKC_BOOST = 0; sk_fl = 0; sk_ts_ok = 0; sk_wait = 0; sk_adj = 0;
+    SKC_ON = SKC_NONE; SKC_BOOST = 0; SKC_LIVE = 0; sk_fl = 0; sk_ts_ok = 0; sk_wait = 0; sk_adj = 0;
     if (other || TXP[5] != 2u || !target_dmr()) return 0;
     if (!sk.arm) { sk_dmr = TXCFG[3] != 0; sk_t0 = DSP_MS; return 0; }     /* no DMR ID: it is a D-STAR key-up (hook.c) */
     sk.arm = 0;                                 /* for this key-up only */
@@ -245,13 +249,13 @@ int sk_prep(int other)
     if ((uint32_t)sk.l_d1 * 2u > (uint32_t)sk.l_d0 * 3u) { sk.end = SKE_HIGH; return 2; }      /* the loop had to push: bad load or battery */
     if (sk.variant == 'R' && !steps_ok()) { sk.end = SKE_STEPS; return 2; }
     if (sk.variant != 'R') sk.opt = 0;
-    if (sk.opt > 3u || ((sk.opt & SKO_TRACK) && (sk.tau_us < 500u || sk.tau_us > 6000u || !sk.l_th[1] || sk.l_th[1] <= sk.l_th[2] || (sk.hold && !sk.l_tgt)))
+    if (sk.opt > 7u || (sk.opt & (SKO_MOD | SKO_ALIGN)) == SKO_ALIGN || ((sk.opt & SKO_TRACK) && (sk.tau_us < 500u || sk.tau_us > 6000u || !sk.l_th[1] || sk.l_th[1] <= sk.l_th[2] || (sk.hold && !sk.l_tgt)))
         || ((sk.opt & SKO_MOD) && (sk.sym_us > 5000u || sk.lat_us < -10000 || sk.lat_us > 10000 || sk_period != 60000u))) { sk.end = SKE_OPT; return 2; }
     sk_on = 1;
     return 1;
 }
 /* TXCFG word 15 of that key-up: the DSP's own limit, ms from key-up (about 0.2 s before "live") */
-uint32_t sk_mark(void) { return 2u | (sk.opt & SKO_MOD ? 8u : 0u) | ((uint32_t)sk.max_s * 1000u + 600u) << 8; }
+uint32_t sk_mark(void) { return 2u | (sk.opt & SKO_MOD ? 8u : 0u) | (sk.opt & SKO_ALIGN ? 16u : 0u) | ((uint32_t)sk.max_s * 1000u + 600u) << 8; }
 
 /* instead of the stock's "PA on": its value, not sent (c00ac9f0) */
 void sk_pa(void)
@@ -337,6 +341,7 @@ void sk_live(void)
     sk.run = 1;
     TMR_START((uint32_t)sk.pre_ms * TICKS_MS);
     SKC_ON = sk_wait ? SKC_NONE : rf_due();
+    SKC_LIVE = 1;
     UNLOCK(f);
 }
 
