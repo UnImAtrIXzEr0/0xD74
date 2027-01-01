@@ -196,7 +196,7 @@ int main(int argc, char **argv)
     /* the call's text: 1 to 4 blocks, in the LSF and then one block per superframe in turn; a receiver that comes a second
        late gets it as well; it is told once */
     for (int nb = 1; nb <= 4; nb++) for (int late = 0; late < 2; late++) {
-        static const char *full = "Dennis, JO42 near Hannover, TH-D74 with Kenwouldn't  ";      /* 52 */
+        static const char *full = "Dieter, JO00 near Anywhere, TH-D74 with Kenwouldn't  ";      /* 52 */
         char want[64];
         int16_t b[24];
         int len = nb * 13 - (nb == 4 ? 2 : 5), blocks = 0, guard = 0;   /* the last block not full: spaces fill it */
