@@ -13,9 +13,9 @@
 int main()
 {
     static const char *texts[] = {
-        "D", "DL1ABC", "DL1ABC Alex", "DB2OE Dennis", "DL1ABC Alexander", "DL1ABC Alexander Berlin",
+        "D", "DL1ABC", "DL1ABC Alex", "DL0XY Dieter", "DL1ABC Alexander", "DL1ABC Alexander Berlin",
         "DL1ABC Alexander Berlin JO62QMx", "2E0ABC Sam", "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}",
-        "DL1ABC J\xC3\xB6rg", "DB2OE M\xC3\xBC\xC3\x9Fig K\xC3\xB6ln", "\xC3\x84\xC3\x96\xC3\x9C\xC3\xA4\xC3\xB6\xC3\xBC\xC3\x9F 27 Zeichen lang.."
+        "DL1ABC J\xC3\xB6rg", "DL0XY M\xC3\xBC\xC3\x9Fig K\xC3\xB6ln", "\xC3\x84\xC3\x96\xC3\x9C\xC3\xA4\xC3\xB6\xC3\xBC\xC3\x9F 27 Zeichen lang.."
     };
     for (unsigned t = 0; t < sizeof texts / sizeof texts[0]; t++) {
         unsigned char blocks[28];

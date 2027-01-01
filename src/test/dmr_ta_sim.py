@@ -10,10 +10,10 @@ encrypted call stays silent also while the alias leaves it without an embedded L
 import os, re, subprocess, sys, tempfile
 
 CASES = [
-    (0, 'DB2OE Dennis JO43', 2, None, 0, 'DB2OE Dennis JO43'),
+    (0, 'DL0XY Dieter JO00', 2, None, 0, 'DL0XY Dieter JO00'),
     (0, 'DL1ABC Alexander Berlin JO62QMx', 5, None, 0, 'DL1ABC Alexander Berlin JO62QMx'),    # four blocks in a row
-    (3, 'DB2OE J\u00f6rg', 2, 'DB2OE M\u00fcller', 0, 'DB2OE Mueller'),   # block 1 is the same in both texts
-    (6, 'DB2OE J\u00f6rg M\u00fc\u00dfig K\u00f6ln', 3, None, 0, 'DB2OE Joerg Muessig Koeln'),   # UTF-8, length in octets
+    (3, 'DL0XY J\u00f6rg', 2, 'DL0XY M\u00fcller', 0, 'DL0XY Mueller'),   # block 1 is the same in both texts
+    (6, 'DL0XY J\u00f6rg M\u00fc\u00dfig K\u00f6ln', 3, None, 0, 'DL0XY Joerg Muessig Koeln'),   # UTF-8, length in octets
     (1, 'D', 2, None, 0, 'D'),
     (0, 'DL1ABC Alexander Berlin', 2, None, 0x40, 'DL1ABC Alexander Berlin'),
     (0, 'DL1ABC Alexander Berlin', 5, None, 0x40, 'DL1ABC Alexander Berlin'),
@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory() as d:
             shown = re.findall(r'DMR talker alias band (\d) from (\d+): block \d -> "(.*)" \(callsign', out)
             frames = int(re.search(r'vocoder: frames in (\d+)', out).group(1))
             ok = bool(shown) and shown[-1] == (str('AB'.index(band)), '2621234', want) and frames == base[band, svc]
-            others = [s[2] for s in shown if s[2] not in (want, 'DB2OE Joerg')]
+            others = [s[2] for s in shown if s[2] not in (want, 'DL0XY Joerg')]
             ok = ok and not others
             bad += not ok
             print(f"{'ok  ' if ok else 'FAIL'} band {band} format {fmt} every {every} svc {svc:#x}: "
