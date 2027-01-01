@@ -19,7 +19,8 @@ see [README](README.md#what-has-been-tested).
 - **Menu 996 is now Frequency Trim** and corrects the radio's reference oscillator: both bands, transmit and receive, in every mode, FM and
   D-STAR included. −20 to +20 steps of 0.068 ppm (30 Hz at 433 MHz, measured on one radio), 0 by default. Kenwood's factory value is not changed.
   It replaces Digital TX Trim, which moved only digital key-ups, by the same Hz on every band. **A value set there counts as 0: set it
-  anew.** Going back to V2.15 or before, set 996 anew too: it would read the steps as Hz (+5 as +250 Hz). Receive was measured on a radio; transmit with a trim set was not yet.
+  anew.** Going back to V2.15 or before, set 996 anew too: it would read the steps as Hz (+5 as +250 Hz). Measured on one radio: receive, and transmit in FM and the
+  digital modes.
 - **Power-on logo:** *Kenwouldn't. So we did.*, dark on cream, in place of the `0xD74` lettering.
 - **Codeplug editor:** new colours, heading and icon to match. Warnings are now red, confirmations green.
 - **README:** what this fork changed, what was tested by whom, credits, new pictures of the editor, and generated illustrations of the
