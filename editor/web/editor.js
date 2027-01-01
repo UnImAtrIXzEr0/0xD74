@@ -213,7 +213,7 @@ export class State {
   /** what the radio held, as a file */
   backup_file() { this.download(this.backup_name(), this.base, 'application/octet-stream'); }
   /** ...-unfinished: what a write that broke off left behind, not a state to go back to */
-  backup_name() { return stamp('before-write-%Y-%m-%d-%H%M%S') + (this.unfinished ? '-unfinished' : '') + '.od74'; }
+  backup_name() { return stamp('before-write-%Y-%m-%d-%H%M%S') + (this.unfinished ? '-unfinished' : '') + '.kw74'; }
 
   /** every write: the browser keeps what the radio held (Backups). file: it is saved as a file instead, here, while the
    *  click still lets the page save one; a later download could be blocked without a word */
@@ -435,7 +435,7 @@ export class State {
       if (path === '/api/state') return this.view();
       if (path === '/api/job') return this.job;
       if ((path === '/api/file' || path === '/api/csv') && this.img === null) throw new CodeplugError('No codeplug is open.');
-      if (path === '/api/file') return { name: `codeplug-${st}.od74`, data: this.img, type: 'application/octet-stream' };
+      if (path === '/api/file') return { name: `codeplug-${st}.kw74`, data: this.img, type: 'application/octet-stream' };
       if (path === '/api/csv') return { name: `channels-${st}.csv`, data: this.csv(), type: 'text/csv; charset=utf-8' };
       throw new CodeplugError('Not found.');
     });

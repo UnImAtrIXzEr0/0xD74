@@ -14,7 +14,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
 import serial                                                           # noqa: E402
 from serial.tools import list_ports                                     # noqa: E402
 import install                                                          # noqa: E402
-import od74patch                                                        # noqa: E402
+import kenwouldnt_patch                                                        # noqa: E402
 import thd74flash as tf                                                 # noqa: E402
 
 
@@ -187,11 +187,11 @@ def run(name, expect, answers=("yes",), argv=(), once="", **k):
 UPDATER = sys.argv[1]
 install.OUT = Path(tempfile.mkdtemp()) / "install"      # never the folder a real installation reads
 stock = install.load_updater(Path(UPDATER))
-WANT = {"new": od74patch.apply(install.PATCH, stock), "stock": {n: stock[n] for n in od74patch.PARTS}}
+WANT = {"new": kenwouldnt_patch.apply(install.PATCH, stock), "stock": {n: stock[n] for n in kenwouldnt_patch.PARTS}}
 serial.Serial = Port
 list_ports.comports = lambda: [] if R.state == "off" else [Info]
 GOOD = ["off", "prog", "off", "prog", "off", "normal"]
-DONE = ["running Kenwouldn't " + od74patch.read(install.PATCH)[0]["version"]]
+DONE = ["running Kenwouldn't " + kenwouldnt_patch.read(install.PATCH)[0]["version"]]
 DENIED = "[Errno 13] could not open port sim: [Errno 13] Permission denied: 'sim'"
 BUSY = "[Errno 16] could not open port sim: [Errno 16] Device or resource busy: 'sim'"
 res = [

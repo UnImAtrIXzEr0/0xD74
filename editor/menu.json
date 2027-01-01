@@ -5287,7 +5287,7 @@
 "group": "Digital",
 "sub": "Digital Modes",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 4324,
 "size": 8,
 "note": ""
@@ -5299,7 +5299,7 @@
 "group": "Digital",
 "sub": "Digital Modes",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 4324,
 "size": 8,
 "note": ""
@@ -5311,7 +5311,7 @@
 "group": "Digital",
 "sub": "Digital Modes",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 4324,
 "size": 8,
 "note": ""
@@ -5323,7 +5323,7 @@
 "group": "Digital",
 "sub": "Digital Modes",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 4324,
 "size": 8,
 "note": ""
@@ -5335,7 +5335,7 @@
 "group": "Digital",
 "sub": "Digital Modes",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 6016,
 "size": 8,
 "note": ""
@@ -5347,7 +5347,7 @@
 "group": "Digital",
 "sub": "Digital Modes",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 6136,
 "size": 8,
 "note": ""
@@ -5359,7 +5359,7 @@
 "group": "Digital",
 "sub": "Pager",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 4344,
 "size": 8,
 "note": ""
@@ -5371,7 +5371,7 @@
 "group": "Digital",
 "sub": "Pager",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 4344,
 "size": 8,
 "note": ""
@@ -5383,7 +5383,7 @@
 "group": "Digital",
 "sub": "Pager",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 6016,
 "size": 8,
 "note": ""
@@ -5395,7 +5395,7 @@
 "group": "Digital",
 "sub": "Pager",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 6016,
 "size": 8,
 "note": ""
@@ -5407,7 +5407,7 @@
 "group": "Digital",
 "sub": "Rubrics",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 6024,
 "size": 12,
 "note": ""
@@ -5419,7 +5419,7 @@
 "group": "Digital",
 "sub": "Rubrics",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 6024,
 "size": 12,
 "note": ""
@@ -5431,7 +5431,7 @@
 "group": "Digital",
 "sub": "Rubrics",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 6024,
 "size": 12,
 "note": ""
@@ -5443,7 +5443,7 @@
 "group": "Digital",
 "sub": "Rubrics",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 6024,
 "size": 12,
 "note": ""
@@ -5455,7 +5455,7 @@
 "group": "Digital",
 "sub": "Rubrics",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 6024,
 "size": 12,
 "note": ""
@@ -5467,7 +5467,7 @@
 "group": "Digital",
 "sub": "Rubrics",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 6024,
 "size": 12,
 "note": ""
@@ -5479,7 +5479,7 @@
 "group": "Digital",
 "sub": "Rubrics",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 6024,
 "size": 12,
 "note": ""
@@ -5491,7 +5491,7 @@
 "group": "Digital",
 "sub": "Rubrics",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 6024,
 "size": 12,
 "note": ""
@@ -5503,7 +5503,7 @@
 "group": "Digital",
 "sub": "Rubrics",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 6024,
 "size": 12,
 "note": ""
@@ -5515,7 +5515,7 @@
 "group": "Digital",
 "sub": "Rubrics",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 6024,
 "size": 12,
 "note": ""
@@ -7667,7 +7667,7 @@
 "group": "Configuration",
 "sub": "System",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 4324,
 "size": 8,
 "note": ""
@@ -7679,7 +7679,7 @@
 "group": "Configuration",
 "sub": "System",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 4336,
 "size": 8,
 "note": ""
@@ -7691,7 +7691,7 @@
 "group": "Configuration",
 "sub": "System",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 4344,
 "size": 8,
 "note": ""
@@ -7703,7 +7703,7 @@
 "group": "Configuration",
 "sub": "System",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 4324,
 "size": 8,
 "note": ""
@@ -7715,7 +7715,7 @@
 "group": "Configuration",
 "sub": "System",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 4332,
 "size": 4,
 "note": ""
@@ -7727,7 +7727,7 @@
 "group": "Configuration",
 "sub": "System",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 4332,
 "size": 1,
 "note": ""
@@ -7739,7 +7739,7 @@
 "group": "Configuration",
 "sub": "System",
 "conf": "H",
-"type": "od74",
+"type": "own",
 "addr": 4344,
 "size": 8,
 "note": ""

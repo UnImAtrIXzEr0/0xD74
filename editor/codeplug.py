@@ -1,4 +1,4 @@
-"""TH-D74 settings memory (320 KB, RAM mirror 0xC0C00000 on the radio) -> memory channels and 0xD74 settings.
+"""TH-D74 settings memory (320 KB, RAM mirror 0xC0C00000 on the radio) -> memory channels and Kenwouldn't settings.
 
 Format checked against the radio's own ME command on 473 channels, and the tone fields with FO on a VFO (2026-12-17).
 The mode rules are the firmware's (src/arm/ui.c parse_ur, name_word, rx_mode); editor/test_codeplug.py compares the two.
@@ -697,14 +697,14 @@ def menu_text(img, m):
         return m.get('display', {}).get(str(v), str(v))
     if t == 'vfo':
         return f'{v[0]} - {v[1]} MHz'
-    return v or ('Not set' if t == 'od74' else '')
+    return v or ('Not set' if t == 'own' else '')
 
 
 def menu_ranges(m):
     t, a = m['type'], m.get('addr')
     if t == 'aprscall':
         return [(0x1200, 0x1209)]
-    if t == 'od74':
+    if t == 'own':
         return [(0x10EC, 0x10EE)] if m['id'] in ('996', '997') else [(a, a + (12 if m['id'] in RUBRIC_IDS else 8))]
     return [(a, a + m['size'])]
 
@@ -758,7 +758,7 @@ def set_menu(img, sid, value):
         if not band[0] <= lo <= hi < band[1]:
             raise ValueError(f'{m["label"]}: from {band[0]} to {band[1] - 1} MHz, lower first.')
         out[a:a + 8] = struct.pack('<II', lo * 1_000_000, (hi + 1) * 1_000_000)
-    else:                                               # 0xD74, as src/arm/menu.c and trim.c do it
+    else:                                               # our own menus, as src/arm/menu.c and trim.c do it
         sid = m['id']
         ric, nx = pair(img, 0x10E4) or 0, pair(img, 0x10F8) or 0
         if sid == '992':
