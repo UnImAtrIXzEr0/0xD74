@@ -36,12 +36,20 @@ typedef struct {
     int16_t  search;     /* +/- timing search (samples) */
     int8_t   burst;      /* 0 = A (has sync), 1..5 = B..F (flywheel), -1 = data burst */
     int8_t   used;
+    int8_t   fly;        /* burst A where it is due, its sync word not found by the detector: the n-th such superframe in a row */
     int8_t   ms;         /* the sync that started it: 0 BS-sourced, 1 MS-sourced */
     uint32_t sf;         /* superframe id */
     int8_t   have_lv;    /* g,b valid */
     float    g, b;       /* symbol scale / offset from the superframe's sync */
+    float    fr;         /* and the part of a sample behind d */
     int8_t   st, d;      /* 1 = timing (d samples) found and, voice burst: levels, the symbols are next; LC burst: bits in lc_m, lc_run is next */
 } dmr_pend_t;
+
+typedef struct {         /* a slot's burst clock (dmr_rx.c slot_clock) */
+    uint32_t t;          /* the last burst's place, as it was planned */
+    float    off, rate;  /* where it lay from there, samples; samples per burst the sender's clock runs off ours */
+    int      n;          /* bursts in it, 0 = none */
+} dmr_clk_t;
 
 typedef struct {
     float    xin[256];           /* raw input ring for the FIR, mirrored (i, i+128) */
@@ -51,6 +59,7 @@ typedef struct {
        like variance during silence), recomputed exactly once per 24 symbols */
     double   ph_s[DMR_SPS][1 + DMR_MAXAUX], ph_q[DMR_SPS][1 + DMR_MAXAUX];
     float    y[DMR_RB];          /* matched-filter output ring */
+    const float *taps;           /* the matched filter (dmr_rx_filter) */
     uint32_t t;                  /* number of filtered samples produced */
     /* sync peak tracking */
     int      trk;
@@ -60,8 +69,10 @@ typedef struct {
     int      trk_ms;
     /* pending burst decodes */
     dmr_pend_t pend[DMR_MAXPEND];
+    dmr_clk_t clk[2];
     /* stats */
     uint32_t n_sync_voice, n_sync_data, n_voice_bursts, n_frames;
+    uint32_t n_sync_fly;             /* of n_sync_voice: burst A taken where it was due */
     uint32_t n_lc_ok, n_lc_bad;
     uint8_t  emb[2][128];            /* embedded LC fragments of voice bursts B..E, as received (4 x 32 bits), per slot */
     int      emb_n[2];               /* fragments collected, -1 = wait for a first one */
@@ -124,8 +135,13 @@ typedef struct {
 } dmr_rx_t;
 
 void dmr_rx_init(dmr_rx_t *rx, dmr_voice_cb vcb, dmr_event_cb ecb, void *ctx);
+void dmr_voice_rows(const unsigned char dib[36], char fr[4][24]);   /* a 72-bit voice frame -> rows for the vocoder */
+int  dmr_voice_soft(char fr[4][24], const unsigned char rh[36], const unsigned char rl[36]);
 void dmr_rx_process(dmr_rx_t *rx, const int16_t *x, int n);
 void dmr_rx_restart(dmr_rx_t *rx);   /* after skipping input (idle band) */
+/* the matched filter: 0 = root-raised cosine alpha 0.2 (DMR, YSF; P25 and M17 beside them), 1 = alpha 0.5, what the M17
+   specification asks of a receiver (2.2.0, 4FSK Generation), for a channel that is M17 only */
+void dmr_rx_filter(dmr_rx_t *rx, int m17);
 /* a clean 33-byte burst from an MMDVM host (terminal mode): voice (burst 0 = A .. 5 = F) -> voice_cb; a data burst
    (voice = 0) with an LC header / terminator -> lc_cb */
 void dmr_rx_bits(dmr_rx_t *rx, const uint8_t b[33], int voice, int burst);

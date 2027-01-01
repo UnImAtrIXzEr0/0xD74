@@ -24,6 +24,12 @@ int main(int argc, char **argv)
             printf("  CSD1 %s", v ? "ok" : "FAIL");
             if (v) printf(" src '%.10s' dst '%.10s'", pl.getSource(), pl.getDest());
             if (!v) bad++;
+        } else if (fich.getDT() == YSF_DT_VD_MODE1) {      // ysf_tx_test's frames.bin.vd1
+            bool v = pl.processVDMode1Data(d, fich.getFN());
+            unsigned int e = pl.processVDMode1Audio(d);
+            printf("  DCH %s  VCH FEC errors %u", v ? "ok" : "FAIL", e);
+            if (fich.getFN() == 0 && !v) bad++;        // processVDMode1Data answers true for FN 0 only
+            if (e) bad++;
         } else {
             bool v = pl.processVDMode2Data(d, fich.getFN());
             unsigned int e = pl.processVDMode2Audio(d);

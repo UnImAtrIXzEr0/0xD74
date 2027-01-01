@@ -34,7 +34,7 @@ C2="$COMMON -pds=1 -pds=112 -pds=176 -pds=179 -pds=552 -I/src/codec2/c2_sys -I/s
 cc() {   # flags, source, object name
     $CL $1 $TIINC --asm_directory=$O/asm --output_file=$O/$3.obj -c $2 || { echo "FAILED: $2"; exit 1; }
 }
-for f in dsp/hook dmr_rx dmr_tx ysf_rx ysf_tx golay24 nxdn_rx nxdn_tx k5 m17 m17_rx m17_tx p25_rx p25_tx \
+for f in dsp/hook dmr_rx dmr_tx ysf_rx ysf_tx golay24 ambe_soft nxdn_rx nxdn_tx k5 m17 m17_rx m17_tx p25_rx p25_tx \
          vocoder/voc vocoder/agc vocoder/mini_libc vocoder/imbe vocoder/imbe_tab vocoder/imbe_enc; do
     cc "$MAIN" /src/$f.c $(basename $f)
 done

@@ -43,6 +43,8 @@ typedef struct {
     int      active;
     uint32_t ts;                 /* sample time of the last FSW symbol */
     float    g, c;               /* level fit from the FSW (g < 0: inverted) */
+    float    tfr, trate, ready_frac;   /* the call's frame clock: where in a sample the next frame is due, samples per frame off ours; frac of the frame collected */
+    int      tn;                 /* sync words in it */
     float    frac;               /* fractional timing offset (samples, -0.5..0.5) */
     float    start_c2;
     int      nsym;
@@ -64,6 +66,7 @@ typedef struct {
     int      sacch_mask;
     unsigned src, dst;
     int      grp, in_call;
+    int      enc;                /* the call's cipher type (VCALL octet 7, bits 7-6; 0 = none): not 0 = shown, not played */
     /* stats */
     uint32_t n_sync, n_fly, n_lich_ok, n_lich_bad, n_sacch_ok, n_sacch_bad;
     uint32_t n_facch_ok, n_facch_bad, n_hdr, n_term, n_vframes, n_late, n_early;

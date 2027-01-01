@@ -12,7 +12,19 @@ see [README](README.md#what-has-been-tested).
 ### Added
 - **Codeplug editor:** a backup can be put back, from the browser's list or from a file. It becomes a list of changes to look through before
   writing. Calibration, factory data and pairings are not touched.
+- **M17 caller behind a repeater or gateway:** if the repeater names the station it relays (Extended Callsign Data), the display and
+  LASTHEARD.CSV show that station instead of the repeater. Not tried on a radio yet.
 - **`tools/thd74dbg.py shot --read`:** a copy of the radio's screen from a normal build, by reading only. Not tried on a radio yet.
+
+- **M17 text messages** (Packet Mode, SMS): received ones come into the APRS message list, and a message to `M17` or `M17<callsign>`
+  goes out as a packet on an M17 channel. Checked symbol by symbol against libm17 on the PC. Not tried on a radio yet.
+- **M17 Channel Access Number:** a memory name with `CANn` (0 to 15) sends that number and plays only calls that carry it. Without it:
+  CAN 0 and every call, as before.
+- **M17:** the caller's position, if the call carries one, is shown as locator, distance and direction (`JO62QM 249km E`).
+- **M17:** the text in a voice call's META field is shown in the call's line. UR `M17BERT` sends the specification's bit error test signal.
+- **YSF:** calls in V/D mode 1 (voice with the wide data channel) are played and shown. They were silent. Data FR (pictures, messages)
+  stays unread. Checked against Yaesu's specification and MMDVMHost on the PC, not with a recording of a radio.
+- **DMR and NXDN:** an encrypted call shows `ENC` and `Encrypted` and stays silent. It was played as noise.
 
 ### Changed
 - **New name: Kenwouldn't** in the installer, the build script, the codeplug editor and the README. The folder on
@@ -37,7 +49,37 @@ see [README](README.md#what-has-been-tested).
 - **DMR:** the README now warns against transmitting on a shared two-slot repeater: the carrier stays on during the other timeslot, as it
   did before.
 
+- **Reception at the edge of range, all five modes.** A receiver that takes its timing from each frame's sync word alone follows the
+  noise in it. Now every call has a clock of its own: where its frames lie and how far the sender's clock runs off ours come from all
+  the sync words so far, and the symbols are read between two samples instead of at the nearest one. PC simulation with noise in the
+  FM channel (`src/test/fmchan.h`, C/N in 12.5 kHz, sender's clock 20 ppm off), not tried on a radio:
+  - **M17** (measured without a clock offset): 98.8 instead of 96.4 % of the frames at 5 dB, 95.7 instead of 90.8 % at 4.5 dB. Both bits of a symbol now weigh alike
+    in the decoder.
+  - **YSF:** 14 % fewer bit errors in the unprotected voice bits at 5 dB, 20 % fewer in the protected ones, whose three copies are
+    now weighed by how sure each is.
+  - **NXDN:** 10 to 20 % fewer voice bit errors at 6 to 8 dB, and the blocks that carry the IDs are lost 35 to 50 % less often.
+  - **DMR:** a voice superframe whose sync word was missed is no longer lost (360 ms of speech each time): at 5 dB 98.7 instead of
+    90.9 % of the voice frames arrive, at 6 dB 99.8 instead of 97.8 %. Each timeslot has its clock; 12 % fewer bit errors at 6 to 7 dB.
+  - **P25:** 20 to 30 % fewer voice bit errors at 5 to 7 dB. The timing is followed in steps finer than a sample and carried from one
+    data unit to the next.
+  `dmr_cn_test`, `p25_cn_test` and the option `-cn` of the M17, YSF and NXDN tests measure this.
+- **Voice error correction with the receiver's knowledge of each bit** (DMR, NXDN, YSF, P25). The vocoder's decoder takes the bits
+  as they are and corrects three in a Golay word, one in a Hamming word. The receiver knows which bits were close calls, and with
+  that the right word is found with four and five wrong bits too (`src/ambe_soft.c`). The same simulation: DMR frames played with a
+  wrong protected word 2.1 instead of 4.4 % at 5 dB, 0.4 instead of 1.0 % at 6 dB, and fewer frames muted; NXDN a third fewer;
+  P25 24 to 31 % fewer voice bit errors, 85.5 instead of 81.9 % of the frames without any at 6 dB. Bits without protection (25 of
+  an AMBE+2 frame's 49) stay as they are. When a call breaks off, about one more frame of noise (20 ms) gets past the vocoder's
+  mute than before. Not tried on a radio, DSP time estimated only.
+
 ### Fixed
+- **M17 reception:** only what the call's TYPE field calls 3200 bit/s voice is played (specification 2.2.0, both layouts of the field). A
+  frame whose sync word was found counts as received for the 240 ms limit, as the specification says.
+- **M17 reception:** on M17 channels the receiver uses the specification's own filter (root raised cosine 0.5) in place of the DMR one:
+  in the PC simulation 75.0 instead of 68.8 % of the frames at 4 dB C/N. Other channels keep the DMR filter.
+- **P25:** the header of a unit-to-unit call carried the destination as talk group. It now carries talk group 0.
+- **M17 reception, weak signals and dropouts:** a frame that cannot be decoded is no longer played as a burst of noise, and no longer ends
+  the call by a chance end flag. A call goes on over up to 240 ms without signal (spec 2.2.0; 120 ms before), and a frame whose sync word
+  was lost is still read. PC simulation only, not tried on a radio.
 - **A stray `0xE0` byte on the USB or Bluetooth port** no longer swallows CAT commands while menu 997 is Off.
 - **Installer:** it no longer reports success when the radio did not confirm the last step of a flash.
 - **Installer on Linux:** it no longer stops with "You may not use /dev/ttyACM..." when the radio changes to programming mode and the

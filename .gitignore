@@ -50,6 +50,8 @@ src/test/csbk_wave
 src/test/dmr_tx_test
 src/test/dmr_lc_test
 src/test/ysf_tx_test
+src/test/dmr_cn_test
+src/test/p25_cn_test
 src/test/ysf_mmdvm_check
 src/test/pocsag_tx_test
 src/test/pager_addr_test
@@ -74,6 +76,7 @@ src/test/nxdn_file
 src/test/pocsag_file
 src/test/m17_ref_check
 src/test/m17_tx_test
+src/test/m17_pkt_test
 src/test/c2_ref
 src/test/c2s_test
 src/test/c2s_test_dsp

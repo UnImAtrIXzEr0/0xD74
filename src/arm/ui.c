@@ -31,6 +31,9 @@
  * (src/dsp/hook.c txcfg_read(): a DV key-up is DMR / YSF only when the UR says so).
  */
 #include <stdint.h>
+#include "m17_text.h"
+#include "m17_pos.h"
+#include "pos.h"
 #include "dapnet.h"
 #include "../m17.h"
 
@@ -150,7 +153,8 @@ static uint32_t dmr_cc(uint32_t band)                                   /* memor
 
 /* ---- UR-field mode selector ---- */
 typedef struct { int kind, flco, slot; uint32_t dst, dst2; } urmode_t;   /* kind 0 D-STAR, 1 DMR, 2 YSF, 3 NXDN (slot = RAN),
-                                                                         4 M17 (dst/dst2 = destination text, 5 chars),
+                                                                         4 M17 (dst/dst2 = destination text, 5 chars;
+                                                                           slot = CAN),
                                                                          5 P25 (dst = talkgroup, or unit ID with flco 1;
                                                                            src = DMR ID) */
 
@@ -171,6 +175,10 @@ static void parse_ur(uint32_t band, urmode_t *m)
             if (i - 3 < 4) m->dst |= c << (8 * (i - 3)); else m->dst2 |= c << (8 * (i - 7));
         }
         m->kind = 4;
+        {   /* Channel Access Number: memory name "CANn", else 0 */
+            int can = name_word(band, "CAN", 15);
+            m->slot = can < 0 ? 0 : can;
+        }
         return;
     }
     if (n >= 2 && u[0] == 'U') {
@@ -333,12 +341,17 @@ static uint32_t rx_mode(uint32_t band)
    Filter, 0 = all calls (no group-call target, private calls); the UR's timeslot ("TG91" TS2, "TG91/1", memory name
    "... TS1") with TS / TG+TS Filter, 0 = both. A private-call UR ("PC262997") with TG / TG+TS Filter: only private calls
    to or from that ID (its answers), flagged by bit 5 (0xD74 12/2026: before, a private call let every call through).
-   Returns TG << 8 | TS << 6 | private << 5 for the RXCFG mode word. */
+   Returns TG << 8 | TS << 6 | private << 5 for the RXCFG mode word. On an M17 channel the TG field is the Channel
+   Access Number + 1 to play, 0 = any. */
 static uint32_t rx_filter(uint32_t band)
 {
     uint8_t cls = BAND_CLASS(band);
     uint32_t f = dmrmon_get(), r = 0;
     urmode_t m;
+    if (rx_mode(band) == RXM_M17) {             /* M17: a memory name with "CANn" plays that Channel Access Number only */
+        int can = name_word(band, "CAN", 15);
+        return can < 0 ? 0 : (uint32_t)(can + 1) << 8;
+    }
     if (f == 3u || (cls != 2 && cls != 3)) return 0;
     parse_ur(band, &m);
     if (m.kind != 1) return 0;
@@ -776,7 +789,7 @@ static void call_change(void) { lh_end(); ds_end(); }
 
 /* current DMR call (for the SD lookup answer, which arrives later from the Fs task) */
 static uint32_t dmr_src, dmr_dst;
-static int dmr_pc, dmr_p25, dmr_ts;
+static int dmr_pc, dmr_p25, dmr_ts, dmr_enc;     /* dmr_enc: the call is encrypted: shown, the DSP does not play it */
 static uint32_t dmr_nac;                        /* P25 call: NAC + 1 (p25_nac_rx is consumed by ur_update) */              /* dmr_ts: timeslot 1 / 2, 0 = unknown (and P25) */                     /* dmr_p25: the current call is P25 (same IDs, "P25 " prefix) */
 static void dmr_ds(int band, const char *call, const char *name)
 {
@@ -811,6 +824,7 @@ static void dmr_ds(int band, const char *call, const char *name)
     /* message line (20 chars): "Alex (Worldwide)"; the talkgroup's name is cut, never the person's, and is left out
        when fewer than 4 of its chars fit; without a name in DMR.DB the talkgroup's name alone */
     p = msg;
+    if (dmr_enc) p = put_s(p, "ENC ");
     if (ts) { *p++ = 'T'; *p++ = 'S'; *p++ = (char)('0' + ts); if ((name && name[0]) || (tg && tg[0])) *p++ = ' '; }
     if (name && name[0]) for (q = name; *q && p < msg + 20; ) *p++ = *q++;
     if (tg && tg[0]) {
@@ -834,7 +848,7 @@ static void dmr_ds(int band, const char *call, const char *name)
         b[0] = 0;
         if (!dmr_p25) *put_dec(put_s(put_dec(put_s(b, "TS"), (uint32_t)(dmr_ts ? dmr_ts : 2)), " CC"), RXCFG[3] >> (8 * (band & 1)) & 15u) = 0;
         else if (dmr_nac) *put_s(b, nac) = 0;
-        ds_lines(l1, b, name);
+        ds_lines(l1, b, dmr_enc ? "Encrypted" : name);
     }
     ds_call(band, my, dmr_p25 ? "P25 " : "DMR ", ur, 0, msg);
 }
@@ -845,7 +859,7 @@ static void dmr_msg(const volatile uint8_t *d)
     const char *call = 0, *name = 0;
     dmr_src = ((uint32_t)d[0] << 16) | ((uint32_t)d[1] << 8) | d[2];
     dmr_dst = ((uint32_t)d[3] << 16) | ((uint32_t)d[4] << 8) | d[5];
-    dmr_pc = (d[6] & 0x3F) == 3; dmr_p25 = 0; dmr_ts = d[11] <= 2 ? d[11] : 0;
+    dmr_pc = (d[6] & 0x3F) == 3; dmr_p25 = 0; dmr_ts = d[11] <= 2 ? d[11] : 0; dmr_enc = d[6] >> 7;
     if (lh.live && (lh.ysf || lh.src != dmr_src || lh.dst != dmr_dst)) call_change();   /* new call without an end */
     if (!lh.live) lh_start(0, d[7] & 1, dmr_src, dmr_dst, dmr_pc, 0);
     sd_dmr_lookup(dmr_src, &call, &name);         /* cached: names now; else asks the Fs task (ui_dmr_name later) */
@@ -862,7 +876,7 @@ static void p25_msg(const volatile uint8_t *d)
     const char *call = 0, *name = 0;
     dmr_src = ((uint32_t)d[0] << 16) | ((uint32_t)d[1] << 8) | d[2];
     dmr_dst = ((uint32_t)d[3] << 16) | ((uint32_t)d[4] << 8) | d[5];
-    dmr_pc = (d[6] & 0x3F) == 3; dmr_p25 = 1; dmr_ts = 0;
+    dmr_pc = (d[6] & 0x3F) == 3; dmr_p25 = 1; dmr_ts = 0; dmr_enc = d[6] >> 7;
     p25_nac_rx = 1u + ((((uint32_t)d[8] << 8) | d[9]) & 0xFFFu); p25_nac_band = d[7] & 1u; dmr_nac = p25_nac_rx;
     if (lh.live && (lh.ysf != 4 || lh.src != dmr_src || lh.dst != dmr_dst)) call_change();
     if (!lh.live) lh_start(4, d[7] & 1, dmr_src, dmr_dst, dmr_pc, 0);
@@ -921,7 +935,7 @@ static void ysf_msg(const volatile uint8_t *d)
 
 /* current NXDN call (for the SD lookup answer, as dmr_src ...) */
 static uint32_t nx_src, nx_dst;
-static int nx_grp, nx_ran;
+static int nx_grp, nx_ran, nx_enc;
 static void nxdn_ds(int band)
 {
     /* UR as the channel's: "NX202", "NX202/5" (RAN, if not 1), "N26363/6", "NXPC4128", "NXP41280" */
@@ -939,7 +953,8 @@ static void nxdn_ds(int band)
     if (name && name[0]) { for (s = name; *s && p < msg + 11; ) *p++ = *s++; p = put_s(p, " ("); p = put_s(p, ran); *p++ = ')'; }
     else p = put_s(p, ran);
     *p = 0;
-    ds_lines(nx_grp ? a : "Private Call", ran, name);
+    if (nx_enc) *put_s(put_s(msg, "ENC "), ran) = 0;     /* ciphered: shown, the DSP does not play it */
+    ds_lines(nx_grp ? a : "Private Call", ran, nx_enc ? "Encrypted" : name);
     ds_call(band, my, "NXDN", ur, 0, msg);
 }
 
@@ -947,7 +962,7 @@ static void nxdn_ds(int band)
 static void nxdn_msg(const volatile uint8_t *d)
 {
     nx_src = ((uint32_t)d[0] << 8) | d[1]; nx_dst = ((uint32_t)d[2] << 8) | d[3];
-    nx_grp = d[4] != 0; nx_ran = d[6] & 63;
+    nx_grp = d[4] != 0; nx_ran = d[6] & 63; nx_enc = d[6] >> 7;
     if (lh.live && (lh.ysf != 2 || lh.src != nx_src || lh.dst != nx_dst)) call_change();
     if (!lh.live) lh_start(2, d[5] & 1, nx_src, nx_dst, !nx_grp, 0);
     call_band = d[5] & 1; call_live = 1;
@@ -963,7 +978,8 @@ void ui_nxdn_name(uint32_t id)
     if (id == nx_src) call_do(CALL_NAME, 0);
 }
 
-/* M17 (DSP cmd 0x5F): src[6] dst[6] (base-40, big-endian), band, type hi, type lo, kind (0 LSF, 1 late entry) */
+/* M17 (DSP cmd 0x5F): caller[6] dst[6] (base-40, big-endian), band, type hi, type lo, kind (0 LSF, 1 late entry, 3 the call
+   shown, its caller behind the repeater known only now) */
 static void m17_call(const volatile uint8_t *in, char *out)    /* base-40 -> text, as libm17 (no 64-bit maths) */
 {
     static const char cmap[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/.";
@@ -988,6 +1004,33 @@ static void m17_call(const volatile uint8_t *in, char *out)    /* base-40 -> tex
     }
     out[n] = 0;
 }
+/* the call's text (META Text Data; the DSP sends it behind the call, m17_text_done): its first 20 characters stand in
+   the message line, as a D-STAR call's message does */
+static char m17_ct[21];
+static uint8_t m17_ct_band;
+/* the caller's position (META GNSS Position Data; m17_text_done): its locator, and with a position of our own how far and
+   which way ("JO62QM 249km E"). It stands in the message line while the call has no text */
+static char m17_cp[21];
+static uint8_t m17_cp_band;
+static int32_t m17_cp_lat, m17_cp_lon;
+static volatile uint8_t m17_cp_have;
+static void m17_cp_set(int own, int32_t lat0, int32_t lon0)
+{
+    char t[24];
+    uint32_t c;
+    int i, n = mp_line(m17_cp_lat, m17_cp_lon, own, lat0, lon0, t);
+    c = irq_off();
+    for (i = 0; i < n && i < 20; i++) m17_cp[i] = t[i];
+    m17_cp[i] = 0;
+    irq_back(c);
+}
+/* pos.c, UI task: our own position was read (ok), or there is none */
+void m17_pos_own(int ok, int32_t lat, int32_t lon)
+{
+    if (!m17_cp_have || !ok) return;
+    m17_cp_set(1, lat, lon);
+    call_redo = 1;                                   /* ui_queue_run comes next: the call shown takes the line */
+}
 static void m17_msg(const volatile uint8_t *d)
 {
     char src[12], dst[12];
@@ -995,8 +1038,18 @@ static void m17_msg(const volatile uint8_t *d)
     m17_call(d, src); m17_call(d + 6, dst);
     for (i = 0; src[i] || lh.call[i]; i++) if (src[i] != lh.call[i]) { same = 0; break; }
     for (i = 0; same && (dst[i] || lh.dcall[i]); i++) if (dst[i] != lh.dcall[i]) same = 0;
+    if (d[15] == 3 && lh.live && lh.ysf == 3 && lh.band == (d[12] & 1) && !same) {      /* one call, one line in LASTHEARD.CSV: under its caller */
+        for (i = 0; dst[i] && dst[i] == lh.dcall[i]; i++) ;
+        if (dst[i] == lh.dcall[i]) {
+            for (i = 0; i < 10 && src[i]; i++) lh.call[i] = src[i];
+            lh.call[i] = 0;
+            same = 1;
+        }
+    }
     if (lh.live && (lh.ysf != 3 || !same)) call_change();
     if (!lh.live) {
+        m17_ct[0] = 0;                                   /* another call: the text was the last one's */
+        m17_cp[0] = 0; m17_cp_have = 0;
         lh_start(3, d[12] & 1, 0, 0, 0, src);
         for (i = 0; i < 10 && dst[i]; i++) lh.dcall[i] = dst[i];
         lh.dcall[i] = 0;
@@ -1018,7 +1071,7 @@ static void m17_msg(const volatile uint8_t *d)
             ds_lines(mu == 2 ? "M17 ENC" : mu ? "M17 DATA" : "M17", msg, 0);
             if (mu) q = put_s(q, mu == 2 ? " ENC" : " DATA");
             *q = 0;
-            ds_call(d[12] & 1, src, "M17 ", ur, 0, msg);
+            ds_call(d[12] & 1, src, "M17 ", ur, 0, m17_ct[0] && m17_ct_band == (d[12] & 1) ? m17_ct : m17_cp[0] && m17_cp_band == (d[12] & 1) ? m17_cp : msg);
         }
     }
     call_band = d[12] & 1; call_live = 1;
@@ -1148,14 +1201,16 @@ void list_full_note(const char to[9])
     msg_popup(rec, 8);
 }
 /* DSP-control task -> UI task; full: dropped (the page is in PAGES.CSV, DAPNET repeats news and time) */
-enum { UQ_PAGE, UQ_OTHER, UQ_NEWS, UQ_ONEWS, UQ_TIME, UQ_SMS, UQ_SMSBAD };       /* UQ_SMS: a text over DMR, ric = the sender */
+enum { UQ_PAGE, UQ_OTHER, UQ_NEWS, UQ_ONEWS, UQ_TIME, UQ_SMS, UQ_SMSBAD, UQ_M17, UQ_OM17 };   /* UQ_SMS: a text over DMR, ric = the sender;
+                                                         UQ_M17: an M17 text, from = the sender column; UQ_OM17: one for somebody else */
                                                          /* 662 Monitor: UQ_OTHER a page for somebody else, UQ_ONEWS news of a rubric not selected */
 #define UQ_N 8u
-static struct { uint32_t ric; uint8_t kind, r, slot, len; char t[PG_MAX]; } uq[UQ_N];
+static struct { uint32_t ric; uint8_t kind, r, slot, len; char t[PG_MAX]; char from[10]; } uq[UQ_N];   /* from: UQ_M17, UQ_OM17 */
                                                          /* pages: r = sub-RIC; UQ_TIME: t = yy MM dd HH mm ss */
 static volatile uint8_t uq_wr, uq_rd;
 void ui_wake_dsp(void);                                  /* pghot.c */
-static void uq_put(int kind, uint32_t ric, int r, int slot, const char *t, int n)
+#define uq_put(kind, ric, r, slot, t, n) uq_put_f(kind, ric, r, slot, t, n, 0)
+static void uq_put_f(int kind, uint32_t ric, int r, int slot, const char *t, int n, const char *from)
 {
     uint32_t k = uq_wr % UQ_N;
     int i;
@@ -1163,6 +1218,8 @@ static void uq_put(int kind, uint32_t ric, int r, int slot, const char *t, int n
     if (n > PG_MAX) n = PG_MAX;
     uq[k].kind = (uint8_t)kind; uq[k].ric = ric; uq[k].r = (uint8_t)r; uq[k].slot = (uint8_t)slot; uq[k].len = (uint8_t)n;
     for (i = 0; i < n; i++) uq[k].t[i] = t[i];
+    for (i = 0; i < 9 && from && from[i]; i++) uq[k].from[i] = from[i];
+    uq[k].from[i] = 0;
     __asm__ volatile("" ::: "memory");                   /* the entry before its index */
     uq_wr++;
     ui_wake_dsp();
@@ -1283,6 +1340,11 @@ void ui_queue_run(void)
             f = put_dec(f, uq[k].ric);
             msg_to_aprs(from, (int)(f - from), uq[k].t, uq[k].len, uq[k].kind == UQ_SMSBAD);
         }
+        else if (uq[k].kind == UQ_M17 || uq[k].kind == UQ_OM17) {
+            int fl = 0;
+            while (fl < 9 && uq[k].from[fl]) fl++;
+            msg_to_aprs(uq[k].from, fl, uq[k].t, uq[k].len, uq[k].kind == UQ_OM17);
+        }
         else TIME_SET((const uint8_t *)uq[k].t);
         __asm__ volatile("" ::: "memory");               /* done with the entry */
         uq_rd++;
@@ -1384,9 +1446,69 @@ static void page_done(void)
     }
 }
 
+/* ---- M17 texts (DSP cmd 0x5E with bit 7 of the flags; chunks: m17_text.h m17_asm) ----
+ * A packet's text (SMS) goes to the message list as one from "M17" + the sender's callsign (Reply then answers over M17,
+ * pager_tx.c), longer than a list entry in parts as a text over DMR. Addressed to another station than us it is only
+ * shown, as the stock shows another station's APRS message ("oM"), and not kept. */
+#define MT_MAX M17_ASM_MAX
+static m17_asm_t mt;
+static char mt_txt[MT_MAX + 12];
+#define mt_raw   mt.raw
+#define mt_src   mt.src
+#define mt_dst   mt.dst
+#define mt_flags mt.flags
+#define mt_len   mt.len
+static void m17_text_done(void)
+{
+    static char call[12], from[10], part[0x43];
+    const volatile uint8_t *my = MY_CALL(MY_SEL < 6 ? MY_SEL : 0);
+    int band = mt_flags & 1, n = 0, i, k, l, fl = 3, parts, mine;
+    if (mt_flags & 4) {                                  /* the caller's position: the locator now, the distance once ours is read */
+        if (!mp_parse(mt_raw, mt_len, &m17_cp_lat, &m17_cp_lon)) return;
+        m17_cp_band = (uint8_t)band;
+        m17_cp_set(0, 0, 0);
+        m17_cp_have = 1;
+        call_redo = 1; call_do(CALL_REDO, 0);
+        pos_own_ask();
+        return;
+    }
+    if (mt_flags & 2) {                                  /* the call's text: into the line of the call it belongs to */
+        n = m17_ascii(mt_raw, mt_len, mt_txt, 20);
+        for (i = 0; i < n; i++) m17_ct[i] = mt_txt[i];
+        m17_ct[i] = 0; m17_ct_band = (uint8_t)band;
+        if (n) { call_redo = 1; call_do(CALL_REDO, 0); }   /* the call shown again: an M17 call on that band takes the text */
+        return;
+    }
+    m17_call(mt_src, call);
+    from[0] = 'M'; from[1] = '1'; from[2] = '7';
+    for (i = 0; call[i] && call[i] != ' ' && fl < 9; i++) from[fl++] = call[i];
+    from[fl] = 0;
+    if (call[i]) {                                       /* a callsign the sender column cannot hold: in front of the text */
+        for (i = 0; call[i]; i++) mt_txt[n++] = call[i];
+        mt_txt[n++] = ':'; mt_txt[n++] = ' ';
+    }
+    n += m17_ascii(mt_raw, mt_len, mt_txt + n, MT_MAX - n);
+    if ((mt_flags & 8) && n >= 3) { mt_txt[n - 3] = ' '; mt_txt[n - 2] = '>'; mt_txt[n - 1] = '>'; }   /* the DSP kept its beginning only */
+    /* for us: to our callsign (MY, as we send it), or to everybody */
+    m17_call(mt_dst, call);
+    for (i = 0; i < 8 && my[i] > ' ' && call[i] == (char)my[i]; i++) ;
+    mine = call[0] == '@' || (i && (i == 8 || my[i] <= ' ') && !call[i]);
+    arm_trail(0x47, (uint32_t)n, (uint32_t)mine | (uint32_t)band << 8);
+    DISP_REFRESH();
+    LAMP_REQUEST(0, 0);
+    parts = n <= 0x43 ? 1 : (n + 62) / 63;
+    if (parts == 1) { uq_put_f(mine ? UQ_M17 : UQ_OM17, 0, 0, 0, mt_txt, n, from); return; }
+    for (k = parts - 1; k >= 0; k--) {                   /* the last part first: they read downwards in the list */
+        part[0] = (char)('1' + k); part[1] = '/'; part[2] = (char)('0' + parts); part[3] = ' ';
+        l = n - 63 * k; if (l > 63) l = 63;
+        for (i = 0; i < l; i++) part[4 + i] = mt_txt[63 * k + i];
+        uq_put_f(mine ? UQ_M17 : UQ_OM17, 0, 0, 0, part, 4 + l, from);
+    }
+}
 void ui_page(const volatile uint8_t *d)
 {
     int idx = d[0] & 0x7F, last = (d[0] & 0x80) != 0, i, from, n;
+    if (d[1] & 0x80) { if (m17_asm(&mt, d)) m17_text_done(); return; }
     if (idx == 0) {
         pg_ric = ((uint32_t)d[2] << 16) | ((uint32_t)d[3] << 8) | d[4];
         pg_len = d[5] > PG_MAX ? PG_MAX : d[5];

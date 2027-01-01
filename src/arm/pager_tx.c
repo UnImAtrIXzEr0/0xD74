@@ -19,11 +19,14 @@
  * mode, the radio transmitting.
  * An addressee "DM<radio ID>" is a text over DMR instead (dmr_sms.c, below): the same job and key flow, on the operation band's
  * DMR channel, the DSP sends the ready-made bursts.
+ * An addressee "M17" or "M17<callsign>" is a text over M17 (Packet Mode, m17_start below): the same job and key flow, on
+ * the operation band's M17 channel, sent once; the DSP makes the packet.
  * Text: "MYCALL: text" with menu 654 On (default), the bare text with Off; bit rate: menu 653.
  */
 #include <stdint.h>
 #include "../pocsag_num.h"
 #include "dmr_sms.h"
+#include "m17_text.h"
 
 /* "PG" + 1..7 digits, "PG" + 2..7 digits + A..D (one digit: PG5B is a Dutch callsign, RIC 5 is PG05B) or "P" + 7 digits + A..D, the rest of the 9-character addressee NUL or space:
    RIC 1..2097151, function 0..3 -> 1 (no letter: 3 = D); the letter N, a numeric page on A: -> 2, function 0; T, a tone-only page: -> 3 (the text picks the sub-RIC, pager_tone) */
@@ -115,6 +118,7 @@ enum { PJ_IDLE, PJ_ARMED, PJ_KEYED, PJ_RESTORE, PJ_SETUP };
 static volatile uint8_t pj_state, pj_band, pj_toggled, pj_stream;   /* pj_stream: the job is the pager hotspot's */
 static volatile uint8_t pj_user;                /* the user pressed PTT during a data job: the key-up is theirs */
 static volatile uint8_t pj_dmr;                 /* the job is DMR data (dmr_sms.c), on a DV / DR band */
+static volatile uint8_t pj_m17;                 /* the job is an M17 text, on a DV / DR band */
 static volatile uint8_t pj_fm;                  /* the page band was switched NFM -> FM for this page (back after it) */
 int pghot_set_mode(int band, uint8_t mode);     /* pghot.c: stock-FO-style mode change of a VFO band (UI task), 1 = done */
 void pghot_job_end(uint8_t res);                /* pghot.c */
@@ -170,7 +174,7 @@ static int page_start(uint32_t ric, uint32_t func, int addr, const char *text, i
     int band = pager_rx_band >= 0 ? pager_rx_band & 1 : BAND_CLASS(OP_BAND & 1) <= 1 ? OP_BAND & 1 : (OP_BAND & 1) ^ 1;
     if (BAND_CLASS(band) > 1 || mmdvm_term || mmdvm_hot || TXING(1) || TXING(2) || (addr == 2 && !pocsag_numeric(text, tlen)) || (addr == 3 && pager_tone(text, tlen) < 0) || !pj_claim())
         return refuse();
-    pj_stream = 0; pj_full = 0; pj_dmr = 0;
+    pj_stream = 0; pj_full = 0; pj_dmr = 0; pj_m17 = 0;
     if (addr == 3) { func = (uint32_t)pager_tone(text, tlen); tlen = 0; }
     if (addr == 1 && pgcall_get()) {                         /* "MYCALL: ", the callsign without its SSID (as DAPNET) */
         char c[12];
@@ -254,6 +258,36 @@ static int sms_start(uint32_t dst, const char *text)                       /* UI
     DSP_TICK = 1;                               /* after sms_new (tick_ask) */
     return 0;
 }
+/* ---- a text over M17 ----
+ * One packet, sent once: M17 has no acknowledgement for it. a: the addressee, "M17" = to the channel's own destination,
+ * "M17" + callsign = to that station (m17_text.h). Refused with the deny beep: the PTT band is not on an M17 channel (UR
+ * "M17..."), a signal on it (nobody's call is talked over), the radio transmitting, MMDVM modes, another job running. */
+#define PJ_M17         0x400u                               /* hook.c PX_M17 */
+#define M17_ON()       (TXCFG[0] == 0x54524D44u && (TXCFG[1] & 0xFFu) == 4u && BAND_CLASS(OP_BAND & 1) >= 2 && BAND_CLASS(OP_BAND & 1) <= 3)
+static int m17_start(const uint8_t *a, const char *text)                   /* UI task */
+{
+    char t[PJ_TEXT];
+    uint32_t w[(PJ_TEXT + 3) / 4];
+    int own = m17_addr(a) == 2, n = 0, i;
+    if (mmdvm_term || mmdvm_hot || !M17_ON() || TXING(1) || TXING(2) || PTT_HELD() || CARRIER(OP_BAND & 1) || !text[0] || !pj_claim())
+        return refuse();
+    pj_stream = 0; pj_full = 0; pj_dmr = 0; pj_m17 = 1; pj_fm = 0; pj_toggled = 0;
+    if (own) for (i = 0; i < 9; i++) t[n++] = i < 6 && a[3 + i] ? (char)a[3 + i] : ' ';
+    for (i = 0; i < 0x43 && text[i]; i++) t[n++] = text[i];
+    for (i = 0; i < (int)(sizeof w / 4); i++) w[i] = 0;
+    for (i = 0; i < n; i++) w[i >> 2] |= (uint32_t)(uint8_t)t[i] << (8 * (i & 3));
+    pj_seq = (PJ[1] + 1u) & 0xFFu;
+    if (!pj_seq) pj_seq = 1;
+    PJ[0] = 0; PJ[PJ_KEYMARK] = 0;
+    PJ[2] = (uint32_t)own; PJ[3] = PJ_M17; PJ[4] = (uint32_t)n;
+    for (i = 0; i < (int)(sizeof w / 4); i++) PJ[5 + i] = w[i];
+    PJ[1] = pj_seq;
+    pj_band = OP_BAND & 1; pj_keyreq = 0; pj_user = 0;
+    pj_state = PJ_ARMED;
+    PJ[0] = PJ_MAGIC;
+    arm_trail(0x48, (uint32_t)n, PSTATE());
+    return 0;
+}
 /* somebody talks on our slot of the PTT band, whether the RX filter (651) lets us hear them or not */
 static int voice_on(void)
 {
@@ -290,7 +324,7 @@ int ds_air(const ds_burst_t *b, int n, int n_pre, uint32_t dst)
         air_wait = 0;
     }
     if (!pj_claim()) return 0;
-    pj_stream = 0; pj_full = pj_full == 2 ? 2 : 0; pj_fm = 0; pj_toggled = 0; pj_dmr = 1;
+    pj_stream = 0; pj_full = pj_full == 2 ? 2 : 0; pj_fm = 0; pj_toggled = 0; pj_dmr = 1; pj_m17 = 0;
     pj_seq = (PJ[1] + 1u) & 0xFFu;
     if (!pj_seq) pj_seq = 1;
     PJ[0] = 0; PJ[PJ_KEYMARK] = 0;
@@ -485,7 +519,8 @@ int pg_msg_new(const uint8_t *a, const char *text, const char *rid, void *ctx)
     uint32_t ric, func;
     int i, r, ad = pager_addr(a, &ric, &func);
     int sms = !ad && ds_addr(a, &ric);
-    if (!ad && !sms) return ORIG_NEW(a, text, rid, ctx);
+    int m17 = !ad && !sms && m17_addr(a);
+    if (!ad && !sms && !m17) return ORIG_NEW(a, text, rid, ctx);
     for (i = 0; i < 0x80; i++) rec[i] = REC_TEMPLATE[i];
     rec[0] = 0x1D;                              /* sent message */
     for (i = 0; i < 9; i++) rec[1 + i] = a[i] ? a[i] : ' ';
@@ -494,11 +529,11 @@ int pg_msg_new(const uint8_t *a, const char *text, const char *rid, void *ctx)
     REC_STAMP(rec);
     for (i = 0; i < 0x43; i++) rec[0x21 + i] = 0;
     for (i = 0; i < 0x43 && text[i]; i++) rec[0x21 + i] = (uint8_t)text[i];
-    if ((r = sms ? sms_start(ric, text) : page_start(ric, func, ad, text, 0x43, ctx)) != 0) return r == SMS_AGAIN ? 0 : r;      /* again: no second list entry */
+    if ((r = m17 ? m17_start(a, text) : sms ? sms_start(ric, text) : page_start(ric, func, ad, text, 0x43, ctx)) != 0) return r == SMS_AGAIN ? 0 : r;      /* again: no second list entry */
     if (LIST_ADD(rec) == 0) LIST_NOTIFY();
     else {                                      /* the list is full: say so once the page is out (pager_ui_note) */
         for (i = 0; i < 9; i++) (sms ? sms_to : pj_to)[i] = (char)rec[1 + i];
-        if (sms) sms_full = 1; else pj_full = 1;
+        if (sms) sms_full = 1; else pj_full = 1;        /* (an M17 text: as a page, said once it is out) */
     }
     return 0;
 }
@@ -515,6 +550,7 @@ int pg_msg_resend(uint32_t idx, void *ctx)
         int r = sms_start(ric, (const char *)rec + 0x21);
         return r == SMS_AGAIN ? 0 : r;
     }
+    if (rec[0] == 0x1D && !ad && m17_addr(rec + 1)) return m17_start(rec + 1, (const char *)rec + 0x21);
     if (!ad) return ORIG_RESEND(idx, ctx);
     return page_start(ric, func, ad, (const char *)rec + 0x21, 0x43, ctx);
 }
@@ -556,6 +592,7 @@ static void pj_done(uint8_t res)
         if (pj_dmr) ;                           /* below */
         else if (pj_stream) pghot_job_end(res); /* the PC sends, not the user: no deny beep */
         else if (res) stock_beep(walk_beep_deny);
+        else if (pj_m17) ;                      /* PAGES.CSV is the pages' */
         else page_csv(pj_band, pj_rate, pj_ric, pj_func, "sent", 0, pj_text, pj_len);
         if (pj_full && !pj_dmr) pj_full = !res && !pj_stream ? 2 : 0;
         pj_state = (pj_toggled || pj_fm) ? PJ_RESTORE : PJ_IDLE;
@@ -572,7 +609,7 @@ int pager_hot_start(void)
     if (BAND_CLASS(band) > 1 || band != 0 || !mmdvm_hot) return 2;   /* band A of the MMDVM hotspot, retuned to FM */
     if (TXING(1) || TXING(2) || !pj_claim()) return 5;
     if (!pghot_key_ok()) { pj_state = PJ_IDLE; return 5; }   /* not the hotspot mode, the band moved: not now */
-    pj_stream = 1; pj_fm = 0; pj_dmr = 0;
+    pj_stream = 1; pj_fm = 0; pj_dmr = 0; pj_m17 = 0;
     pj_seq = (PJ[1] + 1u) & 0xFFu;
     if (!pj_seq) pj_seq = 1;
     PJ[0] = 0;

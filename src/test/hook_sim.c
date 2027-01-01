@@ -39,6 +39,27 @@ void sim_data(int dt, const uint8_t *b)
     printf("data %d\n", dt);
     ds_rx(sim_ms, getenv("SIM_ME") ? (uint32_t)atol(getenv("SIM_ME")) : 0, 0, 1, dt, b);
 }
+/* an M17 text from the hook, in the chunks the ARM gets: put together by the ARM's own code (src/arm/m17_text.h) */
+#include "../arm/m17_text.h"
+#include "../arm/m17_pos.h"
+#include "../m17.h"
+extern void (*sim_m17_chunk)(const uint8_t *);
+static void m17_chunk(const uint8_t *c)
+{
+    static m17_asm_t a;
+    char src[12], dst[12], t[M17_ASM_MAX + 1];
+    if (!m17_asm(&a, c)) return;
+    m17_call_decode(a.src, src); m17_call_decode(a.dst, dst);
+    if (a.flags & 4) {   /* the caller's position: the line as ui.c makes it, seen from Berlin (52.52 N, 13.405 E) */
+        int32_t la, lo;
+        if (!mp_parse(a.raw, a.len, &la, &lo)) { printf("  [arm] M17 position: not read\n"); return; }
+        mp_line(la, lo, 1, 31512000, 8043000, t);
+        printf("  [arm] M17 position band %d from %s: \"%s\"\n", a.flags & 1, src, t);
+        return;
+    }
+    t[m17_ascii(a.raw, a.len, t, M17_ASM_MAX)] = 0;
+    printf("  [arm] M17 %s band %d from %s to %s%s: \"%s\"\n", a.flags & 2 ? "call text" : "text", a.flags & 1, src, dst, a.flags & 8 ? " (cut)" : "", t);
+}
 extern uint32_t sim_pos[11];   /* hook.c (HOST): the ARM's position block; SIM_POS=block,lat,lon (1/10000 min): published there */
 void pos_ysf(int32_t lat, int32_t lon, uint8_t o[20]); void pos_m17(int32_t lat, int32_t lon, uint8_t o[14]);
 uint32_t sim_txcfg[16];   /* hook.c (HOST): PTT release seen by the stock DV generator */
@@ -109,6 +130,7 @@ int main(int argc, char **argv)
     if (getenv("SIM_MIC")) { FILE *mf = fopen(getenv("SIM_MIC"), "rb"); if (mf) { nmic = (long)fread(mic, 2, sizeof mic / 2, mf); fclose(mf); } }
     FILE *dvf = NULL;
     int dvbit = 0, dvph = 0;
+    sim_m17_chunk = m17_chunk;
     if (getenv("SIM_TXCFG")) {
         unsigned k = 0, fl = 0, sl = 2, d = 0; char call[16] = "";
         sscanf(getenv("SIM_TXCFG"), "%u,%u,%u,%u,%15s", &k, &fl, &sl, &d, call);

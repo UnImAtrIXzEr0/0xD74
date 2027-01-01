@@ -25,6 +25,8 @@
 typedef void (*ysf_voice_cb)(void *ctx, const char d[49], int errs);
 /* VW (voice FR mode): an IMBE frame's 88 data bits after its FEC (as P25), errs = corrected bits */
 typedef void (*ysf_imbe_cb)(void *ctx, const char d[88], int errs);
+/* V/D mode 1 voice: a 72-bit frame as DMR's, in the rows its FEC decoder takes (dmr_rx.h dmr_voice_rows) */
+typedef void (*ysf_fr_cb)(void *ctx, char fr[4][24]);
 /* callsign info: kind 0 = header, 1 = V/D2 in-call (late entry), 2 = terminator;
    src/dst are 10 chars, space padded (not NUL terminated); either may be NULL */
 typedef void (*ysf_call_cb)(void *ctx, int kind, const char *src, const char *dst, int dgid);
@@ -55,7 +57,10 @@ typedef struct {
     char     src[10], dst[10];
     int      have_src;
     /* stats */
-    uint32_t n_sync, n_fly, n_fich_ok, n_fich_bad, n_hdr, n_term, n_vd2, n_vw, n_other_dt;
+    float    tfr, trate;         /* the call's frame clock: the part of a sample behind expect, samples per frame off ours */
+    int      tn;                 /* sync words in it */
+    float    lig, lc;            /* the frame's levels after the refit: 1 / gain, centre */
+    uint32_t n_sync, n_fly, n_fich_ok, n_fich_bad, n_hdr, n_term, n_vd2, n_vw, n_other_dt, n_vd1;
     uint32_t n_csd_ok, n_csd_bad, n_vframes, n_vch_errs, n_assumed;
     uint32_t last_ok_t;          /* front-end time of the last good FICH */
     uint32_t dec_cyc_max;        /* worst single ysf_rx_service() call (one stage) */
@@ -63,6 +68,7 @@ typedef struct {
     uint32_t (*tsc)(void);
     ysf_voice_cb voice_cb;
     ysf_imbe_cb  imbe_cb;        /* VW voice; set after ysf_rx_init (0: VW is not played) */
+    ysf_fr_cb    fr_cb;          /* V/D mode 1 voice; set after ysf_rx_init (0: not played) */
     ysf_call_cb  call_cb;
     void    *ctx;
 } ysf_rx_t;

@@ -89,6 +89,7 @@ NXDN_TX_COLD static void make_l3(nxdn_tx_t *t, int type, uint8_t *l3)
     put_val(l3, 16, t->grp ? 0x20u : 0x80u, 8);          /* call type: 001 group / 100 individual; EHR half duplex */
     put_val(l3, 24, t->src & 0xFFFF, 16);
     put_val(l3, 40, t->dst & 0xFFFF, 16);
+    put_val(l3, 56, (unsigned)t->cipher & 3u, 2);        /* cipher type; key ID 0 */
 }
 
 NXDN_TX_COLD static void frame_start(uint8_t *f)

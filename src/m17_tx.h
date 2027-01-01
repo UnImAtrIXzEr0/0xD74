@@ -1,7 +1,9 @@
 /*
- * M17 voice transmitter for the TH-D74 DSP project:
- *   preamble (+3/-3) -> Link Setup Frame -> stream frames (LICH + FN + 2 x Codec2 3200 frames)
- *   -> End-of-Transmission marker
+ * M17 transmitter for the TH-D74 DSP project:
+ *   voice:  preamble (+3/-3) -> Link Setup Frame -> stream frames (LICH + FN + 2 x Codec2 3200 frames)
+ *           -> End-of-Transmission marker
+ *   packet: preamble -> Link Setup Frame (TYPE: packet) -> 1..33 packet frames (25 bytes each) -> EOT
+ *   BERT:   preamble (-3/+3) -> BERT frames (197 bits of PRBS9 each) until m17_tx_stop -> EOT
  * -> 4800 sym/s 4FSK, RRC (alpha 0.5) shaped 48 kHz baseband for the FM modulator.
  * Coding per the M17 spec (see m17.h); independent implementation. Freestanding C99.
  */
@@ -10,7 +12,8 @@
 #include <stdint.h>
 #include "m17.h"
 
-enum { M17_TX_IDLE = 0, M17_TX_PRE, M17_TX_LSF, M17_TX_STREAM, M17_TX_EOT, M17_TX_DONE };
+enum { M17_TX_IDLE = 0, M17_TX_PRE, M17_TX_LSF, M17_TX_STREAM, M17_TX_EOT, M17_TX_DONE, M17_TX_PKT, M17_TX_BERT };
+enum { M17_TX_MODE_VOICE = 0, M17_TX_MODE_PACKET, M17_TX_MODE_BERT };
 
 /* fills c2[8] with the next 20 ms Codec2 3200 frame */
 typedef void (*m17_tx_voice_cb)(void *ctx, uint8_t c2[8]);
@@ -26,9 +29,13 @@ typedef struct {
     float    amp;             /* output units for symbol +3 */
     m17_tx_voice_cb voice;
     void    *ctx;
+    int      mode;            /* M17_TX_MODE_*: what follows the preamble */
+    const uint8_t *pkt;       /* packet mode: the packet with its CRC (m17_packet_sms makes one), 1..M17_PKT_MAX bytes */
+    int      pkt_len;
     /* state */
     int      phase, count, stop_req;
     uint16_t fn;
+    uint16_t prbs;            /* BERT: the generator, running through the whole transmission */
     int8_t   sym[M17_SYMS];   /* current frame's symbols */
     int      si;              /* next symbol, M17_SYMS = need a new frame */
     int      live;
@@ -40,7 +47,8 @@ typedef struct {
 } m17_tx_t;
 
 void m17_tx_start(m17_tx_t *t);
-void m17_tx_stop(m17_tx_t *t);           /* the next stream frame is the last (FN bit 15), then EOT, then DONE */
+void m17_tx_stop(m17_tx_t *t);           /* the next stream frame is the last (FN bit 15), then EOT, then DONE;
+                                            BERT: EOT after the frame on its way; a packet: cut short, EOT */
 /* build the next frame's 192 symbols (advances the state); returns its kind (M17_TX_*) */
 int  m17_tx_next_frame(m17_tx_t *t, int8_t out[M17_SYMS]);
 void m17_tx_render(m17_tx_t *t, int16_t *out, int n);

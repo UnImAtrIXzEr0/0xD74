@@ -2,6 +2,7 @@
  * YSF receiver (see ysf_rx.h).
  */
 #include "ysf_rx.h"
+#include "ambe_soft.h"
 #include "golay24.h"
 #include "vocoder/imbe.h"
 #ifdef YSF_TRACE
@@ -13,13 +14,24 @@
 
 #ifdef __TMS320C6X__
 #define YSF_COLD __attribute__((section(".ddrtext"), noinline))
+#define YSF_COLDDATA __attribute__((section(".ddrbss")))
 #else
 #define YSF_COLD
+#define YSF_COLDDATA
 #endif
 
 #define FRAME_SPACING  (YSF_SYMS * DMR_SPS)   /* 4800 samples = 100 ms */
 #define FLY_MAX        3                       /* consecutive frames decoded without a detected sync */
 #define FLY_MIN_C2     0.50f                   /* sync fit quality needed to flywheel */
+#ifndef TRK_A
+#define TRK_A          0.3f
+#define TRK_B          0.05f
+#define TRK_CLIP       3.0f
+#endif
+#ifndef TRK_N0
+#define TRK_N0         3
+#endif
+#define TRK_RMAX       1.5f     /* samples per frame: 300 ppm */
 #define ASSUME_MAX     5                       /* consecutive bad-FICH frames treated as voice */
 
 static const uint8_t ysf_sync_bytes[5] = {0xD4, 0x71, 0xC9, 0x63, 0x4D};
@@ -189,14 +201,45 @@ YSF_COLD static void decode_vd2_voice(ysf_rx_t *y)
         for (i = 0; i < 104; i++) wr(vch, i, rd(y->frame, off + 4 * (i % 26) + i / 26));
         for (i = 0; i < 13; i++) vch[i] ^= whitening[i];
         for (i = 0; i < 27; i++) {
-            int v = rd(vch, 3 * i) + rd(vch, 3 * i + 1) + rd(vch, 3 * i + 2);
-            d[i] = (char)(v >= 2);
+            int v = rd(vch, 3 * i) + rd(vch, 3 * i + 1) + rd(vch, 3 * i + 2), q;
+            float sum = 0;
+            /* the three copies by how sure each is, not one vote each: a copy near a threshold counts little */
+            for (q = 3 * i; q < 3 * i + 3; q++) {
+                int p = off + 4 * (q % 26) + q / 26;
+                float u = (y->sv[p / 2 - YSF_SYNC_SYMS] - y->lc) * y->lig, w;
+                w = p & 1 ? (u < 0 ? -u : u) - 2.0f : -u;
+                if (w > 0.5f) w = 0.5f; else if (w < -0.5f) w = -0.5f;
+                sum += (whitening[q >> 3] >> (7 - (q & 7))) & 1 ? -w : w;
+            }
+            d[i] = (char)(sum > 0);
             if (v == 1 || v == 2) errs++;
         }
         for (i = 0; i < 22; i++) d[27 + i] = (char)rd(vch, 81 + i);
         y->n_vframes++;
         y->n_vch_errs += (uint32_t)errs;
         if (y->voice_cb) y->voice_cb(y->ctx, d, errs > 6 ? 4 : 0);
+    }
+}
+
+/* V/D mode 1: each of the five 144-bit blocks is 72 bits of the data channel and a 72-bit voice frame, AMBE+2 with the
+   FEC and in the bit order of a DMR voice frame, not whitened (MMDVMHost YSFPayload processVDMode1Audio: the same
+   regeneration as for DMR, frame by frame) */
+YSF_COLD static void decode_vd1_voice(ysf_rx_t *y)
+{
+    static char fr[4][24];
+    unsigned char dib[36];
+    int j, i;
+    for (j = 0; j < 5; j++) {
+        int off = 30 * 8 + j * 144 + 72;
+        for (i = 0; i < 36; i++) dib[i] = (unsigned char)(rd(y->frame, off + 2 * i) << 1 | rd(y->frame, off + 2 * i + 1));
+        dmr_voice_rows(dib, fr);
+        {   /* the two Golay words with how sure each bit is (ambe_soft.h) */
+            unsigned char rh[36], rl[36];
+            for (i = 0; i < 36; i++) ambe_rel((y->sv[off / 2 + i - YSF_SYNC_SYMS] - y->lc) * y->lig, &rh[i], &rl[i]);
+            dmr_voice_soft(fr, rh, rl);
+        }
+        y->n_vframes++;
+        if (y->fr_cb) y->fr_cb(y->ctx, fr);
     }
 }
 
@@ -230,6 +273,27 @@ YSF_COLD static int start_frame(ysf_rx_t *y, uint32_t t, int search, float min_c
     }
     if (best < min_c2 || g == 0.0f) return 0;
     y->ts = t + (uint32_t)best_d; y->g = g; y->c = c;
+    /* the call's frame clock: see m17_rx.c TRK_A. A YSF frame is 100 ms, so the sender's clock shows 2.5 times as much
+       per frame */
+    if (y->fly_ok && y->tn) {
+        float err = (float)(int32_t)(y->ts - y->expect) - y->tfr;
+        if (err > -20.0f && err < 20.0f) {
+            /* position and rate as a straight line through the sync words so far (the weights of a least-squares fit
+               that grows with the call, begun TRK_N0 words in because a sender's clock is never far off), then with a
+               fixed memory */
+            float n = (float)(y->tn + TRK_N0), a = 2.0f * (2.0f * n - 1.0f) / (n * (n + 1.0f)), b = 6.0f / (n * (n + 1.0f)), p;
+            int ip;
+            if (a < TRK_A) a = TRK_A;
+            if (b < TRK_B) b = TRK_B;
+            if (err > TRK_CLIP) err = TRK_CLIP; else if (err < -TRK_CLIP) err = -TRK_CLIP;
+            p = y->tfr + a * err;
+            y->trate += b * err;
+            if (y->trate > TRK_RMAX) y->trate = TRK_RMAX; else if (y->trate < -TRK_RMAX) y->trate = -TRK_RMAX;
+            ip = (int)(p + (p >= 0 ? 0.5f : -0.5f));
+            y->ts = y->expect + (uint32_t)ip; y->tfr = p - (float)ip;
+            if (y->tn < 100) y->tn++;
+        }
+    } else { y->tfr = 0; y->trate = 0; y->tn = 1; }
     y->nsym = 0; y->active = 1;
     return 1;
 }
@@ -257,20 +321,36 @@ YSF_COLD static void on_sync(void *ctx, uint32_t t, int sign, float c2)
     }
 }
 
+/* the next symbol, if its samples are in. The sender's clock runs on through the frame, by its end a part of trate that
+   can be a sample, and its symbols fall between our samples: the value there, on the line through the two samples around
+   it. (Out of line, in DDR: ysf_rx_block lies among the codecs and must not grow, tools/l1p_check.py) */
+YSF_COLD static int sym_in(ysf_rx_t *y)
+{
+    dmr_rx_t *fe = y->fe;
+    float dr = y->tfr + y->trate * (float)(y->nsym + 1) * (1.0f / (float)YSF_SYMS), fr, v0;
+    int id = (int)dr;
+    uint32_t tt;
+    if ((float)id > dr) id--;
+    fr = dr - (float)id;
+    tt = y->ts + (uint32_t)(y->nsym + 1) * DMR_SPS + (uint32_t)id;
+    if ((int32_t)(fe->t - 2 - tt) < 0) return 0;
+    v0 = DMR_YAT(fe, tt);
+    y->sv[y->nsym++] = v0 + fr * (DMR_YAT(fe, tt + 1) - v0);
+    return 1;
+}
+
 void ysf_rx_block(ysf_rx_t *y)
 {
     dmr_rx_t *fe = y->fe;
     if (y->active) {
         while (y->nsym < YSF_SYMS - YSF_SYNC_SYMS) {
-            uint32_t tt = y->ts + (uint32_t)(y->nsym + 1) * DMR_SPS;
-            if ((int32_t)(fe->t - 1 - tt) < 0) break;
-            y->sv[y->nsym++] = DMR_YAT(fe, tt);
+            if (!sym_in(y)) break;
         }
         if (y->nsym == YSF_SYMS - YSF_SYNC_SYMS) { y->active = 0; y->ready = 1; y->ready_ts = y->ts; }
     } else if (!y->ready && y->fly_ok && (int32_t)(fe->t - (y->expect + 12)) >= 0) {
-        y->fly_ok = 0;
-        if (y->fly_run < FLY_MAX && (int32_t)(fe->t - y->expect) < 200 &&
-            start_frame(y, y->expect, 2, FLY_MIN_C2)) {
+        int st = y->fly_run < FLY_MAX && (int32_t)(fe->t - y->expect) < 200 && start_frame(y, y->expect, 2, FLY_MIN_C2);
+        y->fly_ok = 0;                            /* (behind start_frame: on the grid, the frame clock goes on) */
+        if (st) {
             y->start_c2 = FLY_MIN_C2;
             y->on_grid = 1;
             y->fly_run++;
@@ -305,6 +385,11 @@ YSF_COLD static void service_dch(ysf_rx_t *y)
             y->n_csd_ok++; y->have_src = 1;
             if (y->call_cb) y->call_cb(y->ctx, y->fi == 0 ? 0 : 2, y->src, y->dst, y->dgid);
         } else y->n_csd_bad++;
+    } else if (y->dt == 0) {                           /* V/D mode 1, FN 0: CSD1 as a header's */
+        if (decode_hdr_dch(y)) {
+            y->n_csd_ok++; y->have_src = 1;
+            if (y->call_cb) y->call_cb(y->ctx, 1, y->src, (const char *)0, y->dgid);
+        } else y->n_csd_bad++;
     } else {
         uint8_t o[10];
         if (decode_vd2_dch(y, o)) {
@@ -334,6 +419,7 @@ YSF_COLD static void service_fich(ysf_rx_t *y)
         int d = slice_dibit((y->sv[k] - ls_c) * ig), bit = 2 * (k + YSF_SYNC_SYMS);
         wr(y->frame, bit, d >> 1); wr(y->frame, bit + 1, d & 1);
     }
+    y->lig = ig; y->lc = ls_c;                     /* for the voice channel's votes (decode_vd2_voice) */
     TRACE("frame ts %u g %.1f c %.1f -> refit g %.1f c %.1f ", y->ready_ts, y->g, y->c, ls_g, ls_c);
     y->stage = 3;                          /* the FICH decode in the next slice: each half ~40k cycles */
 }
@@ -346,10 +432,18 @@ YSF_COLD static void decode_vw_voice(ysf_rx_t *y)
     static const unsigned char rlen[8] = {23, 23, 23, 23, 15, 15, 15, 7};
     char fr[8][23], d[88];
     int off = 30 * 8 + y->vw_j * 144, r = 0, t = 0, i, errs;
+    static uint8_t rel[7][23] YSF_COLDDATA;
     for (i = 0; i < 144; i++) {
-        fr[r][rlen[r] - 1 - t] = (char)rd(y->frame, off + 6 * (i % 24) + ((i / 24) ^ (i & 1)));
+        int q = off + 6 * (i % 24) + ((i / 24) ^ (i & 1));
+        fr[r][rlen[r] - 1 - t] = (char)rd(y->frame, q);
+        if (r < 7) {                              /* how sure the bit is, for the FEC words (ambe_soft.h) */
+            uint8_t rh, rl;
+            ambe_rel((y->sv[q / 2 - YSF_SYNC_SYMS] - y->lc) * y->lig, &rh, &rl);
+            rel[r][rlen[r] - 1 - t] = q & 1 ? rl : rh;
+        }
         if (++t == rlen[r]) { r++; t = 0; }
     }
+    imbe_soft(fr, (const uint8_t (*)[23])rel);
     errs = imbe_ecc(fr, d, 0);
     y->n_vframes++;
     y->n_vch_errs += (uint32_t)errs;
@@ -360,9 +454,19 @@ YSF_COLD static void decode_vw_voice(ysf_rx_t *y)
 /* the stage that plays the frame's voice: VW starts at its first voice block */
 static int voice_stage(ysf_rx_t *y)
 {
+    if (y->dt == 0) return 5;
     if (y->dt != 3) return 2;
     y->vw_j = y->fn == 0 && y->ft == 1 ? 3 : 0;
     return 4;
+}
+
+/* the next frame is due a frame of the sender's clock after this one */
+static void next_due(ysf_rx_t *y)
+{
+    float p = y->tfr + y->trate;
+    int ip = (int)(p + (p >= 0 ? 0.5f : -0.5f));
+    y->expect = y->ready_ts + FRAME_SPACING + (uint32_t)ip; y->tfr = p - (float)ip;
+    y->fly_ok = 1;
 }
 
 /* stage 3: decode the FICH, plan the remaining stages */
@@ -376,7 +480,7 @@ YSF_COLD static void service_fich_dec(ysf_rx_t *y)
             /* established V/D2 call: the FICH is the weakest part; keep the voice */
             y->assumed_run++; y->n_assumed++;
             y->fn = y->dt == 3 ? 1 : (y->fn + 1) % (y->ft + 1);   /* VW: only a call's first voice frame is 0 of 1, two voice blocks in it */
-            y->expect = y->ready_ts + FRAME_SPACING; y->fly_ok = 1;
+            next_due(y);
             y->last_ok_t = y->fe->t;
             y->want_voice = 1;
         } else {
@@ -386,13 +490,13 @@ YSF_COLD static void service_fich_dec(ysf_rx_t *y)
         y->n_fich_ok++;
         y->assumed_run = 0;
         y->last_ok_t = y->fe->t;
-        y->expect = y->ready_ts + FRAME_SPACING; y->fly_ok = 1;
+        next_due(y);
         y->fi = y->fich[0] >> 6;
         y->fn = (y->fich[1] >> 3) & 7; y->ft = y->fich[1] & 7;
         y->dt = y->fich[2] & 3;
         y->dgid = y->fich[3] & 0x7F;
         TRACE("FI %d DT %d FN %d FT %d DGID %d\n", y->fi, y->dt, y->fn, y->ft, y->dgid);
-        y->last_vd2 = y->fi == 1 && (y->dt == 2 || y->dt == 3);
+        y->last_vd2 = y->fi == 1 && (y->dt == 2 || y->dt == 3 || y->dt == 0);   /* a voice mode */
         if (y->fi == 0 || y->fi == 2) {
             if (y->fi == 0) y->n_hdr++; else { y->n_term++; y->fly_ok = 0; }
             want_dch = 1;
@@ -400,11 +504,15 @@ YSF_COLD static void service_fich_dec(ysf_rx_t *y)
             y->n_vd2++;
             want_dch = y->fn <= 1;
             y->want_voice = 1;
+        } else if (y->fi == 1 && y->dt == 0) {
+            y->n_vd1++;
+            want_dch = y->fn == 0;
+            y->want_voice = 1;
         } else if (y->fi == 1 && y->dt == 3) {
             y->n_vw++;
             y->want_voice = 1;
         } else {
-            y->n_other_dt++;                       /* V/D mode 1, data FR: not yet */
+            y->n_other_dt++;                       /* data FR: pictures and messages, nothing to play */
         }
     }
     y->stage = want_dch ? 1 : y->want_voice ? voice_stage(y) : 0;
@@ -420,11 +528,12 @@ int ysf_rx_service(ysf_rx_t *y)
     else if (st == 3) service_fich_dec(y);
     else if (st == 1) { service_dch(y); y->stage = y->want_voice ? voice_stage(y) : 0; }
     else if (st == 4) { decode_vw_voice(y); if (y->vw_j >= 5) y->stage = 0; }
+    else if (st == 5) { decode_vd1_voice(y); y->stage = 0; }
     else { decode_vd2_voice(y); y->stage = 0; }
     if (y->tsc) {
         uint32_t dt = y->tsc() - t0;
         if (dt > y->dec_cyc_max) y->dec_cyc_max = dt;
-        if (dt > y->stage_cyc_max[st == 3 ? 0 : st == 4 ? 2 : st]) y->stage_cyc_max[st == 3 ? 0 : st == 4 ? 2 : st] = dt;   /* FICH: both halves; VW: voice */
+        if (dt > y->stage_cyc_max[st == 3 ? 0 : st >= 4 ? 2 : st]) y->stage_cyc_max[st == 3 ? 0 : st >= 4 ? 2 : st] = dt;   /* FICH: both halves; VW: voice */
     }
     return 1;
 }

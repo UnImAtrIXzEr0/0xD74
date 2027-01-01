@@ -35,6 +35,9 @@ typedef struct {
     uint8_t  pos[20];        /* a Yaesu position record (src/arm/pos.c) */
     int      n_hdr, n_term;  /* header / terminator frames */
     int      vw;             /* 1 = voice FR mode (IMBE from imbe), 0 = V/D mode 2 (AMBE+2 from voice) */
+#ifdef YSF_TX_VD1
+    int      vd1;            /* test builds only: V/D mode 1 */
+#endif
     float    amp;            /* output units for symbol +3 */
     ysf_tx_voice_cb voice;
     ysf_tx_imbe_cb  imbe;

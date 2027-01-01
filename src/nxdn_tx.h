@@ -25,6 +25,7 @@ typedef struct {
     /* configuration (set before nxdn_tx_start) */
     unsigned src, dst;        /* 16-bit unit / group IDs */
     int      grp;             /* 1 = group call */
+    int      cipher;          /* tests only: the VCALL's cipher type (0 = none, what we send) */
     int      ran;             /* radio access number 0..63 */
     int      n_pre;           /* preamble symbols (multiple of 12 recommended) */
     int      n_hdr, n_term;   /* header / terminator frames */

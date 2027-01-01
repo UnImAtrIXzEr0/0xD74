@@ -2,6 +2,9 @@
  * YSF V/D mode 2 and voice FR mode (VW) transmitter, see ysf_tx.h.
  */
 #include "ysf_tx.h"
+#ifdef YSF_TX_VD1
+void dmr_ambe72_bits(const char d[49], char out[72]);   /* dmr_tx.c */
+#endif
 #include "dmr_rrc.h"
 #include "vocoder/imbe_enc.h"
 
@@ -64,7 +67,11 @@ static void put_fich(ysf_tx_t *t, int fi, int fn, int ft)
     int i;
     f[0] = (uint8_t)((fi << 6) | (2 << 4));
     f[1] = (uint8_t)((fn << 3) | ft);
+#ifdef YSF_TX_VD1
+    f[2] = t->vw ? 3 : t->vd1 ? 0 : 2;
+#else
     f[2] = t->vw ? 3 : 2;
+#endif
     f[3] = (uint8_t)(t->dgid & 0x7F);
     crc_add(f, 6);
     b[0] = ((uint32_t)f[0] << 4) | (f[1] >> 4);
@@ -196,6 +203,22 @@ YSF_COLD int ysf_tx_next_frame(ysf_tx_t *t, uint8_t out[120])
         }
         if (t->fn < 2) t->fn++;
         if (out) while (t->slot < 5) put_vw_block(t);      /* else next_sym fills each block when its turn comes */
+#ifdef YSF_TX_VD1
+    } else if (t->vd1) {
+        /* V/D mode 1, for the receiver's test only (src/test/ysf_tx_test.c -vd1): FN 0 CSD1, FN 1 CSD2, and in every
+           block behind the 72 bits of the data channel a voice frame as DMR's */
+        char d[49], bits[72];
+        int j;
+        put_fich(t, 1, t->fn, 1);
+        if (t->fn == 0) put_csd(t, t->dst, t->src, 0); else put_csd(t, spaces, spaces, 0);
+        for (j = 0; j < 5; j++) {
+            if (t->voice) t->voice(t->ctx, d); else for (i = 0; i < 49; i++) d[i] = 0;
+            dmr_ambe72_bits(d, bits);
+            for (i = 0; i < 72; i++) wr(t->frame, 30 * 8 + j * 144 + 72 + i, bits[i]);
+            t->n_vframes++;
+        }
+        t->fn ^= 1;
+#endif
     } else {
         char d[49];
         int j;
