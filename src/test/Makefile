@@ -88,7 +88,7 @@ dmr_sms_test: dmr_sms_test.c ../arm/dmr_sms.c ../arm/dmr_sms.h ../arm/dmr_data.c
 # its diagnostic log (SMSLOG=1): ./smslog_test
 smslog_test: smslog_test.c ../arm/dmr_sms.c ../arm/dmr_sms.h ../arm/dmr_data.c ../arm/dmr_data.h
 	$(CC) $(CFLAGS) -o $@ smslog_test.c
-# digital TX trim, menu 996 (src/arm/trim.c): ./trim_test
+# frequency trim, menu 996 (src/arm/trim.c): ./trim_test
 trim_test: trim_test.c ../arm/trim.c
 	$(CC) $(CFLAGS) -o $@ trim_test.c
 # the name databases on the SD card (src/arm/sdlook.c, tools/dmrdb.py): make names_check
