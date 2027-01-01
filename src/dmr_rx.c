@@ -591,7 +591,7 @@ RX_COLD static void on_sync(dmr_rx_t *rx, uint32_t ts, int sign, float c2, int m
         for (i = 0; i < DMR_MAXPEND; i++) rx->pend[i].used = 0;
         return;
     }
-    if (!ms) cach_tact(rx, ts, sign);             /* only a downlink has a CACH */
+    if (!ms) { rx->bs_ts = ts; rx->bs_new = 1; cach_tact(rx, ts, sign); }      /* only a downlink has a CACH */
     /* a sync at a flywheel slot ends that superframe's remaining flywheel bursts */
     for (i = 0; i < DMR_MAXPEND; i++) {
         dmr_pend_t *p = &rx->pend[i];
@@ -635,7 +635,7 @@ RX_COLD void dmr_rx_restart(dmr_rx_t *rx)
     for (i = 0; i < DMR_SPS * (1 + DMR_MAXAUX); i++) { ((double *)rx->ph_s)[i] = 0; ((double *)rx->ph_q)[i] = 0; }
     rx->trk = 0; rx->pos_n = rx->neg_n = 0; rx->inv_score = rx->inv_run = 0; rx->pol_ok = rx->pol_n = 0;
     rx->cc_rx = rx->cc_alt = -1;
-    rx->cach_new = 0; rx->cach_ts = rx->t - 96001u;      /* the gap breaks the slot grid: no TACT until the next one (hook.c ts_of: 2 s) */
+    rx->bs_new = 0; rx->cach_new = 0; rx->cach_ts = rx->t - 96001u;      /* the gap breaks the slot grid: no TACT until the next one (hook.c ts_of: 2 s) */
     for (i = 0; i < DMR_MAXAUX; i++) rx->aux_trk[i] = 0;
 }
 

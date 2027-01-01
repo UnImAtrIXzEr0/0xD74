@@ -44,7 +44,7 @@ the stock's thresholds and corrects in the gap. status shows what it read, by ms
 beginning of the first symbol; the 132 symbols take 27500 us, the flat part has to last until then. --lat: how much later than computed the
 symbols are on the air; to be found by measuring (too small: the symbols come late in the burst). Period 60 ms only.
 --align [US]: with --mod, the call goes out in time with the repeater heard last on this channel: same timeslot, same time (TS1 with TC 0,
-TS2 with TC 1). It takes the downlink's bursts of the last moment before PTT; none within 1 s, fewer than 3 or unsteady ones: no RF.
+TS2 with TC 1). It takes the downlink's bursts of the last moment before PTT; none within 2 s before PTT, fewer than 3 or unsteady ones: no RF.
 US is the time from the antenna to the DSP on receive, on top of --lat; if the bursts on the air come X us after the downlink's, add X.
 status shows what it went by. ONLY ON YOUR OWN HOTSPOT, and only with its downlink already running.
 Example: --track --rf 2 --steps d:0:300,bd:0:300,bd:255:auto,bd:t:27980,bd:0:300,bds::1500,-:0:*
@@ -73,7 +73,7 @@ PWR = ['H', 'M', 'L', 'EL']
 def decode(raw):
     d = dict(zip(NAMES, struct.unpack(FMT, raw)))
     if d['magic'] != 0x31594B53:
-        sys.exit('this is not the slot rhythm test firmware (991 Version must show V2.15-T8)')
+        sys.exit('this is not the slot rhythm test firmware (991 Version must show V2.15-T9)')
     return d
 
 
@@ -260,11 +260,12 @@ def show_track(d):
 
 
 def show_align(raw):
-    n, spread, age, wait, us = struct.unpack('<4Ii', raw)
+    n, spread, age, wait, us = struct.unpack('<4Ii', raw[:20])
+    clk = struct.unpack('<I', raw[20:])[0]
     why = {1: 'in time', 2: 'no RF: no downlink heard on this channel', 3: 'no RF: the last downlink burst is too old', 4: 'no RF: fewer than 3 downlink bursts',
            5: 'no RF: the downlink bursts disagree', 6: 'no RF: the transmitter did not come up within 1 s'}.get(n & 255)
     if why:
-        print(f"last --align: {why}; {n >> 8} downlink bursts, {spread} us apart at most, the last {age} ms before, waited {wait / 48:.2f} ms, delays {us} us")
+        print(f"last --align: {why}; {n >> 8} downlink bursts, {spread} us apart at most, the last {age} ms before PTT, waited {wait / 48:.2f} ms, delays {us} us, DSP clock {(clk / 16704000 - 1) * 1e6 if clk else 0:+.1f} ppm")
 
 
 def main():
@@ -382,7 +383,7 @@ def main():
     if n < 1 << 24:                              # every digital key-up, the last one
         print(f"modulator hand-over, last digital key-up: {n} blocks, {late} packed too late by the stock (a phase jump each up to V2.15-T6), "
               f"{jump} of them after the modulator had read old samples, {miss} too late in spite of the early copy, least lead {lead} samples of 24")
-    show_align(mem(CURVE + 0xE4, 20))
+    show_align(mem(CURVE + 0xE4, 24))
     show_curve(mem(CURVE, 0xC8))
 
 

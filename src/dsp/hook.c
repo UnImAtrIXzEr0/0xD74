@@ -225,14 +225,44 @@ static int      dl_ok[2] DDRBSS;
 /* the last downlink bursts of each band, as the time of a TS2 burst, and a block clock free of the calls' jitter (sk_align) */
 #define AL_N 8
 static uint32_t al_ts2[2][AL_N] DDRBSS, al_ms[2][AL_N] DDRBSS, al_n[2] DDRBSS;
-static uint32_t rx_clk DDRBSS;
+static uint32_t rx_clk DDRBSS, rx_cal0 DDRBSS, rx_caln DDRBSS;
+static float al_blk DDRBSS;                 /* TSC ticks per block, measured: the DSP's clock has its own crystal. 0 = not yet */
+#define AL_BLK  (al_blk > 0 ? al_blk : 24.0f * TSC_PER_SAMPLE)
+#define AL_TOL  55680                       /* 0.2 ms */
 /* our call comes late, never early: follow the earliest ones */
 COLD static uint32_t rx_clock(uint32_t t)
 {
     int32_t d;
     rx_clk += 139205u; d = (int32_t)(t - rx_clk);
-    if (d < 0 || d > 20 * 278400) rx_clk = t; else rx_clk += (uint32_t)d >> 7;
+    if (d < -139200 || d > 20 * 278400) { rx_clk = t; rx_caln = 0; }
+    else rx_clk = d < 0 ? t : rx_clk + ((uint32_t)d >> 7);
+    if (rx_caln == 400u) rx_cal0 = rx_clk;   /* has settled on the earliest calls */
+    else if (rx_caln == 4496u) {             /* 2 s without a gap */
+        float v = (float)(rx_clk - rx_cal0) * (1.0f / 4096.0f);
+        if (v > 139177.0f && v < 139232.0f) al_blk = al_blk > 0 ? al_blk + 0.25f * (v - al_blk) : v;     /* +- 200 ppm */
+        rx_cal0 = rx_clk; rx_caln = 400u;
+    }
+    rx_caln++;
     return rx_clk;
+}
+static int32_t al_wrap(uint32_t d)           /* a difference of two times, to -30 .. 30 ms on the 60 ms grid; d up to +- 7 s */
+{
+    int32_t p = (int32_t)(AL_BLK * 120.0f), x = (int32_t)d % p;
+    return x > p / 2 ? x - p : x < -(p / 2) ? x + p : x;
+}
+static void al_put(int b, uint32_t ts2, uint32_t ms)
+{
+    uint32_t i = al_n[b]++ % AL_N;
+    al_ts2[b][i] = ts2; al_ms[b][i] = ms;
+}
+/* a downlink sync at ts, its TACT not readable or not proven: it counts if it is on the grid of the last one that was */
+COLD static void al_sync(int b, uint32_t ts, uint32_t ms)
+{
+    uint32_t i = (al_n[b] - 1u) % AL_N; int32_t e, h = (int32_t)(AL_BLK * 60.0f);
+    if (!al_n[b] || ms - al_ms[b][i] > 4000u) return;
+    e = al_wrap(ts - al_ts2[b][i]);
+    if (e > h / 2) { ts -= (uint32_t)h; e -= h; } else if (e < -(h / 2)) { ts += (uint32_t)h; e += h; }
+    if (e <= AL_TOL && e >= -AL_TOL) al_put(b, ts, ms);
 }
 #endif
 static uint32_t dl_heard_ms[2] DDRBSS;      /* last TACT whose polarity was not proven yet: somebody is there (walk_tick) */
@@ -394,8 +424,13 @@ COLD static void po_call(int b, int s, int flco, uint32_t dst, uint32_t src)
 {
     po_lc[b][s].blk = blocks | 1u; po_lc[b][s].flco = flco; po_lc[b][s].dst = dst; po_lc[b][s].src = src;
 }
-COLD static void po_cach(int b, int ts, int at)
+/* A TACT. AT speaks of the uplink burst one slot after this CACH (TS 102 361-1, figure 4.8), not of the one that goes with the burst it
+   precedes (TC): that one's radio has decided already. Radios send TS1 together with the downlink's TC 0 burst, TS2 with TC 1 (measured
+   on a duplex hotspot with two commercial radios, 2027-01-01), so TC 1 carries TS1's state and TC 0 TS2's. MMDVM builds it the same
+   way, and the recordings showed it */
+COLD static void po_cach(int b, int tc, int at)
 {
+    int ts = tc ? 1 : 2;
     if (!at) { po_at_idle[b] = 1; po_at[b][ts] = 0; } else if (po_at[b][ts] < 2) po_at[b][ts]++;
     po_at_blk[b][ts] = blocks | 1u;
 }
@@ -2200,17 +2235,18 @@ int16_t *d74_process(void *ring, int16_t *src)
             if (r->cach_new && !r->cach_sure) { r->cach_new = 0; dl_heard_ms[b] = now_ms(); }      /* maybe the other timeslot: nothing to time our TX by */
             if (r->cach_new) {
                 uint32_t ts = t0 - (uint32_t)((float)(r->t - r->cach_ts) * TSC_PER_SAMPLE);
-#ifdef SLOTKEY
-                uint32_t i_al;
-#endif
                 r->cach_new = 0;
                 dl_last_tsc[b] = ts; dl_last_ms[b] = now_ms(); dl_ts2_tsc[b] = r->cach_tc ? ts : ts + TSC_PER_60MS / 2u; dl_ok[b] = 1;
 #ifdef SLOTKEY
-                ts += rx_clk - t0; i_al = al_n[b]++ % AL_N;
-                al_ts2[b][i_al] = r->cach_tc ? ts : ts + TSC_PER_60MS / 2u; al_ms[b][i_al] = dl_last_ms[b];
+                ts += rx_clk - t0; r->bs_new = 0;
+                al_put(b, r->cach_tc ? ts : ts + (uint32_t)(AL_BLK * 60.0f), dl_last_ms[b]);
 #endif
-                po_cach(b, r->cach_tc ? 2 : 1, r->cach_at);
+                po_cach(b, r->cach_tc, r->cach_at);
             }
+#ifdef SLOTKEY
+            if (r->bs_new) al_sync(b, rx_clk - (uint32_t)((float)(r->t - r->bs_ts) * (AL_BLK / 24.0f)), clk_ms);
+#endif
+            r->bs_new = 0;
             tn = read_tsc(); cp_blk[0] += tn - tc; tc = tn;
             if (WANT_YSF(b)) {
                 ysf_rx_block(ysfs[b]);
@@ -4742,43 +4778,40 @@ COLD static int sk_next(void)
 }
 /* A call in time with the repeater. Measured on a duplex hotspot with a commercial radio (2027-01-01): a radio's burst on TS1 goes out at the
    same time as the downlink's TC 0 burst, TS2 as TC 1, its middle 0.16 ms after it. We aim at 0. From the last downlink bursts (at least 3 of
-   them, the last at most 1 s ago, all of them on one 60 ms grid within 0.2 ms) the number of samples from the start of this block by which
+   them, the last at most 2 s before PTT, all of them on one 60 ms grid within 0.2 ms; al_sync) the number of samples from the start of this block by which
    the call has to wait, 60 .. 120 ms; the ARM needs the first 60. Below 0: no downlink to go by, no transmission.
    The delays that cannot be computed, from the antenna to the DSP and back, are one sum in us: SKC[5], found by measuring.
    Result: 1 aligned, 2 no downlink heard on this channel, 3 too long ago, 4 too few bursts, 5 they disagree, 6 the ARM never started */
 #define AL_DELAY_US 2030                 /* 830 measured on the transmit side; receive side 1200, a guess (833 of it our matched filter) */
-#define AL_SPREAD   55680                /* 0.2 ms */
-static uint32_t al_st[5];
+static uint32_t al_st[6], sk_ms0;
 COLD static int al_end(uint32_t why)
 {
     int i;
     al_st[0] = why | al_st[0] << 8;
 #ifdef HOST
-    for (i = 0; i < 5; i++) sim_skc[57 + i] = al_st[i];
+    for (i = 0; i < 6; i++) sim_skc[57 + i] = al_st[i];
 #else
-    for (i = 0; i < 5; i++) ((volatile uint32_t *)SKC_ADDR)[57 + i] = al_st[i];
+    for (i = 0; i < 6; i++) ((volatile uint32_t *)SKC_ADDR)[57 + i] = al_st[i];
     *(volatile uint32_t *)0x01844040u = SKC_ADDR + 192u; *(volatile uint32_t *)0x01844044u = 16;      /* write back */
 #endif
     return -1;
 }
-static int32_t al_wrap(uint32_t d)       /* a difference of two times, to -30 .. 30 ms on the 60 ms grid; d up to +- 7 s */
-{
-    int32_t x = (int32_t)d % (int32_t)TSC_PER_60MS;
-    return x > (int32_t)(TSC_PER_60MS / 2u) ? x - (int32_t)TSC_PER_60MS : x < -(int32_t)(TSC_PER_60MS / 2u) ? x + (int32_t)TSC_PER_60MS : x;
-}
 COLD static int sk_align(void)
 {
-    uint32_t ms = now_ms(), ref, first, n = 0;
+    uint32_t ref, first, n = 0;
+    int32_t p60 = (int32_t)(AL_BLK * 120.0f);
     int ok0 = dl_ok[0] && tx_band_ok(0) && tx_same_ch(0), ok1 = dl_ok[1] && tx_band_ok(1) && tx_same_ch(1);
     int b = (ok1 && (!ok0 || (int32_t)(dl_last_ms[1] - dl_last_ms[0]) > 0)) ? 1 : 0, i, d, us = AL_DELAY_US;
     int32_t lo = 0, hi = 0, e; float sum = 0, x;
-    for (i = 0; i < 5; i++) al_st[i] = 0;
+    for (i = 0; i < 6; i++) al_st[i] = 0;
+    al_st[5] = (uint32_t)(AL_BLK * 120.0f);
     if (!(b ? ok1 : ok0) || !al_n[b]) return al_end(2);
-    al_st[2] = ms - dl_last_ms[b];
-    if (al_st[2] > 1000u) return al_end(3);
-    ref = al_ts2[b][(al_n[b] - 1u) % AL_N];
+    i = (int)((al_n[b] - 1u) % AL_N);
+    al_st[2] = sk_ms0 - al_ms[b][i];                     /* at PTT: our own start, some 0.3 s, does not count */
+    if (al_st[2] > 2000u) return al_end((int32_t)al_st[2] < 0 ? 2 : 3);
+    ref = al_ts2[b][i]; first = al_ms[b][i];
     for (i = 0; i < AL_N && (uint32_t)i < al_n[b]; i++) {
-        if (ms - al_ms[b][i] > 2000u) continue;
+        if (first - al_ms[b][i] > 4000u) continue;
         e = al_wrap(al_ts2[b][i] - ref);
         if (e < lo) lo = e;
         if (e > hi) hi = e;
@@ -4786,19 +4819,19 @@ COLD static int sk_align(void)
     }
     al_st[0] = n; al_st[1] = (uint32_t)(hi - lo) / 278u;
     if (n < 3u) return al_end(4);
-    if (hi - lo > AL_SPREAD) return al_end(5);
+    if (hi - lo > AL_TOL) return al_end(5);
     ref += (uint32_t)(int32_t)(sum / (float)n);
     if ((SKC[5] & 0xFFFF0000u) == 0x414C0000u) us = (int16_t)(SKC[5] & 0xFFFFu);
     al_st[4] = (uint32_t)us;
     /* this block's start (sk_clk is the last block's), and when the first symbol would be on its way without any wait */
     d = sk_clk + 46400; if (d >= SK_ROUND) d -= SK_ROUND;
-    first = read_tsc() - (uint32_t)(3 * sk_diff((int)SK_TIM(), d)) + (uint32_t)((float)SK_LEAD * TSC_PER_SAMPLE);
+    first = read_tsc() - (uint32_t)(3 * sk_diff((int)SK_TIM(), d)) + (uint32_t)((float)SK_LEAD * (AL_BLK / 24.0f));
     /* ref is the middle of the last of the 24 sync symbols, and 54 of the burst's 132 symbols are before the sync: 77.5 from our start */
-    if (tx_slot == 1) ref += TSC_PER_60MS / 2u;
-    ref -= (uint32_t)(77.5f * TSC_PER_SYM) + (uint32_t)(us * 278 + us * 2 / 5);
-    e = (int32_t)(ref - first) % (int32_t)TSC_PER_60MS;
-    if (e < 0) e += (int32_t)TSC_PER_60MS;
-    x = (float)e * (1.0f / TSC_PER_SAMPLE);
+    if (tx_slot == 1) ref += (uint32_t)(p60 / 2);
+    ref -= (uint32_t)(77.5f / 2.4f * AL_BLK) + (uint32_t)(us * 278 + us * 2 / 5);
+    e = (int32_t)(ref - first) % p60;
+    if (e < 0) e += p60;
+    x = (float)e * (24.0f / AL_BLK);
     d = (int)(x + 0.5f) + 20 * DMR_TX_UNIT_SYMS;
     al_st[3] = (uint32_t)d;
     al_end(1);
@@ -4963,7 +4996,7 @@ COLD static void tx_common(int16_t *out, int dv)
 #ifdef SLOTKEY
             sk_mark = dv && txcfg_read() && (txcfg.deny & 2u);
             sk_tx = tx_on && sk_mark && tx_kind == 1;      /* marked, but not DMR any more or no ID: refused below, silent */
-            sk_mod = sk_tx && (txcfg.deny & 8u); sk_al = sk_mod && (txcfg.deny & 16u); sk_sub = 0;
+            sk_mod = sk_tx && (txcfg.deny & 8u); sk_al = sk_mod && (txcfg.deny & 16u); sk_sub = 0; sk_ms0 = clk_ms;
             sk_max = (txcfg.deny >> 8) * 2u; sk_clk_ok = 0;
             if (sk_tx) walk_st = W_OFF;
             else
@@ -5101,7 +5134,7 @@ COLD static void tx_common(int16_t *out, int dv)
             if (sk_al) {                      /* the ARM's clock first, so that the call's first burst is on the air too */
                 int w = -1;
                 if (!SKC[7] && tx_blocks < 2000u) { for (i = 0; i < 24; i++) out[i] = 0; sk_out(out); dump_capture(out); return; }
-                if (!SKC[7]) { for (i = 0; i < 5; i++) al_st[i] = 0; al_end(6); } else w = sk_align();
+                if (!SKC[7]) { for (i = 0; i < 6; i++) al_st[i] = 0; al_end(6); } else w = sk_align();
                 if (w < 0) { tx_on = 0; walk_st = W_DENY; walk_req = 0; for (i = 0; i < 24; i++) out[i] = 0; dump_capture(out); return; }
                 sk_pre = w / 10; sk_sub = (10 - w % 10) % 10;
             } else sk_pre = 2 * DMR_TX_UNIT_SYMS;    /* the ARM needs a period to get ready */

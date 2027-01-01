@@ -115,25 +115,27 @@ static double al_u(void)                                        /* the announced
     if (d < 0) d += SK_ROUND;
     return (double)abs_t + 3 * d;
 }
+static double al_ppm; static int al_mute = 0;       /* DSP clock against the samples, as if 33 ppm were 0; bursts without a readable TACT at the end */
 static void al_run(int slot, double ts2, int nb, int age, double wobble_us, int us, int live_at)
 {
-    int n, i, j; double P = 2880 * 5800.19, T = 24 * 5800.19, start = (double)abs_t + 1e6, t_call; const double US = 278.4;
+    int n, i, j; double T = 24 * 5800.19 * (1 + al_ppm * 1e-6), P = 120 * T, start = (double)abs_t + 1e6, t_call; const double US = 278.4;
     sim_txcfg[0] = TXCFG_MAGIC; sim_txcfg[1] = 1u | 1u << 24 | 1u << 28 | 1u << 29 | (uint32_t)slot << 16; sim_txcfg[2] = 262; sim_txcfg[3] = id;
     sim_txcfg[12] = sim_txcfg[13] = 433550000u; sim_txcfg[15] = MARK | 8u | 16u; sim_release = 0; tx_n = 0; drops = 0;
     ch_hz[0] = ch_hz[1] = 433550000u; dl_ok[0] = dl_ok[1] = 0; al_n[0] = al_n[1] = 0;
     sim_skc[5] = us ? 0x414C0000u | (uint32_t)(us & 0xFFFF) : 0; if (!us) us = AL_DELAY_US; sim_skc[7] = 0; sim_skc[50] = SKC_MAGIC; sim_skc[57] = 0;
-    for (n = 0; n < 2000; n++) {                                /* receive, 1 s: a TS2 burst at ts2 + k x 60 ms, TS1 between them */
+    for (n = 0; n < 6000; n++) {                                /* receive, 3 s: a TS2 burst at ts2 + k x 60 ms, TS1 between them */
         uint32_t c; t_call = start + n * T + (rand() % 100) * US;
         abs_t = (uint64_t)t_call; sim_tsc = (uint32_t)abs_t; now_ms(); c = rx_clock(sim_tsc);
         for (j = 0; j < 2; j++) {
             double k0 = start + ts2 + j * P / 2, a = start + n * T, k = (a - k0) / P; int q = (int)k; double at = k0 + q * P;
-            if (k >= 0 && at > a - T && at <= a && n >= 2000 - 60 * nb) {                 /* its sync ended in this block */
+            if (k >= 0 && at > a - T && at <= a && n >= 6000 - 60 * nb) {                 /* its sync ended in this block */
                 uint32_t ts = c - (uint32_t)(a - at + (rand() % 3 - 1) * 5800.19 / 2 + (rand() % 2 ? wobble_us : -wobble_us) * US);
-                dl_last_ms[0] = now_ms(); dl_ok[0] = 1; i = (int)(al_n[0]++ % AL_N); al_ts2[0][i] = j ? ts + TSC_PER_60MS / 2u : ts; al_ms[0][i] = dl_last_ms[0];
+                if (n >= 6000 - al_mute) al_sync(0, ts + (rand() % 9 ? 0u : 1000000u), now_ms());      /* one in nine is none */
+                else { dl_last_ms[0] = now_ms(); dl_ok[0] = 1; al_put(0, j ? ts + (uint32_t)(AL_BLK * 60.0f) : ts, dl_last_ms[0]); }
             }
         }
     }
-    start += 2000 * T;
+    start += 6000 * T;
     start += age * 1000. * US; al_err = al_max = 0; al_sent = 0; al_deny = -1;
     for (n = 0; n < 3000; n++) {
         int16_t o[24]; for (i = 0; i < 24; i++) o[i] = (int16_t)(i & 8 ? 3000 : -3000);
@@ -142,7 +144,7 @@ static void al_run(int slot, double ts2, int nb, int age, double wobble_us, int 
         tx_common(o, 1); walk_tick();
         if (walk_st == W_DENY && al_deny < 0) al_deny = n;
         if (sim_skc[50] < SK_ROUND) {
-            double g0 = start - age * 1000. * US - 2000 * T + ts2 + (slot == 1 ? P / 2 : 0), e = al_u() + us * US + 77.5 * 58001.9 - g0, r;
+            double g0 = start - age * 1000. * US - 6000 * T + ts2 + (slot == 1 ? P / 2 : 0), e = al_u() + us * US + 77.5 * T / 2.4 - g0, r;
             r = e / P; r -= (double)(long long)r; if (r > .5) r -= 1; if (r < -.5) r += 1;
             r *= P / US; if (!al_sent) al_err = r; al_sent++; if (r < 0) r = -r; if (r > al_max) al_max = r;
         }
@@ -224,7 +226,12 @@ int main(void)
       al_run(2, 3e6, 8, 150, 0, 3000, 300); ck("  another sum of delays over USB", al_sent && al_max < 40, 1);
       al_run(2, 3e6, 8, 150, 0, -3000, 300); ck("  also a negative one", al_sent && al_max < 40, 1);
       al_run(2, 3e6, 0, 150, 0, 0, 300); ck("no downlink: refused, nothing announced", al_sent == 0 && al_deny >= 0, 1); ck("  reason", sim_skc[57] & 255, 2);
-      al_run(2, 3e6, 8, 1200, 0, 0, 300); ck("last heard 1.2 s before: refused", al_sent == 0 && al_deny >= 0, 1); ck("  reason", sim_skc[57] & 255, 3);
+      al_run(2, 3e6, 8, 1900, 0, 0, 1900); ck("last heard 1.9 s before PTT, 0.95 s until the ARM is ready: in time", al_sent && al_max < 40, 1); printf("  %.1f us\n", al_max);
+      al_mute = 4500; m = 0; w1 = 0; for (k = 0; k < 50; k++) { al_run(1 + k % 2, (rand() % 16000) * 1000., 90, 300, 0, 0, 300); if (!al_sent) w1++; if (al_max > m) m = al_max; }
+      al_mute = 0; printf("  %.1f us\n", m); ck("2.2 s of syncs without a readable TACT, one in nine beside the grid: in time, 50 calls", !w1 && m < 40, 1);
+      for (al_ppm = -60; al_ppm < 61; al_ppm += 120) { al_blk = 0; al_run(1, 3e6, 8, 300, 0, 0, 300); al_run(2, 3e6, 8, 1500, 0, 0, 900); printf("  %.1f us\n", al_max); ck("DSP clock 60 ppm off: measured, in time", al_sent && al_max < 40, 1); }
+      al_ppm = 0; al_blk = 0;
+      al_run(2, 3e6, 8, 2200, 0, 0, 300); ck("last heard 2.2 s before: refused", al_sent == 0 && al_deny >= 0, 1); ck("  reason", sim_skc[57] & 255, 3);
       al_run(2, 3e6, 1, 150, 0, 0, 300); ck("one or two bursts: refused", al_sent == 0 && al_deny >= 0, 1); ck("  reason", sim_skc[57] & 255, 4);
       al_run(2, 3e6, 8, 150, 300, 0, 300); ck("bursts 0.6 ms apart: refused", al_sent == 0 && al_deny >= 0, 1); ck("  reason", sim_skc[57] & 255, 5);
       al_run(2, 3e6, 8, 150, 0, 0, 9999); ck("the ARM's clock never starts: refused after 1 s", al_sent == 0 && al_deny >= 1995 && al_deny <= 2005, 1); ck("  reason", sim_skc[57] & 255, 6);

@@ -24,13 +24,13 @@ static void target(int b, int slot, int flco, uint32_t dst)
     rxmode_read();
 }
 static void ms(uint32_t n) { blocks += 2 * n; clk_ms += n; rxs[0]->t += 48 * n; rxs[1]->t += 48 * n; }
-/* one burst of the repeater on band b: timeslot, AT bit */
+/* the repeater on band b says of timeslot ts: busy or not. It does so in the CACH before the other timeslot's burst, as on the air */
 static void cach(int b, int ts, int at)
 {
     dmr_rx_t *r = rxs[b];
-    r->n_cach_ok++; r->cach_ts = r->t; r->cach_tc = ts == 2; r->lc_ts = r->t;
+    r->n_cach_ok++; r->cach_ts = r->t; r->cach_tc = ts == 2; r->lc_ts = r->t;     /* and a burst of that slot */
     dl_ok[b] = 1; dl_last_ms[b] = clk_ms;
-    po_cach(b, ts, at);
+    po_cach(b, ts == 1, at);
 }
 static void idle(int b, int n) { while (n--) { cach(b, 1, 0); ms(30); cach(b, 2, 0); ms(30); } }
 static void lc(int b, int ts, int dt, int flco, uint32_t dst, uint32_t src) { cach(b, ts, 1); on_lc((void *)(intptr_t)b, dt, flco, 0, dst, src); }
@@ -86,6 +86,10 @@ int main(void)
     ms(900); dl_last_ms[1] = clk_ms;
     ck("  0.9 s old: forgotten", po_state(), 0);
 
+    /* recorded: a call on TS1, the hang time after it: AT 1 in every CACH with TC 1, 0 with TC 0 */
+    { int k; fresh(); for (k = 0; k < 20; k++) { dl_ok[1] = 1; dl_last_ms[1] = clk_ms; po_cach(1, 1, k > 5); ms(30); po_cach(1, 0, 0); ms(30); } }
+    ck("as recorded, TS1 in use: TS2 is free", po_state(), 0);
+    ck("  TS1 is busy", (target(1, 1, 0, TG), po_state()), PO_BUSY);
     fresh(); idle(1, 3); talk(1, 2, TG, 7654321, 10); ms(300);
     ck("fade of 0.3 s in a call: still busy", po_state(), PO_BUSY);
     fresh(); idle(1, 3); talk(1, 2, 91, 7654321, 10); ms(1100);

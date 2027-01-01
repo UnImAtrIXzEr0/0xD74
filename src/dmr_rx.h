@@ -99,7 +99,9 @@ typedef struct {
     /* CACH TACT of the burst whose sync was seen last (downlink only): tc = 1 -> that burst is TS2 */
     uint32_t cach_ts;            /* sample time of that burst's last sync symbol */
     int      cach_tc;
-    int      cach_at;            /* 1 = the repeater calls that timeslot's uplink busy (TS 102 361-1, 9.3.8 and figure 4.8) */
+    int      cach_at;            /* 1 = the repeater calls an uplink timeslot busy: not this burst's, the next one (hook.c po_cach) */
+    uint32_t bs_ts;              /* last sync symbol of the last burst with a downlink sync, its CACH readable or not */
+    int      bs_new;             /* set on every one; the caller clears it */
     int      cach_new;           /* set on every parity-checked TACT; the caller clears it */
     int      cach_sure;          /* that TACT came with pol_ok. Inverted, all its bits flip, the parity still holds and TS1 and TS2 swap */
     uint32_t n_cach_ok, n_cach_bad;
