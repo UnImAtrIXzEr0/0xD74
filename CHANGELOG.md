@@ -40,7 +40,7 @@ see [README](README.md#what-has-been-tested).
 
 ### Fixed
 - **DMR, YSF, NXDN, M17, P25, transmit: short phase jumps.** Some blocks' first samples reached the modulator 1 ms old, because the stock
-  copies them out only after our voice encoder is through (measured on a cable: jumps of 13 to 50 degrees, about 5 to 15 a second, single
+  copies them out only after our voice encoder is through (measured on a cable: jumps of 13 to 50 degrees, about 5 to 25 a second, single
   bit errors). They are handed over at the start of the next block now, as the speaker's already were. 0.5 ms more delay, taken off the
   alignment to a repeater or hotspot. FM and D-STAR are not changed. Checked on the PC only.
 - **A stray `0xE0` byte on the USB or Bluetooth port** no longer swallows CAT commands while menu 997 is Off.

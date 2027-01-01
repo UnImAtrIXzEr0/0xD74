@@ -1735,8 +1735,8 @@ typedef void (*txpack_t)(void *frame_struct, int pingpong);
    at the start of the next block, before any heavy work. The stock pack then writes the same samples again, so a
    late pack no longer changes what plays. Costs 0.5 ms of latency.
    The modulator (word 1, frame struct + 28) goes through the same late pack, after the TX hook and the vocoder's encoder. Its
-   first 1-3 samples were then 1 ms old: phase jumps of 13-50 degrees on the 0.5 ms grid in every digital mode, 5-15 a second
-   (cable, 2027-01-01), none in FM. So our modes' samples take the same way; FM and D-STAR keep the stock's. */
+   first 1-3 samples were then 1 ms old: phase jumps of 13-50 degrees on the 0.5 ms grid, 5-25 a second
+   in the digital key-ups looked at, none in FM (cable, 2027-01-01). So our modes' samples take the same way; FM and D-STAR keep the stock's. */
 #ifdef DBG_DMA
 static uint32_t dbg_pf_skip;
 #endif
