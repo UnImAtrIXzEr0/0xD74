@@ -26,7 +26,7 @@ see [README](README.md#what-has-been-tested).
   stays unread. Checked against Yaesu's specification and MMDVMHost on the PC, not with a recording of a radio.
 - **DMR and NXDN:** an encrypted call shows `ENC` and `Encrypted` and stays silent. It was played as noise.
 - **DMR talker alias:** the text a caller sends along with the voice (ETSI TS 102 361-2, 5.4.3; Motorola calls it in-band caller
-  alias, BrandMeister and MMDVMHost can add it for callers who send none) is shown: its callsign and name stand in the call's line,
+  alias; a network or MMDVMHost can add it for callers who send none) is shown: its callsign and name stand in the call's line,
   the pop-up and LASTHEARD.CSV. All four character formats are read; umlauts become two letters, other characters outside
   ASCII a `?`. `DMR.DB` on the card fills the line at once, the alias takes over when it is whole (one to three seconds into
   the call), and the callsign of `DMR.DB` stays when the alias names another. So names appear without a database too, as far as
