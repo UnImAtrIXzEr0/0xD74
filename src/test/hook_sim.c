@@ -99,6 +99,23 @@ static void stock_dv(int16_t *out, int first, int ms)
     }
 }
 
+/* a DMR talker alias block from the hook, as the ARM gets it: put together by the ARM's own code (src/arm/dmr_ta.h) */
+#include "../arm/dmr_ta.h"
+extern void (*sim_dmr_ta)(const uint8_t *);
+static void dmr_ta_msg(const uint8_t *c)
+{
+    static dmr_ta_t a;
+    uint32_t src = (uint32_t)c[0] << 16 | (uint32_t)c[1] << 8 | c[2];
+    int chg = dmr_ta_put(&a, src, c[3] >> 1 & 3, c + 4);
+    printf("  [arm] DMR talker alias band %d from %u: block %d%s", c[3] & 1, src, c[3] >> 1 & 3, chg ? "" : "\n");
+    if (chg) {
+        const char *call, *name;
+        char buf[9];
+        dmr_ta_names(a.txt, 0, 0, buf, &call, &name);
+        printf(" -> \"%s\" (callsign \"%s\", name \"%s\")\n", a.txt, call ? call : "", name ? name : "");
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 4) { fprintf(stderr, "usage: hook_sim in.wav usb.wav spk.wav [A|B]\n"); return 1; }
@@ -131,6 +148,7 @@ int main(int argc, char **argv)
     FILE *dvf = NULL;
     int dvbit = 0, dvph = 0;
     sim_m17_chunk = m17_chunk;
+    sim_dmr_ta = dmr_ta_msg;
     if (getenv("SIM_TXCFG")) {
         unsigned k = 0, fl = 0, sl = 2, d = 0; char call[16] = "";
         sscanf(getenv("SIM_TXCFG"), "%u,%u,%u,%u,%15s", &k, &fl, &sl, &d, call);

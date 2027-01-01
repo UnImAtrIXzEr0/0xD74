@@ -104,7 +104,7 @@ those of 0xD74 or OpenD74 with their versions. This fork has not repeated them.
 
 | Mode | Receive | Transmit | Voice codec |
 |---|---|---|---|
-| DMR (Tier II) | yes, caller ID + talkgroup names | hotspot and direct calls; [not on shared repeaters](#transmit-put-the-band-in-dv-mode-and-set-the-ur-call) (group / private call, TS1/TS2, color code) | AMBE+2 |
+| DMR (Tier II) | yes, caller ID, talker alias + talkgroup names | hotspot and direct calls; [not on shared repeaters](#transmit-put-the-band-in-dv-mode-and-set-the-ur-call) (group / private call, TS1/TS2, color code) | AMBE+2 |
 | YSF / System Fusion (DN = V/D mode 2, VW = voice FR; V/D mode 1 receive only) | yes | yes (DG-ID; DN or VW, menu 653) | AMBE+2 (DN), IMBE (VW) |
 | NXDN48 | yes | yes (talk group / unit call, RAN) | AMBE+2 |
 | M17 | yes | yes | Codec2 3200 |
@@ -834,7 +834,8 @@ tested by the host tests (`src/test/digi_test.c`), not yet on the air.
 Files live in `/KENWOOD/TH-D74/KENWOULDNT/` on the radio's microSD (from K1.0). What is missing there is read from `0XD74/`, the folder of earlier
 versions. The radio never changes that one, so an earlier version still finds its files; `LASTHEARD.CSV` and `PAGES.CSV` begin anew in the
 new folder. When you copy names with the codeplug editor, it also takes over every file that only the old folder has:
-- `DMR.DB`: DMR ID → callsign/name, from RadioID.net's public list (also for P25);
+- `DMR.DB`: DMR ID → callsign/name, from RadioID.net's public list (also for P25). A DMR caller who sends a talker alias
+  (or whose network or hotspot adds one) is shown by name without it, a second or so into the call;
 - `NXDN.DB`: the same for NXDN IDs;
 - `TGS.DB`: talkgroup names, from BrandMeister. The [codeplug editor](#codeplug-editor) makes all three and copies them to the
   card: button **Names for the SD card**. (On the command line: `tools/dmrdb.py`, with `--nxdn` or `--tg` for the other two);

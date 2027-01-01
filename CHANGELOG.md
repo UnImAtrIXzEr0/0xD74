@@ -25,6 +25,16 @@ see [README](README.md#what-has-been-tested).
 - **YSF:** calls in V/D mode 1 (voice with the wide data channel) are played and shown. They were silent. Data FR (pictures, messages)
   stays unread. Checked against Yaesu's specification and MMDVMHost on the PC, not with a recording of a radio.
 - **DMR and NXDN:** an encrypted call shows `ENC` and `Encrypted` and stays silent. It was played as noise.
+- **DMR talker alias:** the text a caller sends along with the voice (ETSI TS 102 361-2, 5.4.3; Motorola calls it in-band caller
+  alias; a network or MMDVMHost can add it for callers who send none) is shown: its callsign and name stand in the call's line,
+  the pop-up and LASTHEARD.CSV. All four character formats are read; umlauts become two letters, other characters outside
+  ASCII a `?`. `DMR.DB` on the card fills the line at once, the alias takes over when it is whole (one to three seconds into
+  the call), and the callsign of `DMR.DB` stays when the alias names another. So names appear without a database too, as far as
+  the repeater, hotspot or caller sends them. Checked on the PC with texts coded by MMDVMHost's own classes; the recordings of a
+  DP4801e, an MD-380 and a hotspot at hand carried no alias. Not tried on a radio yet.
+- **DMR, encrypted calls with a talker alias:** they stay silent all the time. An alias takes the place of every second
+  embedded LC or more, and without a talkgroup filter the radio then forgot between two LCs that the call is encrypted: noise
+  for half of each 0.7 s. Found in the simulation, not on a radio.
 
 ### Changed
 - **New name: Kenwouldn't** in the installer, the build script, the codeplug editor and the README. The folder on

@@ -320,7 +320,9 @@ static void put_data(unsigned char *by, unsigned *acc, int *k, unsigned w, int s
 /* the full embedded LC (ETSI TS 102 361-1 B.2.1): 128 bits column-wise into 8 rows of 16, rows 0..6 Hamming
    (16,11,4), row 7 column parity; 72 LC bits + a 5-bit checksum (sum of the 9 LC bytes mod 31). One error in each row is
    corrected; the column parity and the checksum then have to be right (dmr_lc_test: about one wrong LC in a million at 8 % errors).
-   Only voice LCs (FLCO 0 group, 3 private) go out: talker alias / GPS do not */
+   Voice LCs (FLCO 0 group, 3 private) go out to lc_cb, the talker alias (FLCO 4 header, 5..7 block 1..3, standard
+   feature set, not protected) to dmr_rx_ta_cb; GPS info does not */
+dmr_ta_cb dmr_rx_ta_cb;
 RX_COLD static void emb_lc(dmr_rx_t *rx, int s, uint32_t ts)
 {
     uint16_t r[8];
@@ -342,6 +344,7 @@ RX_COLD static void emb_lc(dmr_rx_t *rx, int s, uint32_t ts)
     for (i = 0; i < 9; i++) sum += by[i];
     if (sum % 31 != crc) { rx->n_elc_bad++; return; }
     rx->n_elc_ok++;
+    if ((by[0] & 0xBC) == 4 && !by[1]) { if (dmr_rx_ta_cb) dmr_rx_ta_cb(rx->ctx, ts, by[0] & 3, by + 2); return; }
     if ((by[0] & 0x3F) != 0 && (by[0] & 0x3F) != 3) return;
     rx->lc_ts = ts;
     rx->lc_so = by[2];
