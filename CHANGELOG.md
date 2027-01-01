@@ -5,7 +5,8 @@ you update: see [Flash](README.md#flash).
 
 ## Unreleased
 
-This fork of 0xD74 is now called **Kenwouldn't** (UnImAtrIXzEr0/kenwouldnt) and shows its version as V2.15-f5. What was tested on a radio and what was not:
+This fork of 0xD74 is now called **Kenwouldn't** (UnImAtrIXzEr0/kenwouldnt) and counts its versions anew: the next build is **K1.0**, after
+V2.15-f5. What was tested on a radio and what was not:
 see [README](README.md#what-has-been-tested).
 
 ### Added
@@ -36,9 +37,17 @@ see [README](README.md#what-has-been-tested).
   for half of each 0.7 s. Found in the simulation, not on a radio.
 
 ### Changed
-- **New name: Kenwouldn't** in the installer, the build script, the codeplug editor and the README. File names, the folder
-  `/KENWOOD/TH-D74/0XD74/` on the microSD and the hotspot identification stay as they were.
-- **Power-on logo:** *Kenwouldn't. So we did.*, dark on cream, in place of the `0xD74` lettering.
+- **New name: Kenwouldn't** in the installer, the build script, the codeplug editor and the README. The folder on
+  the microSD is now `/KENWOOD/TH-D74/KENWOULDNT/`. Files missing there are read from `0XD74/`, which stays as it is; the codeplug editor
+  takes them over when it copies names to the card.
+- **File names:** the build makes `kenwouldnt.patch`, `kenwouldnt_dsp.bin` and `kenwouldnt_fw.bin` instead of `0xd74…`, the codeplug
+  editor is `kenwouldnt-editor.html`, and `make package` packs `Kenwouldnt-<version>.zip`. The installer still updates radios with any
+  0xD74 or OpenD74 version, and the editor still finds its earlier backups if it is opened in the same browser and way as before.
+  Codeplug files are now saved as `.kw74`; the earlier `.od74` files open as before. Patch files start with the new name, and the
+  installer still reads the earlier ones. In the source, `tools/od74patch.py` is now `tools/kenwouldnt_patch.py`.
+- **Hotspot and terminal mode:** the radio reports itself to the host program as `Kenwouldnt TH-D74 MMDVM terminal`.
+- **Power-on logo:** *Kenwouldn't. So we did.*, dark on cream, in place of the `0xD74` lettering. The logo is stored packed, which frees about
+  75 KB of the space for code; an image of your own with more than 256 colors is reduced to 256.
 - **Codeplug editor:** new colours, heading and icon to match. Warnings are now red, confirmations green.
 - **README:** what this fork changed, what was tested by whom, credits, new pictures of the editor, and generated illustrations of the
   radio's screen, marked as such.

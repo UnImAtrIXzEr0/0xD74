@@ -1,5 +1,5 @@
 // The TH-D74 over USB with Web Serial (Chrome / Edge on a desktop computer). A port of the Radio and Programming
-// classes of the former editor/editor.py. Reading uses ID and ZR (0xD74's memory read). Writing uses the radio's own PC
+// classes of the former editor/editor.py. Reading uses ID and ZR (our memory read). Writing uses the radio's own PC
 // programming mode, only for the parts of the codeplug the editor knows (codeplug.area).
 import { area, strip, CodeplugError } from './codeplug.js';
 

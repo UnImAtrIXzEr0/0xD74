@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Host-side test of 0xD74's MMDVM modem (src/arm/mmdvm.c) over the radio's USB serial port.
+"""Host-side test of Kenwouldn't's MMDVM modem (src/arm/mmdvm.c) over the radio's USB serial port.
 
   mmdvm_test.py [--port P]
 
@@ -57,7 +57,7 @@ def main():
     ap.add_argument('--play', help='terminal mode: play a file of 9-byte D-STAR AMBE frames (stock TX-ring byte '
                     'order, as captured from the DV generator; bit-reversed to MMDVM order) on band A')
     ap.add_argument('--mmdvm-order', action='store_true', help='--play file is already in MMDVM byte order')
-    ap.add_argument('--my', default='OPEND74', help='MY callsign in the played header')
+    ap.add_argument('--my', default='N0CALL', help='MY callsign in the played header')
     ap.add_argument('--listen', type=float, help='terminal mode: for N seconds, act as a host polling status and '
                     'record the D-STAR frames the radio sends (your PTT), to --save')
     ap.add_argument('--save', default='mic_frames.bin', help='--listen output: 9-byte AMBE frames, MMDVM order')

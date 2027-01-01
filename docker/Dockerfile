@@ -1,4 +1,4 @@
-# Compilers for 0xD74 (build.py uses this image). Nothing of Kenwood's and no codec goes into it.
+# Compilers for Kenwouldn't (build.py uses this image). Nothing of Kenwood's and no codec goes into it.
 #   TI C6000 code generation tools 8.5.0.LTS: from ti.com, under TI's own licence (build.py asks before the download)
 #   Arm GNU Toolchain 14.2.rel1: from developer.arm.com
 FROM debian:bookworm-slim

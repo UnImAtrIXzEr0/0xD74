@@ -565,7 +565,7 @@ static struct { int live, band, kind; uint8_t my[8], sfx[4], ur[8], rpt[16], msg
 
 /* ---- our band mode icons (modeicon.c) ----
  * In DV and DR a band shows our mode's icon while one of our calls is live on it; in DV also while the channel's UR
- * selects one of our modes. The display task asks od74_mode_kind() each time it draws a band's mode icon (7..10). */
+ * selects one of our modes. The display task asks own_mode_kind() each time it draws a band's mode icon (7..10). */
 #define ICON_POST  ((void (*)(int, int, int))0xc0037f19u)    /* post (side, icon, variant) to the display task */
 #define MODE_ICON  ((void (*)(int))0xc0054159u)               /* stock: pick and post a band's mode icon */
 static int icon_kind[2];                                      /* what each band's icon shows now (0 = stock) */
@@ -602,7 +602,7 @@ static int mode_kind_now(uint32_t band, int *steady)
                                                   target is what the band receives (rx_mode), during a call and after */
     return 0;
 }
-int od74_mode_kind(uint32_t band, uint32_t icon, int *steady)
+int own_mode_kind(uint32_t band, uint32_t icon, int *steady)
 {
     (void)icon;
     return mode_kind_now(band, steady);
