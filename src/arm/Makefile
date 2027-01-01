@@ -82,10 +82,10 @@ MENU_PATCHES = $(foreach a,c003ed58 c005f150 c0069a7c c0088034 c012ea2c c012ef2c
 #  keys 2 / 9 and voice guide go through menu_num / menu_digit / menu_voice
 # SD DMR-ID lookup (sdlook.c): Fs task main loop's dispatcher call -> fs_hook (handles 0x01208001, else stock)
 SD_PATCHES = --bl c01644b8=fs_hook:c007fef0
-# digital TX frequency trim (trim.c): TX-on frequency call, list editor 130 for menu item 204 (996)
+# frequency trim (trim.c): TCXO tuning value c0063294(value, prio) -> ref_tune; TX-on frequency call, list editor 130 for menu item 204 (996)
 #  bl @ 0xC00C561E (TX on: c00632c4(hz, band)) -> tx_freq; item->editor lookup c003dea0 and T1 option text c0003d54
 #  replaced (ldr r3,[pc,#0]; bx r3; .word fn); list-editor descriptor table 0xC003ED5C relocated (5 literals)
-TRIM_PATCHES = --bl c00c561e=tx_freq:c00632c4 --bl c00c582c=tx_off:c00c5898 \
+TRIM_PATCHES = --bl c0090316=ref_tune:c0063294 --bl c00c561e=tx_freq:c00632c4 --bl c00c582c=tx_off:c00c5898 \
 	--half c003dea0=4b00:b430 --half c003dea2=4718:0001 --ptr c003dea4=le_lookup:00102200 \
 	--half c0003d54=4b00:b538 --half c0003d56=4718:0004 --ptr c0003d58=t1_text:f00b000d \
 	$(foreach a,c003e180 c003e354 c003e808 c003e86c c003ed50,--word $(a)=le_desc:c003ed5c) \

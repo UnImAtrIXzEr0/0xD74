@@ -141,7 +141,7 @@ Also included:
 - **Mode icons** DMR, YSF, NXD, M17 and P25 in place of DV/DR while one of these calls is on the band, or while UR
   selects the mode.
 - **UR-field transmit targets.** Type `TG91`, `YSF`, `NX10`, `M17ECHO` or `P2510` as the UR call in DV mode.
-- **Menu items** for DMR ID, DMR color code, NXDN ID, Pager RIC, Digital TX Trim, MMDVM and P25 NAC
+- **Menu items** for DMR ID, DMR color code, NXDN ID, Pager RIC, Frequency Trim, MMDVM and P25 NAC
   (Configuration → System 992–998), and Voice AGC, DMR RX filter, DMR OVCM, YSF TX, Position TX and DMR APRS ID (Digital Modes 650–655), and Pager TX Rate, Pager TX Call, Pager RX and Pager Clock (Pager 660–663), Rubric 1–10 (Rubrics 670–679). Menu 991 shows this firmware's version (K1.0, also shown as "Current Version" in
   programming mode), while CAT `FV` still reports V1.11 so Kenwood's software keeps working.
 - **Text messages over DMR** (BrandMeister's SMS and other radios), written and read like APRS messages. See
@@ -246,13 +246,19 @@ The codeplug editor of this fork, with made-up data:
 
 ## Known issues
 
-- **Digital TX frequency trim (menu 996).** D-STAR and FM don't mind a transmitter that is a few hundred Hz off, but
+- **Frequency trim (menu 996).** D-STAR and FM don't mind a transmitter that is a few hundred Hz off, but
   MMDVM hotspots decode DMR, YSF, NXDN, M17 and P25 badly then: YSF at the test hotspot had 0.2–0.6% BER within ±50 Hz
   and broke up at 100 Hz. Both ends can be off: 1 ppm is 430 Hz at 433 MHz.
 
-  **Menu → Configuration → System → 996 Digital TX Trim** moves the TX frequency of these key-ups on every channel, from
-  −1000 to +1000 Hz in 50 Hz steps. The default is 0 Hz; FM and D-STAR are never shifted. It is meant for your radio's
-  own error. If a hotspot is off, correct it there (`RXOffset` in MMDVMHost).
+  **Menu → Configuration → System → 996 Frequency Trim** adds −20 to +20 steps to Kenwood's own setting of the radio's
+  reference oscillator. The whole radio follows: both bands, transmit and receive, in every mode. One step is
+  0.068 ppm: 30 Hz at 433 MHz, 10 Hz at 145 MHz (measured on one radio). A higher value is a higher frequency. The
+  default is 0, which is Kenwood's alignment; the factory value itself is never changed. A new value counts from the
+  next change of frequency or key-up. It is meant for your radio's own error, best measured on a warm radio against a
+  GPS-locked receiver. The radio drifts as it warms up: the test radio went down by 0.3 ppm in the first 40 minutes, so
+  one value cannot be exact both cold and warm. If a hotspot is off, correct it there (`RXOffset` in MMDVMHost).
+
+  Up to V2.15 this was *Digital TX Trim*, in Hz and for digital key-ups only. A value set there counts as 0 now.
 
   If digital calls break up or do not get through although the signal is strong:
   1. Key up to a parrot.
@@ -357,7 +363,7 @@ The DSP code is built with TI's C6000 compiler.
 entries and calls. It provides:
 - received calls in the stock D-STAR call display, and the mode icons;
 - the UR-field mode selector and per-channel receive modes;
-- the DMR repeater walk and the digital TX trim;
+- the DMR repeater walk;
 - the menu items;
 - dual D-STAR receive;
 - MMDVM terminal and hotspot modes;
@@ -547,7 +553,7 @@ under **Menu → Configuration → System**:
 - **993 DMR ID**: your own ID from [RadioID.net](https://radioid.net). DMR and P25 need it: without one, PTT sends D-STAR;
 - **994 NXDN ID**;
 - **995 Pager RIC**: pages to this RIC are yours; 0 takes every page as yours (see menu 662 Pager RX);
-- **996 Digital TX Trim**: see [Known issues](#known-issues);
+- **996 Frequency Trim**: see [Known issues](#known-issues);
 - **997 MMDVM**: **Off** (the default), **Terminal** (see
   [MMDVM terminal mode](#mmdvm-terminal-mode-bluedv-mmdvmhost)) or **Hotspot** (see
   [MMDVM hotspot mode](#mmdvm-hotspot-mode));
@@ -767,7 +773,8 @@ restore the backup.
 **Restoring a backup.** Read the radio, then choose **Backups** and **Restore**, or **Restore from a file** for a codeplug you
 saved. The differences become changes like your own: look through them, undo what you don't want, and write. Channels,
 groups, lists and settings come back. The editor names what it does not take over, such as a frequency
-out of range or an interval in menu 654. The learned part of the TX trim and everything the editor does not edit stay as they are.
+out of range or an interval in menu 654. Everything the editor does not edit stays as it is. A *Digital TX Trim* in Hz from V2.15 or
+before is not taken over: menu 996 shows it as 0.
 
 It never writes the calibration, the factory data, Bluetooth pairings or the radio's logs.
 
@@ -1030,7 +1037,7 @@ Notes:
 | The radio still looks stock after flashing | Both parts are needed. With only the DSP part, nothing visible changes. |
 | Radio stuck at boot after a DSP flash | Flash the last good DSP image, or the stock `DATA_00E0`. Always build the DSP clean (`make dsp` does). |
 | Digital channel stays silent | Memory name prefix or UR call (see [Using it](#using-it)); the hotspot mode is enabled; the color code (menu 992 or `CC7` in the name), RAN or CAN matches. |
-| DMR key-ups wake the hotspot but no call follows | The channel's transmit shift: none for a simplex hotspot, the hotspot's or repeater's for a duplex one. Menu 996 TX trim, the color code, and the link (see [Known issues](#known-issues)). |
+| DMR key-ups wake the hotspot but no call follows | The channel's transmit shift: none for a simplex hotspot, the hotspot's or repeater's for a duplex one. Menu 996 Frequency Trim, the color code, and the link (see [Known issues](#known-issues)). |
 | D-STAR: the hotspot ignores the call | The channel is direct (DV). Use DR mode, or set it in the [codeplug editor](#codeplug-editor) to go through a repeater or hotspot. |
 | Two memories suddenly hold the same channel | [F] then [MR] stores the current channel into another memory. Press [MR] alone to recall one. |
 | Hear noise on a digital channel | Another mode is on the frequency. Stock audio is muted only while a digital-only channel hears a signal we do not decode. |
