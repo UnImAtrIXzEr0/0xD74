@@ -11,13 +11,13 @@ RADIO_ID,CALLSIGN,FIRST_NAME,LAST_NAME,CITY,STATE,COUNTRY); downloaded when --cs
 Format (little-endian):
   header 16 B: "DMRU", u32 count, u32 record size (24), u32 0
   records sorted by id: u32 id, char call[8], char name[12]   (ASCII, space padded)
-Copy it to /KENWOOD/TH-D74/0XD74/DMR.DB on the radio's card.
+Copy it to /KENWOOD/TH-D74/KENWOULDNT/DMR.DB on the radio's card.
 
 --nxdn: the same from RadioID.net's NXDN list (https://radioid.net/static/nxdn.csv) -> NXDN.DB, header "DMRN".
 
 --tg: BrandMeister talkgroup names (https://api.brandmeister.network/v2/talkgroup, a JSON object
 {"91": "Worldwide", ...}) -> TGS.DB: header "DMRT", records u32 id + char name[20]; copy to
-/KENWOOD/TH-D74/0XD74/TGS.DB.
+/KENWOOD/TH-D74/KENWOULDNT/TGS.DB.
 """
 import argparse
 import csv

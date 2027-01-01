@@ -3,9 +3,15 @@
 #include <stdlib.h>
 #include <string.h>
 #define SDLOOK_HOST_TEST
-static char file[2][4096]; static int size[2] = { -1, -1 }, card, pos, sd = 2;   /* size -1: no such file */
+static char file[3][4096]; static int size[3] = { -1, -1, -1 }, card_, pos, sd = 2;   /* size -1: no such file */
 static int f_open, f_read = -1, f_write = -1, writes;             /* failures: open n times, the n-th read / write */
-static int fs_open(const char *p, int fl, int m) { (void)p; (void)m; if (f_open) { f_open--; return -1; }
+/* card 2 is card 0's old folder 0XD74 */
+static int has_old, on;
+#define card (on ? 2 : card_)
+static int fs_open(const char *p, int fl, int m) { (void)m; on = strstr(p, "/0XD74/") != 0;
+    if (on && !has_old) return -1;
+    if (on && (fl & 0x200)) { printf("FAIL: the old folder is written\n"); exit(1); }
+    if (f_open) { f_open--; return -1; }
     if (size[card] < 0) { if (!(fl & 0x200)) return -1; size[card] = 0; } pos = 0; return 3; }
 static int fs_read(int fd, void *b, unsigned n) { int k = size[card] - pos; (void)fd; if (f_read >= 0 && f_read-- == 0) return -1;
     if (k > (int)n) k = (int)n; memcpy(b, file[card] + pos, (size_t)k); pos += k; return k; }
@@ -67,9 +73,9 @@ int main(void)
     learn(5, "Name 5"); run(5000); reboot(); run(5000); CHECK(HAS(5, "Name 5"));
     /* a failed save is repeated, a dead card is left alone after a few tries */
     learn(9, "Neu9"); f_write = 0; run(5000); reboot(); run(5000); CHECK(HAS(9, "Neu9") && HAS(50, "Name 50"));
-    learn(9, "Neu9b"); f_open = 1000; run(100000); CHECK(f_open >= 1000 - 5 && f_open < 1000); f_open = 0;
+    learn(9, "Neu9b"); f_open = 1000; run(100000); CHECK(f_open >= 1000 - 5 * 3 && f_open < 1000); f_open = 0;
     learn(9, "Neu9c"); run(5000); CHECK(!memcmp(file[0] + 8 * 22, "09 Neu9c ", 9));
-    learn(9, "Neu9e"); f_close = 1; w = writes; run(1); CHECK(rb_dirty && rb_fails == 1); run(5000); CHECK(!rb_dirty && !rb_fails);
+    learn(9, "Neu9e"); f_close = 2; w = writes; run(1); CHECK(rb_dirty && rb_fails == 1); run(5000); CHECK(!rb_dirty && !rb_fails);
     /* the card recovers, only the same names are heard again */
     learn(9, "Neu9d"); f_open = 1000; run(100000); f_open = 0; run(5000); CHECK(memcmp(file[0] + 8 * 22, "09 Neu9d ", 9));
     learn(9, "Neu9d"); run(5000); CHECK(!memcmp(file[0] + 8 * 22, "09 Neu9d ", 9));
@@ -84,9 +90,17 @@ int main(void)
     /* another card with other names, then an empty one */
     memcpy(file[1], file[0], 95 * 22); size[1] = 95 * 22; memcpy(file[1] + 22, "02 Karte B          \r\n", 22);
     reboot(); run(10); CHECK(HAS(2, "Name 2")); learn(4, "Vier"); run(10);   /* 2 only from card A, 4 heard */
-    sd = 0; run(10); card = 1; sd = 2; run(5000); CHECK(HAS(2, "Karte B")); learn(3, "Drei"); run(5000);
+    sd = 0; run(10); card_ = 1; sd = 2; run(5000); CHECK(HAS(2, "Karte B")); learn(3, "Drei"); run(5000);
     CHECK(!memcmp(file[1] + 22, "02 Karte B ", 11) && !memcmp(file[1] + 44, "03 Drei ", 8) && !memcmp(file[1] + 66, "04 Vier ", 8));
     sd = 0; run(10); size[1] = -1; sd = 2; run(9000); CHECK(size[1] == 95 * 22 && !memcmp(file[1] + 44, "03 Drei ", 8));
+    /* a card of an earlier version: the old folder's names come over, also when the first reads fail and a name is heard before */
+    { int i; for (i = 0; i < 4; i++) { char keep[4096];
+        reboot(); sd = 0; run(10); sd = 2; has_old = 0; size[1] = -1; learn(50, "Alt 50"); learn(51, "Alt 51"); run(5000);
+        memcpy(file[2], file[1], 95 * 22); size[2] = 95 * 22; memcpy(keep, file[2], sizeof keep); has_old = 1; size[1] = -1;
+        reboot(); sd = 0; run(10); sd = 2; if (i & 1) f_read = 2; if (i & 2) learn(3, "Neu 3"); run(9000);
+        CHECK(size[1] == 95 * 22 && !memcmp(file[1] + 49 * 22, "50 Alt 50 ", 10) && !memcmp(file[1] + 50 * 22, "51 Alt 51 ", 10));
+        CHECK(!(i & 2) || !memcmp(file[1] + 2 * 22, "03 Neu 3 ", 9)); CHECK(!memcmp(keep, file[2], sizeof keep));
+        learn(50, "Neu 50"); run(5000); reboot(); run(5000); CHECK(HAS(50, "Neu 50") && HAS(51, "Alt 51")); } }
     printf(fails ? "FAILED (%d)\n" : "PASS\n", fails);
     return fails != 0;
 }

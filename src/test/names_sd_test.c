@@ -3,10 +3,11 @@
 #include <stdlib.h>
 #include <string.h>
 #define SDLOOK_HOST_TEST
-static const char *dir; static FILE *fp; static int sd = 2, opens;
+static const char *dir; static FILE *fp; static int sd = 2, opens, old_only;
 static int fs_open(const char *p, int fl, int m) { char n[300]; (void)fl; (void)m; opens++;
-    if (strncmp(p, "/KENWOOD/TH-D74/0XD74/", 22)) return -1;
-    snprintf(n, sizeof n, "%s/%s", dir, p + 22); fp = fopen(n, "rb"); return fp ? 3 : -1; }
+    int k = 27; if (strncmp(p, "/KENWOOD/TH-D74/KENWOULDNT/", 27)) { k = 22; if (strncmp(p, "/KENWOOD/TH-D74/0XD74/", 22)) return -1; }
+    if ((k == 22) != old_only) return -1;                                       /* the folder the files are in */
+    snprintf(n, sizeof n, "%s/%s", dir, p + k); fp = fopen(n, "rb"); return fp ? 3 : -1; }
 static int fs_close(int fd) { (void)fd; fclose(fp); fp = 0; return 0; }
 static int fs_read(int fd, void *b, unsigned n) { (void)fd; return (int)fread(b, 1, n, fp); }
 static int fs_lseek(int fd, int o, int w) { (void)fd; return fseek(fp, o, w) ? -1 : (int)ftell(fp); }
@@ -49,6 +50,8 @@ int main(int argc, char **argv)
     CHECK(!sd_nxdn_lookup(5, &c, &n) && answer() && told[2] == 65535);           /* not in the list: nobody is told ... */
     CHECK(!sd_nxdn_lookup(5, &c, &n) && !sent);                                  /* ... and it is not asked again */
     { lookup_msg_t *q = msg_new(EV_LOOKUP, 8); opens = 0; q->id = 1; q->kind = 3; fs_hook(q); free(q); CHECK(!opens); }
+    memset(cache, 0, sizeof cache); old_only = 1; sent = 0;                       /* a card of an earlier version: the old folder only */
+    CHECK(!sd_nxdn_lookup(1027, &c, &n) && answer() && sd_nxdn_lookup(1027, &c, &n) && !strcmp(c, "N0NXDN"));
     dir = "/nonexistent"; CHECK(!sd_nxdn_lookup(6, &c, &n) && answer() && !sd_nxdn_lookup(6, &c, &n) && sent); answer();
     sd = 0; CHECK(!sd_nxdn_lookup(7, &c, &n) && !sent);
     puts(fails ? "FAIL" : "PASS");

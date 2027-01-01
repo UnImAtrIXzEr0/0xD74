@@ -84,13 +84,23 @@ class Dir {                                                                    /
     };
   }
 }
+test('the old folder: what only it has is taken over, it stays as it is', async () => {
+  const f = (...b) => ({ data: new Uint8Array(b) });
+  const old = new Dir('0XD74', { 'DMR.DB': f(1), 'NXDN.DB': f(2), 'RUBRICS.TXT': f(3), 'LASTHEARD.CSV': f(4), 'OTHER.TXT': f(5) }), before = { ...old.kids };
+  const dir = new Dir('KENWOULDNT', { 'LASTHEARD.CSV': f(9) }), radio = new Dir('TH-D74', { '0XD74': old, KENWOULDNT: dir });
+  await copyToCard(radio, { 'DMR.DB': new Uint8Array([7]) });
+  assert.deepEqual(Object.fromEntries(Object.entries(dir.kids).map(([k, v]) => [k, v.data[0]])), { 'LASTHEARD.CSV': 9, 'DMR.DB': 7, 'NXDN.DB': 2, 'RUBRICS.TXT': 3 });
+  assert.deepEqual(old.kids, before);
+  await copyToCard(dir, { 'TGS.DB': new Uint8Array([8]) });                                            // the new folder chosen: no way to the old one
+  assert.equal(dir.kids['TGS.DB'].data[0], 8);
+});
 test('copy to the card', async () => {
   const files = { 'DMR.DB': idsDb(LIST).bytes, 'TGS.DB': tgsDb(TGS).bytes };
   const other = { data: new Uint8Array([1]) }, radio = new Dir('TH-D74', { SETTINGS: other });
   const card = new Dir('NO NAME', { KENWOOD: new Dir('KENWOOD', { 'TH-D74': radio }) }), steps = [];
   await copyToCard(card, files, (n, w) => steps.push(`${w} ${n}`));
   assert.deepEqual(steps, ['Copying DMR.DB', 'Checking DMR.DB', 'Copying TGS.DB', 'Checking TGS.DB']);
-  const dir = radio.kids['0XD74'];
+  const dir = radio.kids.KENWOULDNT;
   assert.deepEqual(dir.kids['DMR.DB'].data, files['DMR.DB']); assert.deepEqual(dir.kids['TGS.DB'].data, files['TGS.DB']);
   assert.equal(radio.kids.SETTINGS, other);
   for (const start of [card.kids.KENWOOD, radio, dir]) assert.equal(await cardFolder(start), dir);      // a folder on the way there

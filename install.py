@@ -21,11 +21,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "tools"))
-import od74patch                                                        # noqa: E402
+import kenwouldnt_patch                                                        # noqa: E402
 import thd74flash                                                       # noqa: E402
 import thd74fw                                                          # noqa: E402
 
-PATCH = next((p for p in (HERE / "build" / "0xd74.patch", HERE / "firmware" / "0xd74.patch") if p.exists()), None)   # build.py
+PATCH = HERE / "build" / "kenwouldnt.patch"  # build.py makes it
 STOCK = {"FIRMWARE": "6f742b8e6d5fb12235bb3d17febfa065fd14edb3a5c941c92befc5f1e9375a8a",         # sha256, Kenwood's V1.11
          "DATA_00E0": "de1e377a2267b7ec2a0da24c275cc74a5b2ba0fdd46c884edd64e6e6c1ae0844"}
 OUT = HERE / "build" / "install"            # git-ignored: the finished images contain Kenwood's firmware
@@ -55,7 +55,7 @@ def need_pyserial():
         pass
     venv = HERE / ".venv"
     py = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-    if os.environ.get("OPEND74_INSTALL"):
+    if os.environ.get("KENWOULDNT_INSTALL"):
         raise Stop(f"Python's serial port library is missing. Install it with:  {py} -m pip install pyserial")
     try:
         have = py.exists() and subprocess.run([str(py), "-c", "import serial.tools.list_ports"],
@@ -69,7 +69,7 @@ def need_pyserial():
     except (OSError, subprocess.CalledProcessError):
         raise Stop("That did not work. Check the internet connection. On Ubuntu or Debian, first run:\n"
                    "  sudo apt install python3-venv")
-    env = dict(os.environ, OPEND74_INSTALL="1")
+    env = dict(os.environ, KENWOULDNT_INSTALL="1")
     sys.exit(subprocess.run([str(py), str(Path(__file__).resolve())] + sys.argv[1:], env=env).returncode)
 
 
@@ -93,7 +93,7 @@ def load_updater(path):
         stock = {s["name"]: bytes(s["img"]) for s in sections}
     except Exception:
         raise Stop(f"{path.name} is not a TH-D74 firmware updater.")
-    if any(od74patch.sha(stock.get(n, b"")) != STOCK[n] for n in od74patch.PARTS):
+    if any(kenwouldnt_patch.sha(stock.get(n, b"")) != STOCK[n] for n in kenwouldnt_patch.PARTS):
         raise Stop(f"{path.name} is a TH-D74 updater, but not V1.11. Kenwouldn't needs V1.11.")
     return stock
 
@@ -236,7 +236,7 @@ def check_radio():
         return check_radio()
     if state == "programming":
         print('\nThe radio is in programming mode. Look at "Current Version" on its screen.')
-        if ask("Is it V1.11, V2. something, V0. something, or V-.--? (yes/no) ").lower() not in ("y", "yes"):
+        if ask("Is it V1.11, V2. something, V0. something, K followed by a number, or V-.--? (yes/no) ").lower() not in ("y", "yes"):
             raise Stop("Update the radio to V1.11 with Kenwood's own updater first, then run this again.")
         return True
     ident, version = talk(port, "ID", "FV") or ("", "")
@@ -333,19 +333,19 @@ def main():
     ap.add_argument("--stock", action="store_true", help="put Kenwood's original V1.11 firmware back")
     ap.add_argument("--check", action="store_true", help="prepare everything, but do not touch the radio")
     a = ap.parse_args()
-    if not PATCH and not a.stock:
+    if not PATCH.exists() and not a.stock:
         raise Stop("Kenwouldn't is not built yet. Run  python3 build.py  first: for patent reasons there is no finished\n"
                    "firmware to download (see README.md).")
     if not a.check:
         need_pyserial()
-    version = None if a.stock else od74patch.read(PATCH)[0]["version"]
+    version = None if a.stock else kenwouldnt_patch.read(PATCH)[0]["version"]
     src = re.search(r"^VERSION \?= (\S+)", (HERE / "src/arm/Makefile").read_text(encoding="utf-8"), re.M)
     if version and src and src[1] != version:
         raise Stop(f"Your build is {version}, but this folder holds the source code of {src[1]}. Run build.py again.")
     print("Kenwood V1.11 for the TH-D74\n" if a.stock else f"Kenwouldn't {version} for the Kenwood TH-D74\n")
     path, stock = find_updater(a.updater)
     print(f"Using Kenwood's updater: {path}")
-    images = {n: stock[n] for n in od74patch.PARTS} if a.stock else od74patch.apply(PATCH, stock)
+    images = {n: stock[n] for n in kenwouldnt_patch.PARTS} if a.stock else kenwouldnt_patch.apply(PATCH, stock)
     OUT.mkdir(parents=True, exist_ok=True)
     files = {n: OUT / f"{n}.bin" for n in images}
     for n, b in images.items():

@@ -29,8 +29,7 @@ the codeplug editor are their work. This fork corrects faults, checks the signal
 can be measured: see [What this fork changes](#what-this-fork-changes). Thanks to everybody it stands on: see [Credits](#credits-and-thanks).
 
 Kenwouldn't is a private amateur radio project. It is not connected with Kenwood, nor with the projects it builds on, and none of them has
-checked or endorsed it. File names, the folder `0XD74` on the microSD and the hotspot identification keep the name 0xD74, so existing cards
-and programs go on working.
+checked or endorsed it. Files that 0xD74 kept in the folder `0XD74` on the microSD are still found.
 
 ## Contents
 
@@ -46,7 +45,7 @@ and programs go on working.
 
 ## What this fork changes
 
-Compared with 0xD74 V2.15. The [changelog](CHANGELOG.md) has every change.
+Compared with 0xD74 V2.15. Kenwouldn't counts its versions anew from K1.0, which follows V2.15-f5. The [changelog](CHANGELOG.md) has every change.
 
 - **M17 receive:** joining a call in progress works reliably (it failed in 12 of 24 simulated runs when the sender's extra data kept
   changing, now in none). Encrypted calls and data show as `M17 ENC` and `M17 DATA` instead of playing as noise.
@@ -95,8 +94,8 @@ independent decoder ([sdrpp-air-interface-analyzer](https://github.com/UnImAtrIX
 recordings of a Yaesu FTM-400D.
 
 **Not tested on a radio yet:** those corrections in everyday use, the codeplug editor with a real radio, battery life, and the new power-on
-logo and name: the V2.15-f5 that was flashed still had the old ones, and no firmware has been built with the new ones yet. Both would show
-the same version on the radio.
+logo and name: the V2.15-f5 that was flashed still had the old ones, and no firmware has been built with the new ones yet. The next one
+will show **K1.0**.
 
 **Taken over from 0xD74:** where this README says *0xD74's tests*, and in the figures under [Known issues](#known-issues), the results are
 those of 0xD74 or OpenD74 with their versions. This fork has not repeated them.
@@ -143,7 +142,7 @@ Also included:
   selects the mode.
 - **UR-field transmit targets.** Type `TG91`, `YSF`, `NX10`, `M17ECHO` or `P2510` as the UR call in DV mode.
 - **Menu items** for DMR ID, DMR color code, NXDN ID, Pager RIC, Digital TX Trim, MMDVM and P25 NAC
-  (Configuration → System 992–998), and Voice AGC, DMR RX filter, DMR OVCM, YSF TX, Position TX and DMR APRS ID (Digital Modes 650–655), and Pager TX Rate, Pager TX Call, Pager RX and Pager Clock (Pager 660–663), Rubric 1–10 (Rubrics 670–679). Menu 991 shows this firmware's version (V2.15-f5, also shown as "Current Version" in
+  (Configuration → System 992–998), and Voice AGC, DMR RX filter, DMR OVCM, YSF TX, Position TX and DMR APRS ID (Digital Modes 650–655), and Pager TX Rate, Pager TX Call, Pager RX and Pager Clock (Pager 660–663), Rubric 1–10 (Rubrics 670–679). Menu 991 shows this firmware's version (K1.0, also shown as "Current Version" in
   programming mode), while CAT `FV` still reports V1.11 so Kenwood's software keeps working.
 - **Text messages over DMR** (BrandMeister's SMS and other radios), written and read like APRS messages. See
   [Text messages over DMR](#receive-each-channel-monitors-what-it-is-for).
@@ -697,13 +696,13 @@ Your own DV/FM key-ups and terminal mode (transmitter off) were re-checked as un
 ```bash
 # band A in DV on the hotspot's input; MY/RPT1/RPT2 from a Pi-Star's config (read over ssh, never printed)
 .venv/bin/python tools/mmdvm_test.py --hot --play voice.bin --mmdvm-order --pistar pi-star@pi-star.local \
-    --msg "0xD74 hotspot test" --listen 20 --save echo.bin
+    --msg "Hotspot test" --listen 20 --save echo.bin
 ```
 
 ### Codeplug editor
 
 Kenwood's MCP-D74 and other programs see a P25 or DMR channel as just "DV" with an odd UR call. Kenwouldn't has its own
-editor: one file, **`0xd74-editor.html`**, in [editor/web/](editor/web/). (The one attached to 0xD74's releases is the original, without this
+editor: one file, **`kenwouldnt-editor.html`**, in [editor/web/](editor/web/). (The one attached to 0xD74's releases is the original, without this
 fork's corrections.) Download it and open it with a double click in **Chrome or Edge** on a desktop computer
 (Windows, macOS, Linux). Nothing else is needed: no Python, no server, and an internet connection only to download the
 talkgroup and callsign lists. It reaches the radio
@@ -805,7 +804,9 @@ tested by the host tests (`src/test/digi_test.c`), not yet on the air.
 
 ### SD card (optional)
 
-Files live in `/KENWOOD/TH-D74/0XD74/` on the radio's microSD:
+Files live in `/KENWOOD/TH-D74/KENWOULDNT/` on the radio's microSD (from K1.0). What is missing there is read from `0XD74/`, the folder of earlier
+versions. The radio never changes that one, so an earlier version still finds its files; `LASTHEARD.CSV` and `PAGES.CSV` begin anew in the
+new folder. When you copy names with the codeplug editor, it also takes over every file that only the old folder has:
 - `DMR.DB`: DMR ID → callsign/name, from RadioID.net's public list (also for P25);
 - `NXDN.DB`: the same for NXDN IDs;
 - `TGS.DB`: talkgroup names, from BrandMeister. The [codeplug editor](#codeplug-editor) makes all three and copies them to the
@@ -849,7 +850,7 @@ python3 build.py
 ```
 
 It fetches the compilers once (Arm's, and TI's after you accept TI's licence) and the codec xombe, each from its own project,
-and builds both images. At the end it says whether they are identical to the released V2.15; those of this fork never are. On a Mac with an Apple chip
+and builds both images. At the end it says whether they are identical to 0xD74 V2.15; those of this fork never are. On a Mac with an Apple chip
 the compilers run in emulation, which takes much longer.
 
 4. Connect the radio, turn it on normally, and install:
@@ -870,7 +871,7 @@ tells you when to press what, and installs both parts. It takes about 3 minutes.
 - 0xD74's tests: a TH-D74E (and a TH-D74A for the OpenD74 base) from macOS, Linux and Windows (`py build.py`, `py install.py`). This fork:
   one TH-D74 from Linux. `--stock` on a real radio is untested.
 
-The installer puts the result of your build (`build/0xd74.patch`) into the stock firmware from your copy of the updater.
+The installer puts the result of your build (`build/kenwouldnt.patch`) into the stock firmware from your copy of the updater.
 
 ## Build
 
@@ -904,8 +905,8 @@ make dsp TI_CGT=/path/to/ti-cgt-c6000_8.5.0.LTS    # docker on this machine (on 
 make dsp DSP_HOST=user@x86-linux-host             # or on an x86-64 Linux machine with docker, over ssh (fast)
 ```
 
-For `DSP_HOST`, copy the tools there once to `~/0xd74/ti` (the folder holding `bin/cl6x`); `src/` is synced to
-`~/0xd74/src` on each build and the result copied back (`src/dsp/Makefile`).
+For `DSP_HOST`, copy the tools there once to `~/kenwouldnt/ti` (the folder holding `bin/cl6x`); `src/` is synced to
+`~/kenwouldnt/src` on each build and the result copied back (`src/dsp/Makefile`).
 
 After each link `tools/l1p_check.py` (run by `make dsp`) lists every vocoder function that shares L1 program-cache lines with a function
 it calls. The C674x's L1P is direct-mapped: when such a call sits in a loop, every call misses, and the caller runs up
@@ -915,19 +916,20 @@ side by side in `src/dsp/link.cmd` (as the ones there), or inline the callee.
 Then build both images:
 
 ```sh
-make TI_CGT=…   # -> build/0xd74_dsp.bin (DSP, segment DATA_00E0) + build/0xd74_fw.bin (ARM, FIRMWARE)
+make TI_CGT=…   # -> build/kenwouldnt_dsp.bin (DSP, segment DATA_00E0) + build/kenwouldnt_fw.bin (ARM, FIRMWARE)
 ```
 
 `make CRASHLOG=1 …` builds the crash-log variant: the DSP keeps a record of its last events (and the ARM its last
 PTT steps) in memory that survives a reset; about 20 s after the next boot it is appended, with date and time, to
-`/KENWOOD/TH-D74/0XD74/CRASH.LOG` on the microSD. It also has the development CAT commands (below).
+`/KENWOOD/TH-D74/KENWOULDNT/CRASH.LOG` on the microSD. It also has the development CAT commands (below).
 
 The ARM adds its own CAT commands over USB. Every build has two read-only ones: `ZV` (version) and `ZR` (read memory),
 which the codeplug editor and the installer use. `make DEBUG=1 …` and `make CRASHLOG=1 …` add the development
 commands used by `tools/thd74dbg.py`: fast screenshots, memory writes, key presses and SD-card file access
 (`src/arm/catext.c`). The release leaves them out.
 
-The power-on logo defaults to `src/arm/boot_logo.png`. To use your own, give a 240 × 180 image:
+The power-on logo defaults to `src/arm/boot_logo.png`. To use your own, give a 240 × 180 image (more than 256 colors are reduced
+to 256):
 
 ```sh
 make arm LOGO="--image /path/to/logo.png"   # preview: build/logo_full.png
@@ -943,8 +945,8 @@ Kenwouldn't is **two firmware images, and you must flash both**:
 
 | Image | Built as | Radio flash segment | What it contains |
 |---|---|---|---|
-| **DSP** | `build/0xd74_dsp.bin` | `DATA_00E0` | demodulators, modulators and vocoders: DMR, YSF, NXDN, M17, P25, POCSAG |
-| **ARM** | `build/0xd74_fw.bin` | `FIRMWARE` | the user interface: caller ID, UR targets, receive modes, menus, SD services, logo, version |
+| **DSP** | `build/kenwouldnt_dsp.bin` | `DATA_00E0` | demodulators, modulators and vocoders: DMR, YSF, NXDN, M17, P25, POCSAG |
+| **ARM** | `build/kenwouldnt_fw.bin` | `FIRMWARE` | the user interface: caller ID, UR targets, receive modes, menus, SD services, logo, version |
 
 The two work as a pair. With only the DSP flashed, the radio has no way to choose a mode or show a call. With only
 the ARM flashed, there is nothing to decode or transmit the digital modes. Each image needs its own trip into
@@ -981,7 +983,7 @@ programming mode, with a power-cycle in between. The order doesn't matter.
    make flash-arm PORT=/dev/cu.usbmodemXXXX
    ```
 4. Turn the radio off, then **on normally**. You should see the power-on logo (*Kenwouldn't. So we did.*), and
-   **Menu → Configuration → System → 991 Version** should show **V2.15-f5**.
+   **Menu → Configuration → System → 991 Version** should show **K1.0**.
 
 Notes:
 - **The bootloader is never touched.** The flasher refuses to write below flash `0x00200000`. Whatever goes wrong
@@ -994,7 +996,7 @@ Notes:
   .venv/bin/python tools/thd74flash.py flashseg --port … --segment DATA_00E0 --image re/v111/02_DATA_00E0_00e00000.bin --execute
   .venv/bin/python tools/thd74flash.py flashstock --port … --firmware re/v111/00_FIRMWARE_00200000.bin --execute
   ```
-- **The version in programming mode** shows this firmware's version (V2.15-f5). CAT `FV` keeps answering V1.11, so
+- **The version in programming mode** shows this firmware's version (K1.0). CAT `FV` keeps answering V1.11, so
   Kenwood's PC programming software still recognises the radio.
 
 ## Troubleshooting
@@ -1012,7 +1014,7 @@ Notes:
 | Two memories suddenly hold the same channel | [F] then [MR] stores the current channel into another memory. Press [MR] alone to recall one. |
 | Hear noise on a digital channel | Another mode is on the frequency. Stock audio is muted only while a digital-only channel hears a signal we do not decode. |
 | Pager messages do not pop up | Menu 995 Pager RIC must match the page's RIC (0 = every page), and 662 Pager RX must not be `Off` (with `Named` only on channels named `PG…` or `POCSAG…`). |
-| Talkgroup or caller names missing | `DMR.DB` / `NXDN.DB` / `TGS.DB` in `/KENWOOD/TH-D74/0XD74/` on the microSD (codeplug editor: **Names for the SD card**). |
+| Talkgroup or caller names missing | `DMR.DB` / `NXDN.DB` / `TGS.DB` in `/KENWOOD/TH-D74/KENWOULDNT/` on the microSD (codeplug editor: **Names for the SD card**). |
 
 ## Repository layout
 

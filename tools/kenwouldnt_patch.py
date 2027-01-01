@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""0xD74 patch files: our changes to Kenwood's V1.11 firmware, without Kenwood's code.
+"""Kenwouldn't patch files: our changes to Kenwood's V1.11 firmware, without Kenwood's code.
 
-  od74patch.py make <stock dir> <built ARM image> <built DSP image> <out.patch>     (developers: make patch)
+  kenwouldnt_patch.py make <stock dir> <built ARM image> <built DSP image> <out.patch>     (developers: make patch)
 
 A patch rebuilds both images from the user's own stock segments. Everything that is Kenwood's is a "copy from stock"
 instruction; only bytes of our own are stored. "make" refuses to write a file whose stored bytes still contain a piece
@@ -20,7 +20,8 @@ import sys
 import zlib
 from pathlib import Path
 
-MAGIC = b"OpenD74 patch 1\n"                # file-format magic: kept as is, so existing patch files stay readable
+MAGIC = b"Kenwouldn't patch 1\n"
+OLD_MAGIC = b"OpenD74 patch 1\n"            # the same format, as written by 0xD74 and up to V2.15-f5: still read
 PARTS = ("FIRMWARE", "DATA_00E0")           # the order of the images, and of the stock segments in the source
 W = 8                                       # shortest piece of stock that is copied instead of stored
 
@@ -32,10 +33,11 @@ def sha(b):
 def read(path):
     """(info, payload) of a patch file."""
     d = Path(path).read_bytes()
-    if not d.startswith(MAGIC):
+    magic = next((m for m in (MAGIC, OLD_MAGIC) if d.startswith(m)), None)
+    if magic is None:
         raise ValueError(f"{path} is not a Kenwouldn't patch")
-    end = d.index(b"\n", len(MAGIC))
-    return json.loads(d[len(MAGIC):end]), zlib.decompress(d[end + 1:])
+    end = d.index(b"\n", len(magic))
+    return json.loads(d[len(magic):end]), zlib.decompress(d[end + 1:])
 
 
 def apply(path, stock):

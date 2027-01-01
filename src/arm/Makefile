@@ -5,14 +5,14 @@ STOCK_FW ?= ../../re/v111/00_FIRMWARE_00200000.bin
 BASE_FW ?= $(STOCK_FW)
 OUT ?= ../../build/fw_callerid.bin
 # firmware version (version.c and the header's version field, VER_PATCHES): up to 9 characters
-VERSION ?= V2.15-f5
+VERSION ?= K1.0
 VERSION_HEX := $(shell printf '%-15.15s' '$(VERSION)' | od -An -tx1 | tr -d ' \n')
 
 # power-on logo: full screen 240x180 (logo.c + tools/boot_logo.py --full). LOGO is boot_logo.py's source
 # option: default boot_logo.png (240x180, as shown); LOGO="--image /path/logo.png" (240x180) or
 # LOGO="--text N0CALL" to override; LOGO= keeps the stock KENWOOD logo
 LOGO ?= --image boot_logo.png
-LOGO_BIN ?= ../../build/logo_full.raw
+LOGO_BIN ?= ../../build/logo_full.bin
 PYV  ?= ../../.venv/bin/python
 LOGO_OBJ   = $(if $(strip $(LOGO)),logo.o)
 LOGO_PATCH = $(if $(strip $(LOGO)),--bl c006270e=boot_logo:c00a8c14)
@@ -154,7 +154,7 @@ clean:
 	    catext.o catext.elf
 .PHONY: image clean
 
-# ---- 0xD74 CAT commands (catext.c), installed on top of the caller-ID image: ZV ZR always (editor, installer);
+# ---- Kenwouldn't CAT commands (catext.c), installed on top of the caller-ID image: ZV ZR always (editor, installer);
 # with CAT_DEBUG=1 also the development commands (ZW ZS ZT ZK ZE ZD and the SD card ones).
 # relocated CAT table: dispatchers D1 (0xc002a6cc) / D2 (0xc002a798) load its address from the old table's first
 # word (adr -> ldr literal, same offset) and compare against CAT_N (53 stock + ours)
